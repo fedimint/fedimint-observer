@@ -8,7 +8,7 @@ use chrono::{DateTime, NaiveDate};
 use deadpool_postgres::{GenericClient, Transaction};
 use fedimint_connectors::ConnectorRegistry;
 use fedimint_core::config::{ClientConfig, FederationId};
-use fedimint_core::core::DynModuleConsensusItem;
+use fedimint_core::core::{DynModuleConsensusItem, ModuleInstanceId};
 use fedimint_core::encoding::{Decodable, Encodable};
 use fedimint_core::epoch::ConsensusItem;
 use fedimint_core::invite_code::InviteCode;
@@ -16,7 +16,7 @@ use fedimint_core::session_outcome::SessionOutcome;
 use fedimint_core::task::TaskGroup;
 use fedimint_core::util::backoff_util::background_backoff;
 use fedimint_core::util::retry;
-use fedimint_core::{Amount, PeerId, TransactionId};
+use fedimint_core::{Amount, NumPeers, PeerId, TransactionId};
 use fmo_api_types::{
     FederationActivity, FederationHealth, FederationRating, FederationSummary, FedimintTotals,
 };
@@ -58,6 +58,7 @@ const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v11.sql"),
     include_str!("../../schema/v12.sql"),
     include_str!("../../schema/v13.sql"),
+    include_str!("../../schema/v14.sql"),
 ];
 const NO_ACTIVITY: FederationActivity = FederationActivity {
     num_transactions: 0,
@@ -229,7 +230,8 @@ impl FederationObserver {
             )
             .await?;
             ensure!(
-                version == CORE_MIGRATIONS.len() as i32 - 1,
+                version == CORE_MIGRATIONS.len() as i32 - 1
+                    && slf.has_unix_time_clock_schema().await?,
                 "Start the worker to migrate the database before API replicas"
             );
             let connection = slf.connection().await?;
@@ -248,6 +250,7 @@ impl FederationObserver {
         ));
 
         for federation in slf.list_federations().await? {
+            slf.register_unix_time_clock(&federation).await?;
             slf.spawn_observer(federation);
         }
 
@@ -889,6 +892,15 @@ impl FederationObserver {
         .await
     }
 
+    async fn has_unix_time_clock_schema(&self) -> anyhow::Result<bool> {
+        query_value(
+            &self.connection().await?,
+            "SELECT to_regclass('federation_unix_time_clocks') IS NOT NULL",
+            &[],
+        )
+        .await
+    }
+
     async fn setup_schema(&self) -> anyhow::Result<()> {
         self.connection()
             .await?
@@ -936,7 +948,7 @@ impl FederationObserver {
             };
 
         let pre_release = match maybe_schema_version {
-            Some(14) => true,
+            Some(14) => !self.has_unix_time_clock_schema().await?,
             Some(13) => !self.has_guardian_endpoint_fence_schema().await?,
             Some(12) => !self.has_session_time_repair_schema().await?,
             _ => false,
@@ -1281,10 +1293,11 @@ impl FederationObserver {
             &self.connection().await?,
             "SELECT federation_id, day, tx_count, volume_msat
              FROM federation_daily_activity
-             WHERE day > $1 AND ($2::bytea IS NULL OR federation_id = $2)",
+             WHERE day > $1 AND day <= $3 AND ($2::bytea IS NULL OR federation_id = $2)",
             &[
                 &(today - chrono::Duration::days(days.into())),
                 &federation_filter(only),
+                &today,
             ],
         )
         .await?;
@@ -1379,6 +1392,7 @@ impl FederationObserver {
         let federation_id = invite.federation_id();
 
         if let Some(federation) = self.get_federation(federation_id).await? {
+            self.register_unix_time_clock(&federation).await?;
             self.spawn_observer(federation);
             return Ok(federation_id);
         }
@@ -1408,12 +1422,88 @@ impl FederationObserver {
                 .get_federation(federation_id)
                 .await?
                 .context("Stored federation is missing")?;
+            observer.register_unix_time_clock(&federation).await?;
             observer.spawn_observer(federation);
             anyhow::Ok(())
         })
         .await??;
 
         Ok(federation_id)
+    }
+
+    async fn register_unix_time_clock(&self, federation: &Federation) -> anyhow::Result<()> {
+        let decoders = self.modules.decoders_for_config(&federation.config);
+        let mut selected = None;
+        let mut sources = 0;
+        for (&instance, cfg) in &federation.config.modules {
+            let Some(module) = self.modules.get(cfg.kind.as_str()) else {
+                continue;
+            };
+            match module.unix_time_voters(cfg, &decoders) {
+                Ok(None) => {}
+                Ok(Some(voters)) => {
+                    sources += 1;
+                    if selected.is_none() && !voters.is_empty() {
+                        selected = Some((instance, cfg.kind.as_str(), voters));
+                    }
+                }
+                Err(err) => {
+                    sources += 1;
+                    warn!(
+                        federation_id = %federation.federation_id,
+                        instance,
+                        ?err,
+                        "Could not decode consensus clock config"
+                    );
+                }
+            }
+        }
+        let Some((instance, kind, voters)) = selected else {
+            return Ok(());
+        };
+        let quorum = NumPeers::from(voters.len()).threshold() as i32;
+        let voters: Vec<i32> = voters
+            .into_iter()
+            .map(|peer| peer.to_usize() as i32)
+            .collect();
+        let mut connection = self.connection().await?;
+        let tx = connection.transaction().await?;
+        let inserted = tx
+            .execute(
+                "INSERT INTO federation_unix_time_clocks
+                    (federation_id, module_instance_id, voters, quorum, accept_legacy)
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+                &[
+                    &federation.federation_id.consensus_encode_to_vec(),
+                    &i32::from(instance),
+                    &voters,
+                    &quorum,
+                    &(sources == 1),
+                ],
+            )
+            .await?;
+        if inserted != 0 {
+            // A worker without this module may have finished the upgrade repair
+            // before a later build could register the clock.
+            tx.execute(
+                "SELECT schedule_read_model_rebuild($1, 0) WHERE EXISTS
+                     (SELECT FROM sessions WHERE federation_id = $1)",
+                &[&federation.federation_id.consensus_encode_to_vec()],
+            )
+            .await?;
+        }
+        if inserted != 0 && sources > 1 {
+            // Pre-v14 rows have no module ID. Re-decode their source using the
+            // normal bounded projector; its cursor and repaired rows move together.
+            tx.execute(
+                "UPDATE module_cursors SET next_session = 0, updated_at = now()
+                 WHERE federation_id = $1 AND module_kind = $2 AND EXISTS (
+                     SELECT FROM unix_time_votes WHERE federation_id = $1 AND module_instance_id = -1)",
+                &[&federation.federation_id.consensus_encode_to_vec(), &kind],
+            ).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     // FIXME: use middleware for auth and get it out of here
@@ -1775,7 +1865,7 @@ impl FederationObserver {
             insert_block_height_vote(dbtx, &at, height).await?;
         }
         if let Some(time) = module.unix_time_vote(&ci) {
-            insert_unix_time_vote(dbtx, &at, time).await?;
+            insert_unix_time_vote(dbtx, &at, ci.module_instance_id(), time).await?;
         }
 
         Ok(())
@@ -2303,7 +2393,10 @@ pub(super) async fn insert_block_height_vote(
     dbtx: &Transaction<'_>,
     at: &CiPosition,
     height: u32,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
+    let Ok(height) = i32::try_from(height) else {
+        return Ok(false);
+    };
     dbtx.execute(
         "INSERT INTO block_height_votes VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
         &[
@@ -2311,30 +2404,42 @@ pub(super) async fn insert_block_height_vote(
             &(at.session_index as i32),
             &(at.item_index as i32),
             &(at.peer.to_usize() as i32),
-            &(height as i32),
+            &height,
         ],
     )
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 pub(super) async fn insert_unix_time_vote(
     dbtx: &Transaction<'_>,
     at: &CiPosition,
+    module_instance_id: ModuleInstanceId,
     time: u64,
-) -> anyhow::Result<()> {
-    dbtx.execute(
-        "INSERT INTO unix_time_votes VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
-        &[
-            &at.federation_id.consensus_encode_to_vec(),
-            &(at.session_index as i32),
-            &(at.item_index as i32),
-            &(at.peer.to_usize() as i32),
-            &(time as i64),
-        ],
-    )
-    .await?;
-    Ok(())
+) -> anyhow::Result<bool> {
+    let Ok(time) = i64::try_from(time) else {
+        return Ok(false);
+    };
+    let changed = dbtx
+        .execute(
+            "INSERT INTO unix_time_votes
+            (federation_id, session_index, item_index, proposer, time_vote, module_instance_id, time_vote_ceiling)
+          SELECT $1, $2, $3, $4, $5, $6, time_vote_ceiling FROM sessions
+          WHERE federation_id = $1 AND session_index = $2 AND $5::bigint BETWEEN 1231006505 AND time_vote_ceiling
+         ON CONFLICT (federation_id, session_index, item_index) DO UPDATE
+         SET module_instance_id = EXCLUDED.module_instance_id
+         WHERE unix_time_votes.module_instance_id = -1",
+            &[
+                &at.federation_id.consensus_encode_to_vec(),
+                &(at.session_index as i32),
+                &(at.item_index as i32),
+                &(at.peer.to_usize() as i32),
+                &time,
+                &i32::from(module_instance_id),
+            ],
+        )
+        .await?;
+    Ok(changed != 0)
 }
 
 /// The 404 of a federation id that isn't observed

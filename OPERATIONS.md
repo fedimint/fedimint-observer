@@ -243,6 +243,23 @@ FROM module_cursors c JOIN federation_session_counts s USING (federation_id);
 Also alert on disk usage: raw guardian samples are pruned gradually, so a large
 backlog takes time to drain.
 
+The v14 upgrade queues session timestamp and daily activity repairs for
+federations with stored Unix time votes. Repairs run in the background; watch
+`pending_timestamp_repairs` as the queue drains. The observer keeps each
+peer's latest vote across sessions and uses the configured quorum of the
+lowest usable time-clock module instance. It dates sessions by block time
+until the clock reaches quorum. Votes before Bitcoin genesis or more than
+24 hours ahead of the observer are out of range. The observer records the
+upper bound when it stores the session, so the passage of time does not
+make a rejected vote eligible on replay. For older sessions without a
+recorded observation time, the observer uses the upgrade transaction's
+time as the baseline. When a worker first registers a usable clock on an
+existing federation, it schedules another repair if an earlier worker
+already repaired the history without that clock. The worker can attribute
+old votes to a single configured clock. If several clock instances were
+configured, it replays the clock module from session zero to identify
+each vote's source.
+
 ## Frontend delivery
 
 Serve `robots.txt` and the generated `llms.txt` as files. Return a real `404`

@@ -1,7 +1,11 @@
 use anyhow::Context;
 use async_trait::async_trait;
+use fedimint_core::config::ClientModuleConfig;
 use fedimint_core::core::{Decoder, DynInput, DynModuleConsensusItem, DynOutput, ModuleKind};
+use fedimint_core::module::registry::ModuleDecoderRegistry;
 use fedimint_core::module::CommonModuleInit;
+use fedimint_core::PeerId;
+use fedimint_lnv2_common::config::LightningClientConfig;
 use fedimint_lnv2_common::{
     LightningCommonInit, LightningConsensusItem, LightningInput, LightningInputV0, LightningOutput,
     LightningOutputV0,
@@ -145,6 +149,16 @@ impl ObserverModule for LnV2Observer {
             LightningConsensusItem::UnixTimeVote(time) => Some(*time),
             _ => None,
         }
+    }
+
+    fn unix_time_voters(
+        &self,
+        config: &ClientModuleConfig,
+        decoders: &ModuleDecoderRegistry,
+    ) -> anyhow::Result<Option<Vec<PeerId>>> {
+        let config = config.clone().redecode_raw(decoders)?;
+        let config = config.cast::<LightningClientConfig>()?;
+        Ok(Some(config.tpe_pks.keys().copied().collect()))
     }
 }
 
