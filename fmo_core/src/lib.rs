@@ -28,6 +28,7 @@ pub mod module;
 mod observations;
 mod pagination;
 pub mod public_address;
+pub mod public_http;
 mod runtime;
 mod task;
 mod util;

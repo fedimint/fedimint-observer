@@ -31,6 +31,26 @@ impl Services {
         Ok(())
     }
 
+    /// Keep the persisted override and its original timestamp when a refresh
+    /// fails.
+    pub(crate) async fn refresh_meta_override(
+        &self,
+        cache: &MetaOverrideCache,
+        federation_id: FederationId,
+        url: &str,
+    ) -> anyhow::Result<()> {
+        match cache.fetch_meta_cached(url, federation_id).await {
+            Ok(meta) => {
+                self.save_observation(federation_id, "meta-override", &serde_json::to_value(meta)?)
+                    .await?
+            }
+            Err(_) => {
+                tracing::warn!(%federation_id, "Metadata override refresh failed; retaining last successful observation if available")
+            }
+        }
+        Ok(())
+    }
+
     pub async fn observation(
         &self,
         federation_id: FederationId,
@@ -109,18 +129,13 @@ impl FederationObserver {
                                 .or_else(|| configured.get("meta_external_url"))
                                 .and_then(Value::as_str)
                             {
-                                if let Ok(meta) = overrides
-                                    .fetch_meta_cached(url, federation.federation_id)
-                                    .await
-                                {
-                                    services
-                                        .save_observation(
-                                            federation.federation_id,
-                                            "meta-override",
-                                            &serde_json::to_value(meta)?,
-                                        )
-                                        .await?;
-                                }
+                                services
+                                    .refresh_meta_override(
+                                        &overrides,
+                                        federation.federation_id,
+                                        url,
+                                    )
+                                    .await?;
                             }
                             let mut sources = Vec::new();
                             for kind in ["meta-consensus", "meta-override"] {

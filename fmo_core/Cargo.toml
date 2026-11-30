@@ -30,7 +30,7 @@ postgres-from-row = "0.5.2"
 reqwest = { version = "0.12.2", default-features = false, features = ["rustls-tls"] }
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
 serde = { version = "1.0.197", features = ["derive"] }
-serde_json = "1.0.115"
+serde_json = { version = "1.0.115", features = ["raw_value"] }
 subtle = "2.6.1"
 tokio = { version = "1.37.0", features = ["full"] }
 tokio-postgres = { version = "0.7.11", features = [
@@ -50,5 +50,6 @@ base64 = "0.22.1"
 petname = { version = "=3.1.0", default-features = false, features = ["default-words"] }
 
 [dev-dependencies]
+reqwest = { version = "0.12.2", default-features = false, features = ["stream"] }
 sha2 = "0.10"
 tower = { version = "0.5", features = ["util"] }

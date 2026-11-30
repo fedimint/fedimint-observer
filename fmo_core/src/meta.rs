@@ -1,6 +1,6 @@
 use axum::Json;
 use fedimint_core::config::JsonClientConfig;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use crate::config::meta::{parse_meta_lenient, MetaFields};
 use crate::util::merge_metas;
@@ -49,12 +49,11 @@ pub async fn federation_meta(
         .or_else(|| meta_fields_config.get("meta_external_url")) // Fedi legacy field
         .and_then(|url| url.as_str().map(ToOwned::to_owned))
     {
-        debug!("fetching {override_url}");
         state
             .meta_override_cache
             .fetch_meta_cached(&override_url, cfg.global.calculate_federation_id())
             .await
-            .inspect_err(|e| warn!("Failed to fetch meta fields from {override_url}: {e:?}"))
+            .inspect_err(|_| warn!(%federation_id, "Fresh metadata override lookup failed"))
             .ok()
     } else {
         None
