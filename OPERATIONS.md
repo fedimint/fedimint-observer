@@ -114,6 +114,23 @@ contested and credited to neither.
 
 ## Egress policy
 
+Use a public HTTPS URL that serves the metadata override file without a
+redirect. The observer pins requests to the resolved addresses, bypasses
+proxies, and does not follow redirects. A file can contain overrides for
+multiple federations. Each override cache holds up to 16 files of at most
+1 MiB each. Entries stay fresh for one hour, but the cache can evict them
+sooner or keep them in memory after they become stale. The URL limit is
+8 KiB. DNS, connection setup, and response reads share a ten-second deadline.
+
+For observed federations, the observer continues to serve the last successful
+override after a failed refresh, even if an old HTTP or redirecting URL now
+fails every time. Look for `Metadata override refresh failed` with the
+federation ID. Use the final public HTTPS address for the override URL.
+For an already-observed federation, the observer reads the URL from its
+stored config, so changing the upstream config alone does not change the
+URL this observer uses. Without a persisted observation, a fresh inspection
+falls back to other metadata sources.
+
 Guardian routes can change through signed announcements, gateway endpoints
 come from guardians, and gateway Iroh addresses come from discovery records the
 gateway operator publishes. A valid signature authenticates who announced a

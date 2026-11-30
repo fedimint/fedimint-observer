@@ -1,7 +1,5 @@
 // Pin public HTTPS gateway addresses and disable redirects.
-use std::net::{IpAddr, SocketAddr};
-
-use anyhow::{anyhow, ensure, Context};
+use anyhow::anyhow;
 use fedimint_core::config::FederationId;
 use fedimint_core::util::SafeUrl;
 use fedimint_lnv2_common::gateway_api::RoutingInfo;
@@ -35,61 +33,30 @@ pub(crate) fn classify_send_error(error: reqwest::Error) -> ProbeError {
     }
 }
 
+#[cfg(test)]
 pub(crate) use fmo_core::public_address::public_ip;
 
 pub(crate) struct Target {
-    url: reqwest::Url,
-    client: reqwest::Client,
+    request: reqwest::RequestBuilder,
 }
 
 impl Target {
     pub(crate) async fn prepare(url: &SafeUrl) -> anyhow::Result<Self> {
-        ensure!(
-            url.scheme() == "https",
-            "Only public HTTPS or Iroh gateway probes are supported"
-        );
-        let url = url.clone().to_unsafe();
-        ensure!(
-            url.username().is_empty() && url.password().is_none(),
-            "Gateway URLs with credentials are not probed"
-        );
-        let host = url.host_str().context("Gateway URL has no host")?;
-        let port = url
-            .port_or_known_default()
-            .context("Gateway URL has no port")?;
-        let addresses = if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-            vec![SocketAddr::new(ip, port)]
-        } else {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                tokio::net::lookup_host((host, port)),
-            )
-            .await??
-            .collect::<Vec<_>>()
-        };
-        ensure!(
-            !addresses.is_empty() && addresses.iter().all(|address| public_ip(address.ip())),
-            "Gateway does not resolve exclusively to public addresses"
-        );
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(std::time::Duration::from_secs(5))
-            .timeout(std::time::Duration::from_secs(20))
-            .resolve_to_addrs(host, &addresses)
-            .build()?;
-        Ok(Self {
-            url: url.join("/routing_info")?,
-            client,
-        })
+        let url = url.clone().to_unsafe().join("/routing_info")?;
+        let request = fmo_core::public_http::request(
+            reqwest::Method::POST,
+            url,
+            std::time::Duration::from_secs(20),
+        )
+        .await?;
+        Ok(Self { request })
     }
     pub(crate) async fn routing_info(
-        &self,
+        self,
         fed: &FederationId,
     ) -> Result<Option<RoutingInfo>, ProbeError> {
         let mut response = self
-            .client
-            .post(self.url.clone())
+            .request
             .json(fed)
             .send()
             .await

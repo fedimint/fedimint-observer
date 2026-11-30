@@ -823,3 +823,29 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
     assert!(listed.iter().all(|summary| summary.module_kinds.is_none()));
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_failed_override_refresh_preserves_the_previous_observation() -> anyhow::Result<()>
+{
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let services = crate::module::Services::new(endpoint_test_observer(pool).await?);
+    services.connection().await?.batch_execute("CREATE TEMP TABLE federation_observations(federation_id bytea, kind text, data jsonb, observed_at timestamptz DEFAULT now(), PRIMARY KEY (federation_id, kind))").await?;
+    let fed = endpoint_test_config().0;
+    let fields = serde_json::json!({"name":"Saved federation"});
+    services
+        .save_observation(fed, "meta-override", &fields)
+        .await?;
+    let previous = services
+        .observation(fed, "meta-override")
+        .await?
+        .expect("saved");
+    services
+        .refresh_meta_override(&Default::default(), fed, "http://invalid.invalid/old.json")
+        .await?;
+    assert_eq!(
+        services.observation(fed, "meta-override").await?,
+        Some(previous)
+    );
+    Ok(())
+}
