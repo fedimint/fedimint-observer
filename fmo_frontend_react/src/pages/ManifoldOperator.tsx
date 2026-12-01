@@ -86,10 +86,13 @@ function FederationsOperated({ profile }: { profile: ManifoldGuardianProfile }) 
         const first = seats[0];
         const risk = concentration(seats.length, first.federation_guardians);
         const name = first.federation_name ?? 'Unnamed federation';
+        const configName = first.federation_config_name;
         return (
           <li key={first.federation_id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <Link to={`/federations/${encodeURIComponent(first.federation_id)}`} className="text-sm font-medium text-accent-ink hover:underline">{name}</Link>
+              <Link to={`/federations/${encodeURIComponent(first.federation_id)}`} className="wrap-anywhere text-sm font-medium text-accent-ink hover:underline">
+                {name}{configName && configName !== name && <span className="font-normal text-ink-3"> ({configName})</span>}
+              </Link>
               <p className="mt-0.5 text-xs text-ink-3">
                 {seats.length === 1 ? 'Seat' : 'Seats'} {seats.map((seat) => seat.peer_id).join(', ')} · Bound {formatUtcDate(Math.min(...seats.map((s) => s.bound_at)) * 1000)} · Verified {formatUtcDateTime(first.verified_at)}
               </p>

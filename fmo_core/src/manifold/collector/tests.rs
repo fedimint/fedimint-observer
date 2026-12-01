@@ -1,7 +1,11 @@
+use fedimint_core::encoding::Encodable;
 use serde_json::{json, Value};
 
 use super::*;
+use crate::manifold::api::{verified_seats, SEAT_DIRECTORIES_QUERY};
 use crate::manifold::peerbadge::{RevocationKind, RevocationRecord};
+use crate::manifold::seat_bindings::tests::signed_directory_with_name;
+use crate::manifold::SEAT_BINDINGS_OBSERVATION;
 
 fn advertisement(
     author: char,
@@ -81,6 +85,89 @@ async fn drop_schema(
     drop(client);
     driver.await??;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+async fn postgres_operated_seats_prefer_observed_federation_names() -> anyhow::Result<()> {
+    let (client, driver, schema) = test_schema("seat_names").await?;
+    client
+        .batch_execute(
+            "CREATE TEMP TABLE federations (federation_id BYTEA PRIMARY KEY, config BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_observations (
+                 federation_id BYTEA NOT NULL, kind TEXT NOT NULL, data JSONB NOT NULL,
+                 observed_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (federation_id, kind)
+             );",
+        )
+        .await?;
+    let (mut config, directory) = signed_directory_with_name("Solar Orchid");
+    let id = config.calculate_federation_id();
+    let id_bytes = id.consensus_encode_to_vec();
+    client
+        .execute(
+            "INSERT INTO federations VALUES ($1, $2)",
+            &[&id_bytes, &config.consensus_encode_to_vec()],
+        )
+        .await?;
+    client
+        .execute(
+            "INSERT INTO federation_observations (federation_id, kind, data) VALUES ($1, $2, $3)",
+            &[
+                &id_bytes,
+                &SEAT_BINDINGS_OBSERVATION,
+                &json!({ "value": directory }),
+            ],
+        )
+        .await?;
+
+    for (meta, expected_name) in [
+        (None, "Solar Orchid"),
+        (Some(json!({ "federation_name": "Morpheus" })), "Morpheus"),
+        (Some(json!({ "federation_name": "   " })), "Solar Orchid"),
+        (Some(json!({ "federation_name": 21 })), "Solar Orchid"),
+    ] {
+        if let Some(meta) = meta {
+            client
+                .execute(
+                    "INSERT INTO federation_observations (federation_id, kind, data) VALUES ($1, 'meta', $2)
+                     ON CONFLICT (federation_id, kind) DO UPDATE SET data = EXCLUDED.data",
+                    &[&id_bytes, &meta],
+                )
+                .await?;
+        }
+        let rows = client
+            .query(SEAT_DIRECTORIES_QUERY, &[&SEAT_BINDINGS_OBSERVATION])
+            .await?;
+        let seats: Vec<_> = verified_seats(rows)?.into_values().flatten().collect();
+        assert_eq!(seats.len(), 4);
+        for seat in seats {
+            assert_eq!(seat.federation_id, id.to_string());
+            assert_eq!(seat.federation_name.as_deref(), Some(expected_name));
+            assert_eq!(seat.federation_config_name.as_deref(), Some("Solar Orchid"));
+        }
+    }
+
+    // The last metadata snapshot has a non-string name. Blank the config name too.
+    config
+        .global
+        .meta
+        .insert("federation_name".to_owned(), "   ".to_owned());
+    client
+        .execute(
+            "UPDATE federations SET config = $2 WHERE federation_id = $1",
+            &[&id_bytes, &config.consensus_encode_to_vec()],
+        )
+        .await?;
+    let rows = client
+        .query(SEAT_DIRECTORIES_QUERY, &[&SEAT_BINDINGS_OBSERVATION])
+        .await?;
+    let seats: Vec<_> = verified_seats(rows)?.into_values().flatten().collect();
+    assert_eq!(seats.len(), 4);
+    for seat in seats {
+        assert_eq!(seat.federation_name, None);
+        assert_eq!(seat.federation_config_name, None);
+    }
+    drop_schema(client, driver, &schema).await
 }
 
 async fn sync(

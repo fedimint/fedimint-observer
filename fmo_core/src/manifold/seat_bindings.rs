@@ -459,4 +459,4 @@ fn write_canonical(value: &Value, out: &mut String) -> Result<(), SeatBindingsEr
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

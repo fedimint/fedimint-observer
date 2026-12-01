@@ -682,6 +682,7 @@ pub struct ManifoldGuardianSummary {
 pub struct OperatedSeat {
     pub federation_id: String,
     pub federation_name: Option<String>,
+    pub federation_config_name: Option<String>,
     pub federation_guardians: u32,
     pub peer_id: u16,
     pub bound_at: u64,

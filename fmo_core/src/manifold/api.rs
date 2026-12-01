@@ -5,13 +5,14 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, TimeDelta, Utc};
-use fedimint_core::config::{ClientConfig, FederationId};
 use fmo_api_types::{
     AdFreshness, AdObservationDay, FlipProvider, ListPage, ManifoldDiscovery,
     ManifoldGuardianProfile, ManifoldGuardianSummary, MgAdvertisement, MgVersionChange,
     OperatedSeat,
 };
+use postgres_from_row::FromRow;
 use serde_json::Value;
+use tokio_postgres::Row;
 use tracing::debug;
 
 use super::collector::{configured_relays, derivation_stamp, trusted_issuers, Retention};
@@ -24,12 +25,21 @@ use super::peerbadge::{IssuerRevocationCheck, RevocationKind, RevocationState, T
 use super::seat_bindings::{verify_for_federation, FederationSeats};
 use super::{mg_display_name, SEAT_BINDINGS_OBSERVATION};
 use crate::error::ClientError;
-use crate::federation::observer::{federation_id_from_db, FederationObserver};
+use crate::federation::db::Federation;
+use crate::federation::observer::FederationObserver;
 use crate::pagination::{keyset_page, KeysetPage, Page};
 use crate::AppState;
 
 const LISTED_AFTER_EXPIRY: TimeDelta = TimeDelta::days(7);
 const PRESENCE_DAYS: i64 = 30;
+pub(super) const SEAT_DIRECTORIES_QUERY: &str = "
+    SELECT f.federation_id, f.config, bindings.data ->> 'value' AS directory,
+           bindings.observed_at, meta.data -> 'federation_name' AS observed_name
+    FROM federation_observations bindings
+    JOIN federations f USING (federation_id)
+    LEFT JOIN federation_observations meta ON meta.federation_id = f.federation_id
+        AND meta.kind = 'meta'
+    WHERE bindings.kind = $1 AND bindings.data ->> 'value' IS NOT NULL";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -242,44 +252,51 @@ pub(super) async fn seats_by_guardian(
     let rows = observer
         .connection()
         .await?
-        .query(
-            "SELECT federation_id, data ->> 'value', observed_at FROM federation_observations
-             WHERE kind = $1 AND data ->> 'value' IS NOT NULL",
-            &[&SEAT_BINDINGS_OBSERVATION],
-        )
+        .query(SEAT_DIRECTORIES_QUERY, &[&SEAT_BINDINGS_OBSERVATION])
         .await?;
-    let mut directories: Vec<(FederationId, ClientConfig, String, DateTime<Utc>)> = Vec::new();
-    for row in rows {
-        let federation_id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
-        let Some(federation) = observer.get_federation(federation_id).await? else {
-            continue;
-        };
-        directories.push((federation_id, federation.config, row.get(1), row.get(2)));
-    }
-    tokio::task::spawn_blocking(move || verified_seats(directories))
+    tokio::task::spawn_blocking(move || verified_seats(rows))
         .await
-        .context("Verifying seat bindings panicked")
+        .context("Verifying seat bindings panicked")?
 }
 
-fn verified_seats(
-    directories: Vec<(FederationId, ClientConfig, String, DateTime<Utc>)>,
-) -> HashMap<String, Vec<OperatedSeat>> {
+pub(super) fn verified_seats(rows: Vec<Row>) -> anyhow::Result<HashMap<String, Vec<OperatedSeat>>> {
     let mut seats: HashMap<String, Vec<OperatedSeat>> = HashMap::new();
-    for (federation_id, config, value, observed_at) in directories {
+    for row in rows {
+        let Federation {
+            federation_id,
+            config,
+        } = Federation::try_from_row(&row)?;
+        let value: &str = row.try_get("directory")?;
         let Ok(verified) =
-            FederationSeats::from_config(&config).and_then(|s| verify_for_federation(&value, &s))
+            FederationSeats::from_config(&config).and_then(|s| verify_for_federation(value, &s))
         else {
             continue;
         };
-        let name = config.global.meta.get("federation_name").cloned();
+        let observed_name: Option<Value> = row.try_get("observed_name")?;
+        let observed_name = observed_name.as_ref().and_then(Value::as_str);
+        let config_name = config
+            .global
+            .meta
+            .get("federation_name")
+            .map(String::as_str);
+        let name = |value: Option<&str>| {
+            value
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        let config_name = name(config_name);
+        let federation_name = name(observed_name).or_else(|| config_name.clone());
         let guardians = config.global.api_endpoints.len() as u32;
+        let observed_at = row.try_get("observed_at")?;
         for binding in verified {
             seats
                 .entry(binding.fman_pubkey)
                 .or_default()
                 .push(OperatedSeat {
                     federation_id: federation_id.to_string(),
-                    federation_name: name.clone(),
+                    federation_name: federation_name.clone(),
+                    federation_config_name: config_name.clone(),
                     federation_guardians: guardians,
                     peer_id: binding.peer_id,
                     bound_at: binding.issued_at,
@@ -287,7 +304,7 @@ fn verified_seats(
                 });
         }
     }
-    seats
+    Ok(seats)
 }
 
 fn display_name(fman_pubkey: &str) -> String {
