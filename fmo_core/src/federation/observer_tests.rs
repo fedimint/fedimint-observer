@@ -771,6 +771,10 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
             &[&alpha_key, &bravo_key],
         )
         .await?;
+    // Temporary tables need explicit statistics for the recursive health query.
+    connection
+        .batch_execute("ANALYZE federations, guardian_health")
+        .await?;
     drop(connection);
 
     let observer = endpoint_test_observer(pool).await?;
