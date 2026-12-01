@@ -100,7 +100,7 @@ async fn postgres_operated_seats_prefer_observed_federation_names() -> anyhow::R
              );",
         )
         .await?;
-    let (config, directory) = signed_directory_with_name("Solar Orchid");
+    let (mut config, directory) = signed_directory_with_name("Solar Orchid");
     let id = config.calculate_federation_id();
     let id_bytes = id.consensus_encode_to_vec();
     client
@@ -145,6 +145,27 @@ async fn postgres_operated_seats_prefer_observed_federation_names() -> anyhow::R
             assert_eq!(seat.federation_name.as_deref(), Some(expected_name));
             assert_eq!(seat.federation_config_name.as_deref(), Some("Solar Orchid"));
         }
+    }
+
+    // The last metadata snapshot has a non-string name. Blank the config name too.
+    config
+        .global
+        .meta
+        .insert("federation_name".to_owned(), "   ".to_owned());
+    client
+        .execute(
+            "UPDATE federations SET config = $2 WHERE federation_id = $1",
+            &[&id_bytes, &config.consensus_encode_to_vec()],
+        )
+        .await?;
+    let rows = client
+        .query(SEAT_DIRECTORIES_QUERY, &[&SEAT_BINDINGS_OBSERVATION])
+        .await?;
+    let seats: Vec<_> = verified_seats(rows)?.into_values().flatten().collect();
+    assert_eq!(seats.len(), 4);
+    for seat in seats {
+        assert_eq!(seat.federation_name, None);
+        assert_eq!(seat.federation_config_name, None);
     }
     drop_schema(client, driver, &schema).await
 }
