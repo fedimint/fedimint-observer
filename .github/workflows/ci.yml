@@ -60,8 +60,9 @@ jobs:
           FMO_LNV2_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
           FMO_MANIFOLD_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
         run: |
-          nix develop -c env PGHOST=127.0.0.1 PGPORT=${{ job.services.postgres.ports[5432] }} PGUSER=postgres PGPASSWORD=postgres fmo_core/tests/run-session-time-repair.sh
-          nix develop -c cargo test -p fmo_core postgres_ -- --ignored --test-threads=1
-          nix develop -c cargo test -p fmo_module_walletv2 postgres_deposit_replay_and_instance_pagination -- --ignored
-          nix develop -c cargo test -p fmo_module_lnv2 postgres_probe_history_and_activity -- --ignored
-          nix develop -c cargo test -p fmo_module_lnv2 postgres_v2_migration_and_admission_trim_existing_records -- --ignored
+          nix develop -c bash -ec '
+            PGHOST=127.0.0.1 PGPORT=${{ job.services.postgres.ports[5432] }} PGUSER=postgres PGPASSWORD=postgres \
+              fmo_core/tests/run-session-time-repair.sh
+            cargo test -p fmo_core -p fmo_module_walletv2 -p fmo_module_lnv2 \
+              postgres_ -- --ignored --test-threads=1
+          '
