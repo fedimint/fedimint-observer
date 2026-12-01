@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::Router;
 use fedimint_connectors::ConnectorRegistry;
-use fedimint_core::config::{ClientConfig, FederationId, JsonClientConfig};
+use fedimint_core::config::{ClientConfig, ClientModuleConfig, FederationId, JsonClientConfig};
 use fedimint_core::core::{
     Decoder, DynInput, DynModuleConsensusItem, DynOutput, ModuleInstanceId, ModuleKind,
 };
@@ -217,6 +217,15 @@ pub trait ObserverModule: Send + Sync + 'static {
 
     fn unix_time_vote(&self, _ci: &DynModuleConsensusItem) -> Option<u64> {
         None
+    }
+
+    /// The configured voters for this module's consensus clock, if it has one.
+    fn unix_time_voters(
+        &self,
+        _config: &ClientModuleConfig,
+        _decoders: &ModuleDecoderRegistry,
+    ) -> anyhow::Result<Option<Vec<PeerId>>> {
+        Ok(None)
     }
 
     /// No snapshot means unknown, not zero.

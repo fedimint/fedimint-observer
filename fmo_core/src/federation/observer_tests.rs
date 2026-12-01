@@ -15,6 +15,9 @@ use super::{load_guardian_endpoint_inputs, FederationObserver};
 use crate::federation::api_clients::{ApiClients, ApiLimits};
 use crate::federation::endpoints::GUARDIAN_ENDPOINTS_OBSERVATION_KIND;
 
+#[path = "clock_upgrade_tests.rs"]
+mod clock_upgrade_tests;
+
 async fn endpoint_test_observer(
     pool: deadpool_postgres::Pool,
 ) -> anyhow::Result<FederationObserver> {
@@ -847,5 +850,47 @@ async fn postgres_failed_override_refresh_preserves_the_previous_observation() -
         services.observation(fed, "meta-override").await?,
         Some(previous)
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_invalid_votes_leave_the_session_transaction_usable() -> anyhow::Result<()> {
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let mut db = pool.get().await?;
+    let tx = db.transaction().await?;
+    tx.batch_execute("CREATE TEMP TABLE sessions (federation_id bytea, session_index int, time_vote_ceiling bigint); CREATE TEMP TABLE unix_time_votes (federation_id bytea, session_index int, item_index int, proposer int, time_vote bigint, module_instance_id int, time_vote_ceiling bigint, PRIMARY KEY (federation_id,session_index,item_index)); CREATE TEMP TABLE block_height_votes (federation_id bytea, session_index int, item_index int, proposer int, height_vote int)").await?;
+    let at = super::CiPosition {
+        federation_id: endpoint_test_config().0,
+        session_index: 0,
+        item_index: 0,
+        peer: 0.into(),
+    };
+    // Replay years later: 1_700_000_001 is in the past now but was outside
+    // this stored session's admission window, and must still be skipped.
+    tx.execute(
+        "INSERT INTO sessions VALUES ($1, 0, 1700000000)",
+        &[&at.federation_id.consensus_encode_to_vec()],
+    )
+    .await?;
+    for time in [0, u64::MAX, 1_700_000_001] {
+        assert!(!super::insert_unix_time_vote(&tx, &at, 5, time).await?);
+    }
+    assert!(!super::insert_block_height_vote(&tx, &at, u32::MAX).await?);
+    assert!(super::insert_block_height_vote(&tx, &at, 100).await?);
+    assert!(super::insert_unix_time_vote(&tx, &at, 5, 1_700_000_000).await?);
+    assert_eq!(
+        tx.query_one("SELECT height_vote FROM block_height_votes", &[])
+            .await?
+            .get::<_, i32>(0),
+        100
+    );
+    assert_eq!(
+        tx.query_one("SELECT time_vote FROM unix_time_votes", &[])
+            .await?
+            .get::<_, i64>(0),
+        1_700_000_000
+    );
+    tx.rollback().await?;
     Ok(())
 }

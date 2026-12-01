@@ -30,7 +30,7 @@ INSERT INTO transactions VALUES ('\x03', '\x02', 0, 0, '\x00');
 INSERT INTO block_times VALUES (12344, '2024-01-01');
 INSERT INTO block_height_votes VALUES ('\x02', 0, 0, 0, 12344);
 SQL
-migrate "$db" 12
+migrate "$db" 12 12
 sql "$db" <<'SQL'
 DO $$ BEGIN
     IF EXISTS (SELECT FROM session_time_repairs) THEN RAISE EXCEPTION 'upgrade left repairs: its seeds are complete'; END IF;
@@ -62,6 +62,10 @@ END $$;
 SQL
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/session_time_repair.sql" >/dev/null
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/read_model_rebuild.sql" >/dev/null
+migrate "$db" 13 13
+psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/seed_unix_time_upgrade.sql" >/dev/null
+migrate "$db" 14 14
+psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/unix_time_clock.sql" >/dev/null
 createdb "$fresh_db"
 migrate "$fresh_db" 0
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$fresh_db" -f "$root/fmo_core/tests/session_time_repair.sql" >/dev/null

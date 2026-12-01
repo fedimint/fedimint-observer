@@ -214,25 +214,30 @@ impl FederationObserver {
         const QUERY: &str = "
             SELECT day AS date, funded_tx_count AS count, volume_msat AS amount
             FROM federation_daily_activity
-            WHERE federation_id = $1 AND funded_tx_count > 0
+            WHERE federation_id = $1 AND funded_tx_count > 0 AND day BETWEEN $2 AND $3
             ORDER BY day
         ";
 
         self.ensure_observed(federation_id).await?;
 
+        let today = chrono::Utc::now().date_naive();
         let active_days = query::<HistogramEntry>(
             &self.connection().await?,
             QUERY,
-            &[&federation_id.consensus_encode_to_vec()],
+            &[
+                &federation_id.consensus_encode_to_vec(),
+                &histogram_floor(),
+                &today,
+            ],
         )
         .await?;
 
-        Ok(build_histogram(
-            &active_days,
-            chrono::Utc::now().date_naive(),
-            options,
-        ))
+        Ok(build_histogram(&active_days, today, options))
     }
+}
+
+fn histogram_floor() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2009, 1, 3).expect("valid Bitcoin genesis date")
 }
 
 fn build_histogram(
@@ -242,6 +247,7 @@ fn build_histogram(
 ) -> TransactionHistogram {
     let active = active_days
         .iter()
+        .filter(|entry| (histogram_floor()..=today).contains(&entry.date))
         .map(|entry| {
             (
                 entry.date,
@@ -252,8 +258,7 @@ fn build_histogram(
             )
         })
         .collect::<BTreeMap<_, _>>();
-    let (Some((&first, _)), Some((&last, _))) = (active.first_key_value(), active.last_key_value())
-    else {
+    let Some((&first, _)) = active.first_key_value() else {
         return TransactionHistogram {
             days: vec![],
             total_count: 0,
@@ -273,7 +278,7 @@ fn build_histogram(
 
     let mut days = first
         .iter_days()
-        .take_while(|day| *day <= today.max(last))
+        .take_while(|day| *day <= today)
         .map(|date| {
             let (count, volume_msat) = active.get(&date).copied().unwrap_or_default();
             TransactionHistogramDay {

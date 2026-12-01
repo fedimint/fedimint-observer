@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::NaiveDate;
 use fedimint_core::config::{ClientConfig, FederationId};
 use fedimint_core::encoding::Encodable;
 use fedimint_core::epoch::ConsensusItem;
@@ -28,7 +27,6 @@ const BATCH_SESSIONS: i64 = 100;
 /// Every store and reset wakes it; this is a safety net.
 const IDLE_POLL: Duration = Duration::from_secs(60);
 const REBUILD_SESSIONS: i32 = 10_000;
-const REBUILD_DAYS: u64 = 31;
 
 #[derive(Clone, Default, Debug)]
 pub(crate) struct ProjectorWakeups(Arc<Mutex<HashMap<FederationId, Arc<Notify>>>>);
@@ -75,7 +73,7 @@ impl FederationObserver {
     }
 
     /// Processes the federation's stored sessions for one module.
-    async fn project(
+    pub(super) async fn project(
         &self,
         module: Arc<dyn ObserverModule>,
         federation_id: FederationId,
@@ -333,11 +331,6 @@ impl FederationObserver {
 
     async fn rebuild_read_models(&self, federation_bytes: &[u8], from: i32) -> anyhow::Result<()> {
         let mut connection = self.connection().await?;
-        let first_day_sql = "SELECT session_activity_floor($1, $2)";
-        let old_first_day: Option<NaiveDate> = connection
-            .query_one(first_day_sql, &[&federation_bytes, &from])
-            .await?
-            .get(0);
         let last_session: Option<i32> = connection
             .query_one(
                 "SELECT MAX(session_index) FROM sessions WHERE federation_id = $1",
@@ -348,8 +341,8 @@ impl FederationObserver {
         let mut start = from;
         loop {
             let end = match last_session {
-                Some(last) if start.saturating_add(REBUILD_SESSIONS) <= last => {
-                    start + REBUILD_SESSIONS - 1
+                Some(last) if last.saturating_sub(start) >= REBUILD_SESSIONS => {
+                    start + (REBUILD_SESSIONS - 1)
                 }
                 _ => i32::MAX,
             };
@@ -365,33 +358,22 @@ impl FederationObserver {
             start = end + 1;
         }
 
-        let new_first_day: Option<NaiveDate> = connection
-            .query_one(first_day_sql, &[&federation_bytes, &from])
-            .await?
-            .get(0);
-        let Some(mut day) = [old_first_day, new_first_day].into_iter().flatten().min() else {
-            return Ok(());
-        };
-        let last_day: Option<NaiveDate> = connection
-            .query_one(
-                "SELECT DATE(MAX(estimated_session_timestamp)) FROM session_times WHERE federation_id = $1",
-                &[&federation_bytes],
-            )
-            .await?
-            .get(0);
+        // PostgreSQL dates in old daily buckets may exceed chrono's range.
+        let mut after: Option<String> = None;
         loop {
-            let next = day + chrono::Days::new(REBUILD_DAYS);
-            let to = last_day.filter(|last| next <= *last).map(|_| next);
-            rebuild_step(
-                &mut connection,
-                "SELECT rebuild_daily_activity_days($1, $2, $3)",
-                &[&federation_bytes, &day, &to],
-            )
-            .await?;
-            let Some(to) = to else {
+            let dbtx = connection.transaction().await?;
+            dbtx.batch_execute("SET LOCAL lock_timeout = '60s'").await?;
+            after = dbtx
+                .query_one(
+                    "SELECT rebuild_next_activity_window($1, $2, $3::text::date)::text",
+                    &[&federation_bytes, &from, &after],
+                )
+                .await?
+                .try_get(0)?;
+            dbtx.commit().await?;
+            if after.is_none() {
                 break;
-            };
-            day = to;
+            }
         }
         Ok(())
     }
@@ -623,17 +605,14 @@ async fn complete_core_rows(
                         if stored_votes.is_none() {
                             stored_votes = Some(stored_items("block_height_votes").await?);
                         }
-                        if !stored_votes.as_ref().expect("just read").contains(&key) {
-                            insert_block_height_vote(dbtx, &at, height).await?;
+                        if !stored_votes.as_ref().expect("just read").contains(&key)
+                            && insert_block_height_vote(dbtx, &at, height).await?
+                        {
                             completed(session_index);
                         }
                     }
                     if let Some(time) = module.unix_time_vote(ci) {
-                        if stored_votes.is_none() {
-                            stored_votes = Some(stored_items("unix_time_votes").await?);
-                        }
-                        if !stored_votes.as_ref().expect("just read").contains(&key) {
-                            insert_unix_time_vote(dbtx, &at, time).await?;
+                        if insert_unix_time_vote(dbtx, &at, ci.module_instance_id(), time).await? {
                             completed(session_index);
                         }
                     }
