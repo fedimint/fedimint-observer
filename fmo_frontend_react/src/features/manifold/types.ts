@@ -88,6 +88,7 @@ export interface TrustCredential {
 export interface OperatedSeat {
   federation_id: string;
   federation_name: string | null;
+  federation_config_name?: string | null;
   peer_id: number;
 
   federation_guardians: number;

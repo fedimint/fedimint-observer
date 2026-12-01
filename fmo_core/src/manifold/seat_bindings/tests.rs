@@ -75,6 +75,12 @@ fn valid_bindings(seats: &FederationSeats) -> Vec<Value> {
         .collect()
 }
 
+pub(in crate::manifold) fn signed_directory_with_name(name: &str) -> (ClientConfig, String) {
+    let config = config(&[("federation_name", name)]);
+    let seats = FederationSeats::from_config(&config).unwrap();
+    (config, directory(valid_bindings(&seats)))
+}
+
 #[test]
 fn conformance_vectors_parse_in_their_peer_order() {
     let conformance: Value = serde_json::from_str(CONFORMANCE).unwrap();
