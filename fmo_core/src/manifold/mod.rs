@@ -5,6 +5,7 @@ pub mod discovery;
 mod listing;
 mod peerbadge;
 pub mod seat_bindings;
+mod seat_movements;
 
 pub(crate) use api::routes;
 use axum::extract::{Path, State};
@@ -14,9 +15,10 @@ use chrono::{DateTime, Utc};
 pub(crate) use collector::{check_manifold_schema, check_trusted_issuers, configured_relays};
 use fedimint_core::config::FederationId;
 use fmo_api_types::{ManifoldSeatBinding, ManifoldSeatBindingsReport, SeatBindingsStatus};
-use serde_json::{json, Map, Value};
+pub(crate) use seat_movements::{get_seat_movements, save_seat_bindings_observation};
+use serde_json::Value;
 
-use self::seat_bindings::{verify_for_federation, FederationSeats, SEAT_BINDINGS_META_KEY};
+use self::seat_bindings::{verify_for_federation, FederationSeats};
 use crate::error::ClientError;
 use crate::module::Services;
 
@@ -38,27 +40,6 @@ pub fn mg_display_name(xonly_key: &[u8; 32]) -> String {
         words.adjectives[pick(&digest[..8], words.adjectives.len())],
         words.nouns[pick(&digest[8..16], words.nouns.len())]
     )
-}
-
-/// Records the directory field of a freshly read consensus meta.
-pub(crate) async fn save_seat_bindings_observation(
-    services: &Services,
-    federation_id: FederationId,
-    consensus_meta: Option<&Map<String, Value>>,
-) {
-    let value = consensus_meta
-        .and_then(|meta| meta.get(SEAT_BINDINGS_META_KEY))
-        .and_then(Value::as_str);
-    if let Err(error) = services
-        .save_observation(
-            federation_id,
-            SEAT_BINDINGS_OBSERVATION,
-            &json!({ "value": value }),
-        )
-        .await
-    {
-        tracing::warn!(%error, "Could not persist Manifold seat bindings");
-    }
 }
 
 pub(crate) async fn get_seat_bindings(

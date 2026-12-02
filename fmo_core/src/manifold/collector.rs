@@ -183,6 +183,18 @@ CREATE INDEX advertisements_author ON advertisements (author);
 CREATE INDEX advertisements_credential_key ON advertisements (credential_key);
 CREATE INDEX presence_daily_day ON presence_daily (day);
 ",
+    r"
+CREATE TABLE seat_movements (
+    federation_id BYTEA NOT NULL REFERENCES federations(federation_id) ON DELETE CASCADE,
+    sequence BIGINT NOT NULL CHECK (sequence > 0),
+    peer_id INTEGER NOT NULL CHECK (peer_id BETWEEN 0 AND 65535),
+    previous_fman_pubkey BYTEA NOT NULL CHECK (octet_length(previous_fman_pubkey) = 32),
+    new_fman_pubkey BYTEA NOT NULL CHECK (octet_length(new_fman_pubkey) = 32),
+    observed_at TIMESTAMPTZ NOT NULL,
+    CHECK (previous_fman_pubkey <> new_fman_pubkey),
+    PRIMARY KEY (federation_id, sequence)
+);
+",
 ];
 
 pub fn configured_relays() -> Vec<String> {

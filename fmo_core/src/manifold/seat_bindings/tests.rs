@@ -13,7 +13,7 @@ fn compressed(byte: u8) -> String {
     PublicKey::from_secret_key(&Secp256k1::new(), &secret(byte)).to_string()
 }
 
-fn config(meta: &[(&str, &str)]) -> ClientConfig {
+pub(in crate::manifold) fn config(meta: &[(&str, &str)]) -> ClientConfig {
     let mut api_endpoints = Map::new();
     let mut broadcast = Map::new();
     for peer in 0..4u8 {
@@ -79,6 +79,19 @@ pub(in crate::manifold) fn signed_directory_with_name(name: &str) -> (ClientConf
     let config = config(&[("federation_name", name)]);
     let seats = FederationSeats::from_config(&config).unwrap();
     (config, directory(valid_bindings(&seats)))
+}
+
+pub(in crate::manifold) fn signed_directory(
+    seats: &FederationSeats,
+    updates: &[(u16, u8, u64)],
+) -> String {
+    let mut bindings = valid_bindings(seats);
+    for &(peer, mg, issued_at) in updates {
+        let mut payload = attestation(seats, peer, mg);
+        payload["issued_at"] = json!(issued_at);
+        bindings[usize::from(peer)] = sign(payload, mg);
+    }
+    directory(bindings)
 }
 
 #[test]

@@ -479,3 +479,19 @@ export interface ManifoldSeatBinding {
 
   issued_at: number;
 }
+
+export interface ManifoldSeatMovement {
+  id: string;
+  peer_id: number;
+  previous_fman_pubkey: string;
+  previous_display_name: string;
+  new_fman_pubkey: string;
+  new_display_name: string;
+  observed_at: string;
+}
+
+export interface ManifoldSeatMovementsPage {
+  items: ManifoldSeatMovement[];
+  next_after: string | null;
+  total: number;
+}

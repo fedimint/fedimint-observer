@@ -77,12 +77,12 @@ where
     })
 }
 
-fn encode_cursor<K: Serialize>(key: &K) -> String {
+pub(crate) fn encode_cursor<K: Serialize>(key: &K) -> String {
     let json = serde_json::to_vec(key).expect("cursor keys serialize");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
 }
 
-fn decode_cursor<K: DeserializeOwned>(cursor: &str) -> anyhow::Result<K> {
+pub(crate) fn decode_cursor<K: DeserializeOwned>(cursor: &str) -> anyhow::Result<K> {
     let invalid = || crate::error::ClientError::bad_request("Invalid page cursor");
     if cursor.len() > MAX_CURSOR_BYTES {
         return Err(invalid().into());

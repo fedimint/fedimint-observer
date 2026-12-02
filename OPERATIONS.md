@@ -214,6 +214,16 @@ new; a short relay answer, a lost message or the page bound fails the read. A
 credential shows as verified only while its issuer's revocations were read in
 full within the last 15 minutes (`fmo_manifold.revocation_checks`).
 
+Manifold migration 5 adds `fmo_manifold.seat_movements`. Start the worker to
+apply it before starting updated API replicas. The metadata poll records a
+movement when a verified seat changes Manifold Guardian keys. It keeps the
+last verified assignments through missing or invalid directories and can use
+the latest saved pre-upgrade snapshot as a baseline if it still verifies.
+History records when the observer first saw each change, including moves
+back to a previous guardian. The consensus metadata provides no reason for a
+move, and movements that happened entirely between successful polls are
+unavailable.
+
 The daily `manifold-issuers` workflow (`scripts/check-manifold-issuers.sh`)
 opens an issue when Fedi's pinned roster or authorities differ from these
 copies. The relays are outbound connections: allow them in the egress rules
@@ -303,7 +313,7 @@ empty, isolated database, rolls back its fixtures, and does not use
 | Variable | Command |
 | --- | --- |
 | `FMO_WORK_TEST_DATABASE` | `cargo test -p fmo_core postgres_ -- --ignored --test-threads=1` |
-| `FMO_MANIFOLD_TEST_DATABASE` | `cargo test -p fmo_core manifold::collector::tests::postgres_ -- --ignored` |
+| `FMO_MANIFOLD_TEST_DATABASE` | `cargo test -p fmo_core -- --ignored --test-threads=1 manifold::collector::tests::postgres_ manifold::seat_movements::tests::postgres_` |
 | `FMO_WALLETV2_TEST_DATABASE` | `cargo test -p fmo_module_walletv2 postgres_ -- --ignored` |
 | `FMO_LNV2_TEST_DATABASE` | `cargo test -p fmo_module_lnv2 postgres_ -- --ignored` |
 

@@ -20,6 +20,7 @@ import type {
   GuardianHealthWindow,
   FederationLiveHealth,
   ManifoldSeatBindingsReport,
+  ManifoldSeatMovementsPage,
   HistogramAverage,
   UtxoView,
 } from '../types/api';
@@ -125,6 +126,12 @@ export const api = {
 
   getManifoldSeatBindings: (id: string, signal?: AbortSignal) =>
     request<ManifoldSeatBindingsReport>(urls.seatBindings(id), { signal }),
+
+  getManifoldSeatMovements(id: string, limit: number, after?: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (after !== undefined) query.set('after', after);
+    return request<ManifoldSeatMovementsPage>(`${path`/federations/${id}/manifold/seat-movements`}?${query}`, { signal });
+  },
 
   getFederationHistogram(
     id: string,

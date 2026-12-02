@@ -13,6 +13,7 @@ import { GuardianTable } from '../features/guardians/components/GuardianTable';
 import { GuardianDetail } from '../features/guardians/components/GuardianDetail';
 import { ConnectivityMatrix } from '../features/guardians/components/ConnectivityMatrix';
 import { SeatBindingsPill } from '../features/guardians/components/GuardianBits';
+import { ManifoldSeatMovements } from '../features/guardians/components/ManifoldSeatMovements';
 import { seatBindingsExplanation } from '../features/guardians/lib/seatBindings';
 import type { GuardianRow } from '../features/guardians/lib/guardianModel';
 
@@ -163,6 +164,8 @@ export function FederationGuardians() {
             )}
           </Card>
         </div>
+
+        <ManifoldSeatMovements federationId={id} />
       </div>
 
       {selected && (

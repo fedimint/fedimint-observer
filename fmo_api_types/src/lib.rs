@@ -552,6 +552,24 @@ pub struct ManifoldSeatBinding {
     pub issued_at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManifoldSeatMovement {
+    pub id: String,
+    pub peer_id: u16,
+    pub previous_fman_pubkey: String,
+    pub previous_display_name: String,
+    pub new_fman_pubkey: String,
+    pub new_display_name: String,
+    pub observed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManifoldSeatMovementPage {
+    pub items: Vec<ManifoldSeatMovement>,
+    #[serde(flatten)]
+    pub page: ListPage,
+}
+
 /// never from relays per request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManifoldDiscovery<T> {

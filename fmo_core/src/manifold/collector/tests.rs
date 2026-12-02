@@ -65,7 +65,10 @@ async fn test_schema_at(
     let schema = format!("fmo_manifold_test_{name}_{}", std::process::id());
     client
         .batch_execute(&format!(
-            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; SET search_path TO {schema};"
+            "DROP SCHEMA IF EXISTS {schema} CASCADE;
+             CREATE SCHEMA {schema};
+             SET search_path TO {schema};
+             CREATE TABLE federations (federation_id BYTEA PRIMARY KEY);"
         ))
         .await?;
     for migration in &MIGRATIONS[..migrations] {

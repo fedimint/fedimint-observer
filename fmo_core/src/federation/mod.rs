@@ -58,6 +58,10 @@ pub fn get_federations_routes() -> Router<AppState> {
             "/:federation_id/manifold/seat-bindings",
             get(crate::manifold::get_seat_bindings),
         )
+        .route(
+            "/:federation_id/manifold/seat-movements",
+            get(crate::manifold::get_seat_movements),
+        )
         .route("/:federation_id/transactions", get(list_transactions))
         .route(
             "/:federation_id/transactions/:transaction_id",

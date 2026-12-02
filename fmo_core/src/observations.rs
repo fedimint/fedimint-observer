@@ -110,7 +110,7 @@ impl FederationObserver {
                             {
                                 crate::manifold::save_seat_bindings_observation(
                                     &services,
-                                    federation.federation_id,
+                                    &federation,
                                     raw.as_ref(),
                                 )
                                 .await;
