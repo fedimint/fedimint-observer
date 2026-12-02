@@ -63,7 +63,7 @@ export function GuardianDetail({ row, federation, broadcastKey, history7d, matri
 
       <Section title="Identity">
         <dl className="divide-y divide-line">
-          <Field label="Fedimint peer id"><span className="font-mono">{row.id}</span></Field>
+          <Field label="Guardian ID"><span className="font-mono">{row.id}</span></Field>
           <Field label="Name in config">{row.configName ?? <span className="text-ink-3">Not set</span>}</Field>
           <Field label="API endpoint"><span className="break-all font-mono text-xs text-ink-2">{row.url}</span></Field>
           <Field label="Guardian key">
@@ -80,14 +80,14 @@ export function GuardianDetail({ row, federation, broadcastKey, history7d, matri
                 <div className="text-ink-3">Bound {formatUtcDateTime(row.binding.issued_at * 1000)}</div>
               </div>
             ) : (
-              <span className="text-ink-3">{seatBindings?.status === 'verified' ? 'Not bound' : 'No verified seat binding'}</span>
+              <span className="text-ink-3">{seatBindings?.status === 'verified' ? 'Not assigned' : 'No verified assignment'}</span>
             )}
           </Field>
           <Field label="Operator">
             <span className="text-ink-3">
               {row.binding
                 ? 'Not established. The operator is the trust-credential holder behind the Manifold Guardian; the observer does not verify credentials yet.'
-                : 'Not established. The observer only knows operators through verified Manifold seat bindings and credentials.'}
+                : 'Not established. The observer only knows operators through verified Manifold Guardian assignments and credentials.'}
             </span>
           </Field>
         </dl>

@@ -24,7 +24,7 @@ export function ManifoldSeatMovements({ federationId }: { federationId: string }
       <CardHeader
         id="seat-movements-title"
         title="Manifold Guardian changes"
-        description="Verified changes to who operates each Fedimint seat"
+        description="From verified assignments in the federation's consensus metadata"
       />
       {pages.error && (
         <ErrorState
@@ -39,7 +39,7 @@ export function ManifoldSeatMovements({ federationId }: { federationId: string }
           {pages.page.items.map((movement) => (
             <li key={movement.id} className="grid gap-3 py-3 first:pt-0 last:pb-0 md:grid-cols-3 md:gap-4">
               <div>
-                <p className="text-sm font-medium text-ink">Fedimint seat {movement.peer_id}</p>
+                <p className="text-sm font-medium text-ink">Guardian {movement.peer_id}</p>
                 <p className="mt-0.5 text-xs text-ink-3">
                   First observed <time dateTime={movement.observed_at}>{formatUtcDateTime(movement.observed_at)}</time>
                 </p>
@@ -49,14 +49,14 @@ export function ManifoldSeatMovements({ federationId }: { federationId: string }
                   <dt className="text-xs text-ink-3">Previous Manifold Guardian</dt>
                   <dd className="mt-0.5 space-y-1">
                     <p className="break-words font-mono text-sm text-ink">{movement.previous_display_name}</p>
-                    <KeyChip value={movement.previous_fman_pubkey} label={`previous Manifold Guardian key for Fedimint seat ${movement.peer_id}`} />
+                    <KeyChip value={movement.previous_fman_pubkey} label={`previous Manifold Guardian key for guardian ${movement.peer_id}`} />
                   </dd>
                 </div>
                 <div className="min-w-0">
                   <dt className="text-xs text-ink-3">New Manifold Guardian</dt>
                   <dd className="mt-0.5 space-y-1">
                     <p className="break-words font-mono text-sm text-ink">{movement.new_display_name}</p>
-                    <KeyChip value={movement.new_fman_pubkey} label={`new Manifold Guardian key for Fedimint seat ${movement.peer_id}`} />
+                    <KeyChip value={movement.new_fman_pubkey} label={`new Manifold Guardian key for guardian ${movement.peer_id}`} />
                   </dd>
                 </div>
               </dl>

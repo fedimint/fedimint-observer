@@ -121,14 +121,14 @@ export function FederationGuardians() {
           <Card aria-labelledby="bindings-title" className="min-w-0">
             <CardHeader
               id="bindings-title"
-              title={<span className="inline-flex items-center gap-2">Manifold seat bindings <span className="rounded bg-manifold-soft px-1.5 py-px text-xs font-medium text-manifold-ink">Manifold</span></span>}
-              description="Seat bindings (fedi:fman_seat_bindings) from the guardians' consensus metadata, verified by the observer"
+              title="Manifold Guardian assignments"
+              description="Verified against the federation's consensus metadata"
               meta={seatBindings.data?.observed_at ? <DataStamp kind="live" at={seatBindings.data.observed_at} staleAfterSeconds={2 * 3600} /> : undefined}
             />
             {seatBindings.failed ? (
-              <ErrorState title="Could not load the seat-binding check" onRetry={seatBindings.reload} />
+              <ErrorState title="Could not load Manifold Guardian assignments" onRetry={seatBindings.reload} />
             ) : !seatBindings.data ? (
-              <LoadingBlock label="Loading seat bindings" rows={3} />
+              <LoadingBlock label="Loading Manifold Guardian assignments" rows={3} />
             ) : (
               <div className="space-y-3">
                 <SeatBindingsPill report={seatBindings.data} />
@@ -136,10 +136,10 @@ export function FederationGuardians() {
                 {seatBindings.data.status === 'verified' && (
                   <div className="overflow-x-auto scrollbar-thin">
                     <table className="w-full min-w-[480px] text-xs">
-                      <caption className="sr-only">Verified seat bindings</caption>
+                      <caption className="sr-only">Verified Manifold Guardian assignments</caption>
                       <thead className="text-left text-xs text-ink-3">
                         <tr>
-                          <th scope="col" className="py-1.5 pr-3 font-medium">Fedimint seat</th>
+                          <th scope="col" className="py-1.5 pr-3 font-medium">Guardian ID</th>
                           <th scope="col" className="py-1.5 pr-3 font-medium">Manifold Guardian</th>
                           <th scope="col" className="py-1.5 pr-3 font-medium">Key</th>
                           <th scope="col" className="py-1.5 font-medium">Signed</th>
@@ -152,7 +152,7 @@ export function FederationGuardians() {
                             <td className="py-2 pr-3">
                               <Link to={`/manifold/guardians/${binding.fman_pubkey}`} className="font-mono text-manifold-ink hover:underline">{binding.display_name}</Link>
                             </td>
-                            <td className="py-2 pr-3"><KeyChip value={binding.fman_pubkey} label={`Manifold Guardian key for Fedimint seat ${binding.peer_id}`} /></td>
+                            <td className="py-2 pr-3"><KeyChip value={binding.fman_pubkey} label={`Manifold Guardian key for guardian ${binding.peer_id}`} /></td>
                             <td className="py-2 text-ink-3">{formatUtcDateTime(binding.issued_at * 1000)}</td>
                           </tr>
                         ))}

@@ -50,7 +50,7 @@ export function useGuardianHistory(id: string, window: GuardianHealthWindow, ena
 }
 
 export function useSeatBindings(id: string) {
-  return useApiResource((signal) => api.getManifoldSeatBindings(id, signal), [id], { label: 'Manifold seat bindings' });
+  return useApiResource((signal) => api.getManifoldSeatBindings(id, signal), [id], { label: 'Manifold Guardian assignments' });
 }
 
 

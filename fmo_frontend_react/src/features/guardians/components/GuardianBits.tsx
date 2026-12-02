@@ -60,7 +60,7 @@ export function GuardianIdentity({ row, onSelect, linkManifold = true }: Guardia
           to={`/manifold/guardians/${row.binding!.fman_pubkey}`}
           onClick={(event) => event.stopPropagation()}
           className="mt-0.5 inline-flex max-w-full items-center gap-1 text-xs text-manifold-ink hover:underline"
-          title="Manifold Guardian that signed this seat's binding"
+          title="Manifold Guardian that signed this assignment"
         >
           {manifold}
         </Link>

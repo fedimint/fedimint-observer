@@ -79,12 +79,12 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
               help={`How many guardians answer the observer, against the ${res.threshold} of ${res.total} that consensus needs. It is the observer's view only: guardians the observer cannot reach may still reach each other, and guardians that answer it may still fail to make progress.`}
             />
             <Kpi
-              label="Manifold seat bindings"
+              label="Manifold Guardian assignments"
               value={seatBindings.data?.status === 'verified'
                 ? <span className="tabular text-manifold-ink">{seatBindings.data.distinct_guardians}<span className="text-ink-3"> MG {seatBindings.data.distinct_guardians === 1 ? 'identity' : 'identities'}</span></span>
                 : <StatusPill tone={binding.tone} size="md">{binding.tone === 'warn' ? 'Failed' : 'None'}</StatusPill>}
-              detail={seatBindings.data?.status === 'verified' ? `Verified for all ${res.total} seats` : binding.label}
-              help={`${seatBindingsExplanation(seatBindings.data)} This counts distinct Manifold Guardian (MG) identities, not independent operators: one MG identity may run several seats, and one operator may control several MG identities.`}
+              detail={seatBindings.data?.status === 'verified' ? `Verified for ${res.total} ${res.total === 1 ? 'guardian' : 'guardians'}` : binding.label}
+              help={`${seatBindingsExplanation(seatBindings.data)} One Manifold Guardian identity may operate several of the federation's guardians, and one operator may control several Manifold Guardian identities.`}
             />
             <Kpi
               label="Last answer"

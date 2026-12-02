@@ -117,7 +117,7 @@ export function GuardianTable({ rows, onSelect }: GuardianTableProps) {
           <caption className="sr-only">Guardians of this federation. Select a row for details.</caption>
           <thead className="border-b border-line text-xs text-ink-3">
             <tr>
-              <ColumnHeader label="Guardian" sortKey="id" {...header} help="Fedimint peer id and the name in the federation config. A Manifold identity shows only when a verified seat binding names one." />
+              <ColumnHeader label="Guardian" sortKey="id" {...header} help="Guardian ID and name from the federation config. The Manifold Guardian appears when Observer verifies the assignment." />
               <ColumnHeader label="Status" sortKey="state" {...header} />
               <ColumnHeader label="7d" sortKey="uptime7d" align="right" {...header} help="Share of the observer's polls answered over the last 7 days." />
               <ColumnHeader label="30d" sortKey="uptime30d" align="right" {...header} help="Share of the observer's polls answered over the last 30 days." />
