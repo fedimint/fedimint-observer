@@ -139,7 +139,7 @@ export function FederationGuardians() {
                       <caption className="sr-only">Verified seat bindings</caption>
                       <thead className="text-left text-xs text-ink-3">
                         <tr>
-                          <th scope="col" className="py-1.5 pr-3 font-medium">Seat</th>
+                          <th scope="col" className="py-1.5 pr-3 font-medium">Fedimint seat</th>
                           <th scope="col" className="py-1.5 pr-3 font-medium">Manifold Guardian</th>
                           <th scope="col" className="py-1.5 pr-3 font-medium">Key</th>
                           <th scope="col" className="py-1.5 font-medium">Signed</th>
@@ -152,7 +152,7 @@ export function FederationGuardians() {
                             <td className="py-2 pr-3">
                               <Link to={`/manifold/guardians/${binding.fman_pubkey}`} className="font-mono text-manifold-ink hover:underline">{binding.display_name}</Link>
                             </td>
-                            <td className="py-2 pr-3"><KeyChip value={binding.fman_pubkey} label={`Manifold Guardian key of seat ${binding.peer_id}`} /></td>
+                            <td className="py-2 pr-3"><KeyChip value={binding.fman_pubkey} label={`Manifold Guardian key for Fedimint seat ${binding.peer_id}`} /></td>
                             <td className="py-2 text-ink-3">{formatUtcDateTime(binding.issued_at * 1000)}</td>
                           </tr>
                         ))}
