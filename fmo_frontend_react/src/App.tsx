@@ -13,6 +13,7 @@ import {
   FederationSection,
 } from './pages/federationPages';
 
+const Activity = lazy(() => import('./pages/Activity').then((module) => ({ default: module.Activity })));
 const Nostr = lazy(() => import('./pages/Nostr').then((module) => ({ default: module.Nostr })));
 const ManifoldDirectory = lazy(() => import('./pages/ManifoldDirectory').then((module) => ({ default: module.ManifoldDirectory })));
 const ManifoldOperator = lazy(() => import('./pages/ManifoldOperator').then((module) => ({ default: module.ManifoldOperator })));
@@ -42,6 +43,7 @@ function AppRoutes() {
         <Suspense fallback={<div role="status" className="min-h-[60vh] py-6 text-sm text-ink-3">Loading page…</div>}>
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/activity" element={<Activity />} />
             <Route path="/nostr" element={<Nostr />} />
             <Route path="/federations/:id" element={<PerFederation page={FederationLayout} />}>
               <Route index element={<FederationDetail />} />
