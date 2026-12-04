@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 
 import type { ChartCanvasProps } from './ChartCanvas';
 
 const FEATURES = {
+  bar: () => import('./chartFeatures/bar'),
   markLine: () => import('./chartFeatures/markLine'),
   dataZoom: () => import('./chartFeatures/dataZoom'),
 };

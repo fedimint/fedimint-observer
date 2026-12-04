@@ -12,6 +12,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::meta::{ConsensusMetaCache, MetaOverrideCache};
 use crate::config::{get_config_routes, FederationConfigCache};
+use crate::federation::activity::ActivityCache;
 use crate::federation::get_federations_routes;
 use crate::federation::nostr::{get_nostr_federations, publish_federation_event};
 use crate::federation::observer::FederationObserver;
@@ -63,6 +64,7 @@ struct AppState {
     consensus_meta_cache: ConsensusMetaCache,
     federation_observer: FederationObserver,
     http_metrics: Arc<http::HttpMetrics>,
+    activity_cache: Arc<ActivityCache>,
 }
 
 pub struct FedimintObserver;
@@ -164,6 +166,7 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
             consensus_meta_cache: Default::default(),
             federation_observer,
             http_metrics,
+            activity_cache: Default::default(),
         });
 
     let listener = tokio::net::TcpListener::bind(&args.bind)

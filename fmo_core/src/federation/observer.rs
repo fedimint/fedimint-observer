@@ -59,6 +59,7 @@ const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v12.sql"),
     include_str!("../../schema/v13.sql"),
     include_str!("../../schema/v14.sql"),
+    include_str!("../../schema/v15.sql"),
 ];
 const NO_ACTIVITY: FederationActivity = FederationActivity {
     num_transactions: 0,

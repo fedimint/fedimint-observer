@@ -1,3 +1,4 @@
+pub(crate) mod activity;
 pub(crate) mod api_clients;
 pub mod db;
 pub mod endpoints;
@@ -38,6 +39,8 @@ pub fn get_federations_routes() -> Router<AppState> {
         .route("/", get(list_observed_federations))
         .route("/", put(add_observed_federation))
         .route("/totals", get(get_federation_totals))
+        .route("/activity", get(activity::series))
+        .route("/activity/sources", get(activity::sources))
         // TODO: move to nostr module
         .route("/nostr/rating", put(publish_rating_event))
         .route("/page", get(list::list_federation_page))

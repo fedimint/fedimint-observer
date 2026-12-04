@@ -307,13 +307,9 @@ pub(crate) async fn apply_deposit(
         )
         .await?;
     if updated > 0 {
-        tx.execute("SELECT lock_federation_read_models($1)", &[&bytes])
-            .await?;
         tx.execute(
-            "UPDATE federation_daily_activity a SET volume_msat=a.volume_msat+$3
-             FROM session_times s WHERE s.federation_id=$1 AND s.session_index=$2
-             AND a.federation_id=s.federation_id AND a.day=DATE(s.estimated_session_timestamp)",
-            &[&bytes, &session, &amount],
+            "SELECT record_walletv2_activity_volume($1, $2, $3, $4)",
+            &[&bytes, &txid, &session, &amount],
         )
         .await?;
     }
