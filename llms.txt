@@ -1,194 +1,20 @@
-# Fedimint Observer API
+# Fedimint Observer
 
-> HTTP API for inspecting Fedimint invite codes and querying observed federations,
-> transactions, guardians, wallets, Lightning gateways, and Nostr announcements.
+> Public monitoring of Fedimint federations, guardians, wallets and Lightning gateways.
 
-[API base for this deployment](https://observer.fedimint.org/api)
+## Pages
 
-The public instance uses [https://observer.fedimint.org/api](https://observer.fedimint.org/api).
-Append the paths below to the API base. Replace `{id}` and `{transaction_id}` with
-64-character hexadecimal IDs. URL-encode invite codes and cursor values.
-The `/config/*` routes are the stable configuration inspection API. The monitoring
-and discovery routes may change.
+- [Federations](/): Observed federations, aggregate assets and recent activity.
+- [Nostr announcements](/nostr): Federation discovery through public Nostr announcements.
+- [Source code](https://github.com/fedimint/fedimint-observer): Implementation and development documentation.
 
-Most endpoints return JSON. Send JSON bodies with `Content-Type: application/json`.
-Fields ending in `_msat` and amount objects such as `{"msats":1000}` use millisatoshis.
-One BTC equals 100,000,000,000 msat. Timestamps use ISO 8601 or Unix seconds,
-depending on the field. Nullable balances and observations may be unavailable.
+## Public data (https://observer.fedimint.org/api)
 
-Cursor-paged routes accept `limit` from 1 to 500 (default 100) unless specified.
-For responses with `next_after`, pass it unchanged as `after` with the same
-filters and sort. A null cursor marks the last page. The transaction list,
-session list, wallet history, and UTXO report have their own pagination rules
-below. Application errors generally return `{"error":"message"}`. Check the HTTP
-status and response content type as framework and proxy errors can be plain text.
+- [Federation summaries](https://observer.fedimint.org/api/federations): Observed federation identifiers, health and recent activity.
+- [Aggregate statistics](https://observer.fedimint.org/api/federations/totals): Federation count, transactions, public volume and bitcoin held by all active federations (not just one search or page), with how many report a balance.
 
-## Configuration by invite code
-
-- `GET /config/{invite}` returns the client configuration, including guardian
-  endpoints, metadata, and module configurations keyed by instance ID.
-- `GET /config/{invite}/id` returns the federation ID embedded in the invite
-  as a JSON string.
-- `GET /config/{invite}/meta` returns a JSON object of resolved metadata fields.
-- `GET /config/{invite}/module_kinds` returns the distinct configured module
-  kinds as an array of strings.
-- `GET /config/{invite}/gateways` returns an array of Lightning v1 gateways
-  announced by the federation's guardians. This route requires the Lightning
-  v1 observer module.
-
-## Observed federations
-
-- `GET /federations` returns an unpaged array of federation summaries. Each
-  summary includes `id`, `name`, `invite`, `health`, `deposits` (observed wallet
-  balance when available), `nostr_votes`, and `last_7d_activity`.
-- `GET /federations/page` returns `federations`, `next_after`, `total`, and
-  `activity_scale`. Use `group=active|offline|shut_down` (default `active`),
-  `search` for a name, ID, or invite code, `sort=assets|volume|transactions|name`
-  (default `assets`), and `dir=asc|desc`. Direction defaults to ascending for
-  `name` and descending for the other sorts.
-- `GET /federations/totals` returns `federations` (observed federations excluding
-  those classified offline), lifetime `tx_count` and `tx_volume` across observed
-  federations, and `active_assets` with `active_assets_reporting` and
-  `active_assets_unknown` for balance coverage.
-- `GET /federations/{id}` returns `session_count`, `total_assets_msat`, and
-  `module_sessions` with the processing position of each observer module.
-- `GET /federations/{id}/summary` returns one federation summary, including
-  `module_kinds` keyed by instance ID and the wallet `network` where available.
-- `GET /federations/{id}/config` returns the stored canonical client configuration.
-- `GET /federations/{id}/meta` returns a JSON object of resolved metadata fields.
-
-## Transactions and sessions
-
-- `GET /federations/{id}/transactions` returns an array of recorded transaction
-  IDs in ID order. Pass the last returned ID as `after`. An empty page ends the list.
-- `GET /federations/{id}/transactions/count` returns a JSON integer count of
-  recorded transactions.
-- `GET /federations/{id}/transactions/{transaction_id}` returns decoded debug
-  descriptions as `inputs` and `outputs` arrays of strings.
-- `GET /federations/{id}/transactions/histogram` counts transactions with at
-  least one input and sums known input amounts by estimated UTC session date. Use
-  `average=0|7|30` (default `0`) and `outliers=include|exclude` (default
-  `include`). Each entry in `days` has `date`, `count`, `volume_msat`,
-  `avg_count`, `avg_volume_msat`, and `outlier`. `total_count` and
-  `total_volume_msat` omit days flagged as outliers when exclusion is enabled.
-- `GET /federations/{id}/sessions` returns an object keyed by session index.
-  Each value contains `transactions`. Pass the highest returned session index as
-  `after`. An empty page ends the list.
-- `GET /federations/{id}/sessions/count` returns a JSON integer count of
-  recorded sessions.
-
-Both the transaction ID and session lists accept `limit` from 1 to 500
-(default 100).
-
-## Guardian health and federation seats
-
-- `GET /federations/{id}/health` returns guardian health keyed by peer ID,
-  including latest samples, uptime, latency, and software version where available.
-- `GET /federations/{id}/health/history` returns guardian availability and
-  latency buckets for `window=24h|7d|30d` (default `7d`). The response includes
-  `start`, `bucket_seconds`, `bucket_count`, `generated_at`, and `guardians`.
-- `GET /federations/{id}/health/live` returns `generated_at` and `guardians`
-  with the latest stored poll and reply times from the past hour, plus
-  guardian-reported peer connectivity when available.
-- `GET /federations/{id}/manifold/seat-bindings` returns current published bindings,
-  their `observed_at` time, and verification `status` (`not_observed`,
-  `not_published`, `invalid`, or `verified`).
-- `GET /federations/{id}/manifold/seat-movements` returns verified changes to
-  existing seat assignments, newest first. The response has `items`,
-  `next_after`, and `total`. Each item includes `peer_id`, previous and new
-  Manifold Guardian keys, and `observed_at`.
-
-## Wallet and Lightning modules
-
-Observer module routes depend on the modules installed on the server and
-configured on the federation. Wallet v2 history and the Lightning v2 registry
-require `module_instance_id` when more than one matching instance exists. See
-`GET /federations/{id}/config` for the configured instance IDs.
-
-- `GET /federations/{id}/utxos` returns a Wallet v1 UTXO reconciliation report
-  with `utxos`, `guardians`, status `counts`, and pagination fields including
-  `total_rows` and `page_count`. Use `view=all|verified|pending|mismatch`
-  (default `all`), `search`, `page` starting at 1, and `limit` from 1 to 100
-  (default 25).
-- `GET /federations/{id}/wallet-v2/history` returns on-chain `transactions` in
-  descending index order, observed balance fields, and freshness and accounting
-  flags. Use `limit` from 1 to 100 (default 20). Pass the numeric `next_before`
-  as `before` until it is null.
-- `GET /federations/{id}/gateways/overview` returns Lightning v1 gateway
-  health, registration, and activity. It includes `summary`, and by default
-  `gateways`, `page`, and available `uptime_trend`. Use
-  `window=24h|7d|30d|90d` (default `7d`) and `include=gateways,trend` to select
-  sections. For the directory, use `search`,
-  `status=all|online|degraded|offline|unknown|retired` (default `all`, which
-  excludes retired gateways), `sort=freshness|status|uptime|activity` (default
-  `freshness`), and `dir=asc|desc` (default `desc`). Continue with
-  `page.next_after`.
-- `GET /federations/{id}/gateways/v2` returns Lightning v2 `gateways`,
-  `totals`, an `availability_trend`, and `activity_caught_up` indicating whether
-  contract processing has reached the stored session tip. Use
-  `window=24h|7d|30d|90d` (default `7d`) and `limit` from 1 to 100 (default
-  100). `next_after` contains a gateway endpoint URL, so URL-encode it when
-  passing it as `after`.
-- `POST /federations/{id}/nonces/spend` looks up known Mint v1 note nonces.
-  Send a JSON object such as `{"nonces":["<nonce>"]}` with up to 1,000 entries.
-  The response maps matched nonces to `session_index` and an optional
-  `estimated_timestamp`.
-
-## Nostr discovery and publishing
-
-- `GET /nostr/federations` returns an unpaged map from announced federation IDs
-  to invite codes.
-- `GET /nostr/federations/page` returns `federations`, `next_after`, and
-  `total`. Filter by `group=online|offline|unobserved` (default `online`).
-- `PUT /nostr/federations` accepts a signed Nostr event of kind `38173`. The
-  `d` tag identifies the federation and the `u` tag supplies a matching invite.
-- `PUT /federations/nostr/rating` accepts a signed Nostr event of kind `38000`
-  with the observed federation ID in the `d` tag. A leading `[1/5]` through
-  `[5/5]` in `content` supplies a star rating.
-
-Send the complete signed event object for Nostr publishing. Both writes return
-an empty body on success and authenticate through the event signature.
-
-## Manifold discovery
-
-- `GET /manifold/guardians` returns a directory with `data`, `observed_at`,
-  `relays`, a nested `page`, and directory `facets`. Filter by `search`,
-  `verification=verified|failed|unavailable|none`, `version` (Fedimint major
-  and minor version), `size` (advertised federation size), and
-  `fresh_only=true`. Sort by `freshness|price_asc|price_desc|name` (default
-  `freshness`). Continue with `page.next_after`.
-- `GET /manifold/guardians/{fman_pubkey}` returns a profile in `data` for a
-  64-character lowercase hex Manifold Guardian key. It includes the summary,
-  known federation seats, version history, and observation history.
-- `GET /manifold/flip-providers` returns FLIP provider advertisements in
-  `data`, with credential assessments, `observed_at`, `relays`, and a nested
-  `page`. Continue with `page.next_after`.
-
-## Administration and service health
-
-Admin routes below require `Authorization: Bearer <token>` with the server's
-`FO_ADMIN_AUTH` token. Deployments may restrict admin routes and metrics at the
-reverse proxy.
-
-- `PUT /federations` adds an observed federation. Send
-  `{"invite":"<invite-code>"}`. Returns the federation ID as a JSON string.
-- `POST /federations/{id}/backfill` queues reprocessing of stored sessions.
-  Send a JSON object with optional inclusive `session_start` and `session_end`.
-  They default to zero and the last stored session. Returns HTTP 202 with the
-  accepted range.
-- `POST /federations/{id}/modules/{kind}/reset` resets a module projector's
-  processing position. Send `{"session_start":0,"clean":false}` or use those
-  defaults with an empty JSON object. Set `clean` to true to also clear the
-  module's projected rows. Returns an empty body on success.
-- `GET /health` responds with plain text when the HTTP process is running.
-- `GET /live` responds with plain text for liveness probes.
-- `GET /ready` returns HTTP 200 when the worker health and database checks pass
-  and HTTP 503 otherwise.
-- `GET /metrics` returns Prometheus text metrics where exposed.
-
-Session timestamps are estimated. Balances, health samples, and availability
-data can be stale or incomplete. Gateway health represents observed reachability.
-
-See the [serialized API types](https://github.com/fedimint/fedimint-observer/blob/master/fmo_api_types/src/lib.rs)
-and [deployment documentation](https://github.com/fedimint/fedimint-observer/blob/master/OPERATIONS.md)
-for exact field definitions and server settings.
+Federation pages use /federations/{id}. Lightning v2 gateway pages use
+/federations/{id}/gateways/v2.
+API snapshots can be stale or incomplete. An online gateway observation does not
+guarantee Lightning liquidity or successful payment routing. This website does
+not advertise an autonomous agent or MCP service.
