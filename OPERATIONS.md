@@ -45,9 +45,11 @@ just run
    sessions (Wallet v2 deposits, Lightning v2 contract activity); the gateway
    API reports `activity_caught_up` once that replay has finished. Core v15
    builds the Lightning funding index and queues historical module activity in
-   the existing session-time repair worker. The aggregate activity API reports
-   the number of selected federations still preparing data as
-   `pending_federations`.
+   the existing session-time repair worker. The collector also fills the Activity
+   source directory and verifies saved Manifold seat observations before serving
+   requests, in batches of 64 federations. This reads federation configs and
+   their latest saved seat observations. The aggregate activity API reports the
+   number of selected federations still preparing rollups as `pending_federations`.
 4. Check `/ready`, then start API replicas with the same binary and module set,
    and deploy the matching frontend.
 5. Downgrading the binary after migration is refused. Roll back by restoring a

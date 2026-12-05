@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -6,23 +6,20 @@ use axum::extract::{Query, State};
 use axum::Json;
 use chrono::{Datelike, Days, NaiveDate, Utc};
 use deadpool_postgres::GenericClient;
-use fedimint_core::config::{ClientConfig, FederationId};
-use fedimint_core::encoding::{Decodable, Encodable};
+use fedimint_core::config::FederationId;
+use fedimint_core::encoding::Encodable;
 use fmo_api_types::{
     ActivityBucket, ActivityFederation, ActivityFederationPage, ActivityInterval,
     FederationActivitySeries, ListPage,
 };
-use futures::TryStreamExt;
 use serde::Deserialize;
 use tokio::sync::Mutex;
-use tokio_postgres::types::ToSql;
-use tokio_postgres::{Row, RowStream};
+use tokio_postgres::Row;
 
 use super::observer::federation_id_from_db;
 use crate::error::ClientError;
-use crate::manifold::seat_bindings::{verify_for_federation, FederationSeats};
 use crate::manifold::SEAT_BINDINGS_OBSERVATION;
-use crate::pagination::{decode_cursor, encode_cursor, key_text, Page};
+use crate::pagination::{decode_cursor, encode_cursor, Page, KEY_TEXT_CHARS};
 use crate::AppState;
 
 const DEFAULT_START_OFFSET: Days = Days::new(89);
@@ -40,7 +37,17 @@ const SERIES_SQL: &str = "
               AND (r.block_height = -1 OR r.attempted_at IS NOT NULL)
         ) AS pending
         FROM federations f
-        WHERE $4::bytea[] IS NULL OR f.federation_id = ANY($4)
+        LEFT JOIN federation_activity_sources m
+             ON ($5::integer IS NOT NULL OR $6::integer IS NOT NULL)
+            AND m.federation_id = f.federation_id
+        WHERE ($4::bytea[] IS NULL OR f.federation_id = ANY($4))
+          AND ($5::integer IS NULL OR m.guardians >= $5)
+          AND ($6::integer IS NULL OR m.guardians <= $6)
+          AND (NOT $7 OR EXISTS (
+                SELECT 1 FROM federation_observations b
+                WHERE b.federation_id = f.federation_id AND b.kind = $8
+                  AND b.data @> '{\"currently_verified\": true}'::jsonb
+          ))
     ),
     availability AS (
         SELECT COUNT(*) AS federations, COUNT(*) FILTER (WHERE pending) AS pending_federations
@@ -64,6 +71,42 @@ const SERIES_SQL: &str = "
            module, federation_count, federation_volume_msat, user_count, user_volume_msat
     FROM availability LEFT JOIN activity ON true
     ORDER BY bucket_start, weekday, module";
+
+const SOURCE_PAGE_SQL: &str = "
+    WITH sources AS (
+        SELECT s.federation_id, s.guardians,
+               COALESCE(CASE WHEN jsonb_typeof(m.data->'federation_name') = 'string'
+                             THEN m.data->>'federation_name' END, s.config_name) AS name
+        FROM federation_activity_sources s
+        LEFT JOIN federation_observations m
+          ON m.federation_id = s.federation_id AND m.kind = 'meta'
+    ), matching AS NOT MATERIALIZED (
+        SELECT federation_id, name, guardians,
+               COALESCE(name, '') = '' AS unnamed,
+               LEFT(LOWER(COALESCE(name, '')), $6) COLLATE \"C\" AS sort_name
+        FROM sources
+        WHERE $1 = '' OR POSITION(LOWER($1) IN LOWER(name)) > 0
+           OR starts_with(encode(federation_id, 'hex'), LOWER($1))
+    ), page AS (
+        SELECT * FROM matching
+        WHERE $2::boolean IS NULL OR (unnamed, sort_name, federation_id) > ($2, $3, $4)
+        ORDER BY unnamed, sort_name, federation_id
+        LIMIT $5
+    )
+    SELECT totals.total, page.*
+    FROM (SELECT COUNT(*) AS total FROM matching) totals
+    LEFT JOIN page ON true
+    ORDER BY page.unnamed, page.sort_name, page.federation_id";
+
+const SELECTED_SOURCES_SQL: &str = "
+    SELECT s.federation_id, s.guardians,
+           COALESCE(CASE WHEN jsonb_typeof(m.data->'federation_name') = 'string'
+                         THEN m.data->>'federation_name' END, s.config_name) AS name
+    FROM federation_activity_sources s
+    LEFT JOIN federation_observations m
+      ON m.federation_id = s.federation_id AND m.kind = 'meta'
+    WHERE s.federation_id = ANY($1::bytea[])
+    ORDER BY s.federation_id";
 
 /// One shared result for the default view. Custom selections and dates have
 /// independent cardinalities and stay out of this cache.
@@ -147,15 +190,6 @@ impl SeriesQuery {
         }
         Ok(())
     }
-
-    fn includes_guardian_count(&self, count: u32) -> bool {
-        self.min_guardians.is_none_or(|min| count >= u32::from(min))
-            && self.max_guardians.is_none_or(|max| count <= u32::from(max))
-    }
-
-    fn needs_sources(&self) -> bool {
-        self.scope != Scope::All || self.min_guardians.is_some() || self.max_guardians.is_some()
-    }
 }
 
 pub(super) async fn series(
@@ -168,7 +202,9 @@ pub(super) async fn series(
     params.check_guardian_range()?;
 
     let observer = &state.federation_observer;
-    if !params.needs_sources()
+    if params.scope == Scope::All
+        && params.min_guardians.is_none()
+        && params.max_guardians.is_none()
         && params.interval == ActivityInterval::Day
         && to == today
         && today.checked_sub_days(DEFAULT_START_OFFSET) == Some(from)
@@ -197,27 +233,15 @@ async fn load_series(
     to: NaiveDate,
     requested: Option<Vec<Vec<u8>>>,
 ) -> anyhow::Result<FederationActivitySeries> {
-    let mut selected = Vec::new();
-    let mut matching = None;
-    if params.needs_sources() {
-        let mut ids = Vec::new();
-        let manifold_only = params.scope == Scope::Manifold;
-        let mut rows =
-            Box::pin(source_rows(connection, requested.as_deref(), manifold_only).await?);
-        while let Some(row) = rows.try_next().await? {
-            let (source, config) = read_source(&row)?;
-            if params.includes_guardian_count(source.guardians)
-                && (!manifold_only || has_verified_seats(&row, &config)?)
-            {
-                ids.push(source.id.consensus_encode_to_vec());
-            }
-            if params.scope == Scope::Selected {
-                selected.push(source);
-            }
-        }
-        selected.sort_unstable_by_key(|source| source.id);
-        matching = Some(ids);
-    }
+    let selected = match requested.as_deref() {
+        Some(ids) if !ids.is_empty() => connection
+            .query(SELECTED_SOURCES_SQL, &[&ids])
+            .await?
+            .iter()
+            .map(read_source)
+            .collect::<anyhow::Result<_>>()?,
+        _ => Vec::new(),
+    };
 
     let period = match params.interval {
         ActivityInterval::Day => "day",
@@ -226,7 +250,19 @@ async fn load_series(
         ActivityInterval::Weekday => "weekday",
     };
     let rows = connection
-        .query(SERIES_SQL, &[&from, &to, &period, &matching])
+        .query(
+            SERIES_SQL,
+            &[
+                &from,
+                &to,
+                &period,
+                &requested,
+                &params.min_guardians.map(i32::from),
+                &params.max_guardians.map(i32::from),
+                &(params.scope == Scope::Manifold),
+                &SEAT_BINDINGS_OBSERVATION,
+            ],
+        )
         .await?;
     let summary = rows.first().context("Activity query returned no summary")?;
     let mut buckets = Vec::new();
@@ -276,17 +312,25 @@ pub(super) async fn sources(
         after: None,
         limit: params.limit,
     }
-    .limit()? as usize;
+    .limit()?;
     let search = params.search.as_deref().unwrap_or_default().trim();
     if search.len() > MAX_SEARCH_BYTES {
         return Err(ClientError::bad_request("Federation search is too long").into());
     }
-    let needle = search.to_lowercase();
-    let after = params.after.as_deref().map(decode_cursor).transpose()?;
+    if search.contains('\0') {
+        return Err(ClientError::bad_request("Invalid federation search").into());
+    }
+    let after: Option<SourceKey> = params.after.as_deref().map(decode_cursor).transpose()?;
+    if after
+        .as_ref()
+        .is_some_and(|(_, name, _)| name.contains('\0'))
+    {
+        return Err(ClientError::bad_request("Invalid page cursor").into());
+    }
     Ok(Json(
         read_source_page(
             &state.federation_observer.connection().await?,
-            &needle,
+            search,
             after,
             limit,
         )
@@ -296,106 +340,59 @@ pub(super) async fn sources(
 
 async fn read_source_page(
     connection: &impl GenericClient,
-    needle: &str,
+    search: &str,
     after: Option<SourceKey>,
-    limit: usize,
+    limit: i64,
 ) -> anyhow::Result<ActivityFederationPage> {
-    let mut rows = Box::pin(source_rows(connection, None, false).await?);
-    let mut page = BTreeMap::new();
-    let mut total = 0;
-    while let Some(row) = rows.try_next().await? {
-        let (source, _) = read_source(&row)?;
-        let name = source.name.as_deref().unwrap_or_default().to_lowercase();
-        if !needle.is_empty()
-            && !name.contains(needle)
-            && !source.id.to_string().starts_with(needle)
-        {
-            continue;
-        }
-        total += 1;
-        let key = (name.is_empty(), key_text(&name), source.id);
-        if after.as_ref().is_some_and(|cursor| key <= *cursor) {
-            continue;
-        }
-        page.insert(key, source);
-        // Keep only the first matching page and the row that proves there is a
-        // next page.
-        if page.len() > limit + 1 {
-            page.pop_last();
+    let after_unnamed = after.as_ref().map(|(unnamed, _, _)| *unnamed);
+    let after_name = after.as_ref().map(|(_, name, _)| name.as_str());
+    let after_id = after
+        .as_ref()
+        .map(|(_, _, id)| id.consensus_encode_to_vec());
+    let rows = connection
+        .query(
+            SOURCE_PAGE_SQL,
+            &[
+                &search,
+                &after_unnamed,
+                &after_name,
+                &after_id,
+                &(limit + 1),
+                &(KEY_TEXT_CHARS as i32),
+            ],
+        )
+        .await?;
+    let summary = rows
+        .first()
+        .context("Activity sources query returned no summary")?;
+    let total = count(summary, "total")?;
+    // The left join returns the total even when the cursor is past the last source.
+    let limit = usize::try_from(limit)?;
+    let mut federations = Vec::new();
+    for row in rows.iter().take(limit) {
+        if row.try_get::<_, Option<&[u8]>>("federation_id")?.is_some() {
+            federations.push(read_source(row)?);
         }
     }
-
-    let next_after = if page.len() > limit {
-        page.pop_last();
-        page.last_key_value().map(|(key, _)| encode_cursor(key))
+    let next_after = if let Some(last) = federations.last().filter(|_| rows.len() > limit) {
+        let row = &rows[limit - 1];
+        let key: SourceKey = (row.try_get("unnamed")?, row.try_get("sort_name")?, last.id);
+        Some(encode_cursor(&key))
     } else {
         None
     };
     Ok(ActivityFederationPage {
-        federations: page.into_values().collect(),
+        federations,
         page: ListPage { next_after, total },
     })
 }
 
-async fn source_rows(
-    connection: &impl GenericClient,
-    ids: Option<&[Vec<u8>]>,
-    manifold_only: bool,
-) -> anyhow::Result<RowStream> {
-    Ok(connection
-        .query_raw(
-            "SELECT f.federation_id, f.config,
-                    CASE WHEN jsonb_typeof(m.data->'federation_name') = 'string'
-                         THEN m.data->>'federation_name' END AS name,
-                    COALESCE(b.data->'verified_pubkeys' <> '{}'::jsonb
-                             AND jsonb_typeof(b.data->'verified_pubkeys') = 'object', false) AS verified,
-                    CASE WHEN NOT (b.data ? 'verified_pubkeys') THEN b.data->>'value' END AS legacy_binding
-             FROM federations f
-             LEFT JOIN federation_observations m
-                ON m.federation_id = f.federation_id AND m.kind = 'meta'
-             LEFT JOIN federation_observations b
-                ON $2 AND b.federation_id = f.federation_id AND b.kind = $3
-             WHERE ($1::bytea[] IS NULL OR f.federation_id = ANY($1))
-               AND (NOT $2 OR b.federation_id IS NOT NULL)",
-            [
-                &ids as &(dyn ToSql + Sync),
-                &manifold_only,
-                &SEAT_BINDINGS_OBSERVATION,
-            ],
-        )
-        .await?)
-}
-
-fn read_source(row: &Row) -> anyhow::Result<(ActivityFederation, ClientConfig)> {
-    let id = federation_id_from_db(row.try_get("federation_id")?)?;
-    let config = ClientConfig::consensus_decode_whole(row.try_get("config")?, &Default::default())
-        .context("Could not decode stored federation configuration for activity")?;
-    let name = row
-        .try_get::<_, Option<String>>("name")?
-        .or_else(|| config.global.meta.get("federation_name").cloned());
-    let guardians = u32::try_from(config.global.api_endpoints.len())?;
-    Ok((
-        ActivityFederation {
-            id,
-            name,
-            guardians,
-        },
-        config,
-    ))
-}
-
-fn has_verified_seats(row: &Row, config: &ClientConfig) -> anyhow::Result<bool> {
-    if row.try_get("verified")? {
-        return Ok(true);
-    }
-    // Legacy observations have the raw seat bindings but no cached
-    // verification.
-    let legacy: Option<&str> = row.try_get("legacy_binding")?;
-    Ok(legacy.is_some_and(|value| {
-        FederationSeats::from_config(config)
-            .and_then(|seats| verify_for_federation(value, &seats))
-            .is_ok_and(|bindings| !bindings.is_empty())
-    }))
+fn read_source(row: &Row) -> anyhow::Result<ActivityFederation> {
+    Ok(ActivityFederation {
+        id: federation_id_from_db(row.try_get("federation_id")?)?,
+        name: row.try_get("name")?,
+        guardians: row.try_get::<_, i32>("guardians")?.try_into()?,
+    })
 }
 
 #[cfg(test)]

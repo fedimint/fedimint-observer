@@ -1,4 +1,5 @@
 pub(crate) mod activity;
+mod activity_metadata;
 pub(crate) mod api_clients;
 pub mod db;
 pub mod endpoints;

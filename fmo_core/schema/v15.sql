@@ -199,4 +199,15 @@ SELECT schedule_read_model_rebuild(f.federation_id, 0)
 FROM federations f
 WHERE EXISTS (SELECT 1 FROM transactions t WHERE t.federation_id = f.federation_id);
 
+-- Activity requests need only the small, fixed part of each federation config.
+-- The worker fills existing rows before serving requests.
+CREATE TABLE federation_activity_sources (
+    federation_id BYTEA PRIMARY KEY REFERENCES federations(federation_id) ON DELETE CASCADE,
+    config_name TEXT,
+    guardians INTEGER NOT NULL CHECK (guardians >= 0)
+);
+
+CREATE INDEX federation_activity_sources_guardians
+    ON federation_activity_sources (guardians, federation_id);
+
 INSERT INTO schema_version(version) VALUES (15);

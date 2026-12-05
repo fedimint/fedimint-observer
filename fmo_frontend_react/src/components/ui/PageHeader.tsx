@@ -10,11 +10,14 @@ interface PageHeaderProps {
 
   badges?: ReactNode;
   actions?: ReactNode;
+  inlineActions?: boolean;
 
   breadcrumbs?: { label: ReactNode; to?: string }[];
 }
 
-export function PageHeader({ title, eyebrow, description, badges, actions, breadcrumbs }: PageHeaderProps) {
+export function PageHeader({ title, eyebrow, description, badges, actions, inlineActions, breadcrumbs }: PageHeaderProps) {
+  const layout = inlineActions ? 'items-center justify-between' : 'flex-col md:flex-row md:items-end md:justify-between';
+
   return (
     <header className="mb-5 sm:mb-6">
       {breadcrumbs && breadcrumbs.length > 0 && (
@@ -36,7 +39,7 @@ export function PageHeader({ title, eyebrow, description, badges, actions, bread
           </ol>
         </nav>
       )}
-      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+      <div className={`flex gap-3 ${layout}`}>
         <div className="min-w-0">
           {eyebrow && <div className="meta-label mb-2">{eyebrow}</div>}
           <div className="flex flex-wrap items-center gap-2">

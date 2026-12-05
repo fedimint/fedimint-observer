@@ -1,9 +1,3 @@
-use std::collections::BTreeMap;
-
-use fedimint_core::config::{GlobalClientConfig, PeerUrl};
-use fedimint_core::module::CoreConsensusVersion;
-use fedimint_core::PeerId;
-
 use super::*;
 
 #[test]
@@ -60,29 +54,6 @@ fn reads_activity_query_parameters_from_http() {
     assert_eq!(params.min_guardians, Some(4));
 }
 
-fn test_config(name: &str, guardians: u16) -> anyhow::Result<ClientConfig> {
-    let api_endpoints = (0..guardians)
-        .map(|peer| {
-            Ok((
-                PeerId::from(peer),
-                PeerUrl {
-                    url: format!("wss://guardian-{peer}.example.invalid/").parse()?,
-                    name: format!("Guardian {peer}"),
-                },
-            ))
-        })
-        .collect::<anyhow::Result<_>>()?;
-    Ok(ClientConfig {
-        global: GlobalClientConfig {
-            api_endpoints,
-            broadcast_public_keys: None,
-            consensus_version: CoreConsensusVersion::new(0, 0),
-            meta: BTreeMap::from([("federation_name".to_owned(), name.to_owned())]),
-        },
-        modules: BTreeMap::new(),
-    })
-}
-
 #[tokio::test]
 #[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
 async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Result<()> {
@@ -90,7 +61,8 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(
-        "CREATE TEMP TABLE federations(federation_id BYTEA PRIMARY KEY, config BYTEA);
+        "CREATE TEMP TABLE federations(federation_id BYTEA PRIMARY KEY);
+         CREATE TEMP TABLE federation_activity_sources(federation_id BYTEA PRIMARY KEY, config_name TEXT, guardians INTEGER);
          CREATE TEMP TABLE federation_observations(federation_id BYTEA, kind TEXT, data JSONB);
          CREATE TEMP TABLE session_time_repairs(federation_id BYTEA, block_height INTEGER, attempted_at TIMESTAMPTZ);
          CREATE TEMP TABLE federation_module_activity(
@@ -100,14 +72,19 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
     .await?;
     let alpha = vec![0xaa_u8; 32];
     let bravo = vec![0xbb_u8; 32];
-    for (id, name, guardians) in [(&alpha, "Alpha Mint", 4), (&bravo, "Bravo Mint", 2)] {
-        let config = test_config(name, guardians)?.consensus_encode_to_vec();
-        tx.execute("INSERT INTO federations VALUES ($1, $2)", &[id, &config])
-            .await?;
-    }
+    tx.execute(
+        "INSERT INTO federations VALUES ($1), ($2)",
+        &[&alpha, &bravo],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO federation_activity_sources VALUES ($1, 'Alpha Mint', 4), ($2, 'Bravo Mint', 2)",
+        &[&alpha, &bravo],
+    )
+    .await?;
     tx.execute(
         "INSERT INTO federation_observations
-         VALUES ($1, 'manifold-seat-bindings', '{\"verified_pubkeys\":{\"0\":\"key\"}}'),
+         VALUES ($1, 'manifold-seat-bindings', '{\"currently_verified\":true,\"verified_pubkeys\":{\"0\":\"key\"}}'),
                 ($2, 'meta', '{\"federation_name\":\"Bravo Community\"}')",
         &[&alpha, &bravo],
     )
@@ -162,13 +139,31 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
         .collect::<Vec<_>>();
     assert_eq!(buckets, ["2", "3"]);
 
+    tx.execute(
+        "UPDATE federation_observations
+         SET data = data || '{\"currently_verified\":false,\"value\":null}'::jsonb
+         WHERE federation_id = $1 AND kind = 'manifold-seat-bindings'",
+        &[&alpha],
+    )
+    .await?;
+    let result = load_series(&tx, &manifold, from, to, None).await?;
+    assert_eq!(result.federations, 0, "Historical bindings do not qualify");
+    assert!(result.buckets.is_empty());
+
     let selected = SeriesQuery {
         scope: Scope::Selected,
         min_guardians: Some(4),
         max_guardians: Some(4),
         ..Default::default()
     };
-    let result = load_series(&tx, &selected, from, to, Some(vec![alpha.clone(), bravo])).await?;
+    let result = load_series(
+        &tx,
+        &selected,
+        from,
+        to,
+        Some(vec![alpha.clone(), bravo.clone()]),
+    )
+    .await?;
     assert_eq!(result.federations, 1);
     assert_eq!(
         result.selected.len(),
@@ -178,6 +173,13 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
     let result = load_series(&tx, &selected, from, to, Some(Vec::new())).await?;
     assert_eq!(result.federations, 0);
     assert!(result.buckets.is_empty());
+
+    let guardians = SeriesQuery {
+        max_guardians: Some(2),
+        ..Default::default()
+    };
+    let result = load_series(&tx, &guardians, from, to, None).await?;
+    assert_eq!((result.federations, result.pending_federations), (1, 1));
 
     let first = read_source_page(&tx, "", None, 1).await?;
     assert_eq!(first.page.total, 2);
@@ -190,8 +192,15 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
         Some("Bravo Community")
     );
     assert!(second.page.next_after.is_none());
-    let filtered = read_source_page(&tx, "community", None, 1).await?;
+    let filtered = read_source_page(&tx, "COMMUNITY", None, 1).await?;
     assert_eq!(filtered.page.total, 1);
+    let by_id = read_source_page(&tx, "BBb", None, 1).await?;
+    assert_eq!(by_id.federations[0].id, federation_id_from_db(&bravo)?);
+    assert_eq!(read_source_page(&tx, "%", None, 1).await?.page.total, 0);
+    let end = (false, "bravo community".to_owned(), by_id.federations[0].id);
+    let past_end = read_source_page(&tx, "", Some(end), 1).await?;
+    assert!(past_end.federations.is_empty());
+    assert_eq!(past_end.page.total, 2);
 
     tx.rollback().await?;
     Ok(())

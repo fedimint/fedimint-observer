@@ -1,5 +1,5 @@
-// Flowbite Icons (https://flowbite.com/icons/, MIT, (c) Themesberg) on a 24px grid. Decorative: hidden
-// from screen readers, so the element that carries one must also carry text or an accessible name.
+// Icons use a 24px grid and include paths from Flowbite Icons (https://flowbite.com/icons/, MIT, (c) Themesberg).
+// They are decorative, so the element that carries one must also carry text or an accessible name.
 
 type FilledPath = { d: string; evenOdd?: boolean };
 
@@ -22,6 +22,7 @@ const STROKED = {
   help: 'M9.529 9.988a2.502 2.502 0 1 1 5 .191A2.44 2.44 0 0 1 12 12.582V14m-.01 3.008H12M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
   info: 'M10 11h2v5m-2 0h4m-2.592-8.5h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
   copy: 'M9 8v3a1 1 0 0 1-1 1H5m11 4h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-7a1 1 0 0 0-1 1v1m4 3v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7.13a1 1 0 0 1 .24-.65L7.7 8.35A1 1 0 0 1 8.46 8H13a1 1 0 0 1 1 1Z',
+  share: 'm8 11 8-4m-8 6 8 4M8 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm13-6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
   external: 'M18 14v4.833A1.166 1.166 0 0 1 16.833 20H5.167A1.167 1.167 0 0 1 4 18.833V7.167A1.166 1.166 0 0 1 5.167 6h4.618m4.447-2H20v5.768m-7.889 2.121 7.778-7.778',
   menu: 'M5 7h14M5 12h14M5 17h14',
   sidebar: 'm6 10 2 2-2 2m5-9v14m-7 0h16a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1',

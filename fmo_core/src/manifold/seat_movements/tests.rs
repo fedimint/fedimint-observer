@@ -84,7 +84,7 @@ async fn check_moves(client: &mut Client) -> anyhow::Result<()> {
                 &args,
                 &SEAT_BINDINGS_OBSERVATION,
                 &json!({"value": original}),
-                &observed(0),
+                &observed(-1),
             ],
         )
         .await?;
@@ -103,9 +103,24 @@ async fn check_moves(client: &mut Client) -> anyhow::Result<()> {
         0
     );
 
-    // A missing poll after upgrading still preserves the last stored verified
-    // snapshot.
+    record_seat_bindings(
+        client,
+        federation,
+        Some(&seats),
+        Some(&original),
+        observed(0),
+    )
+    .await?;
+    let initial = read_binding_data(client, &args).await?;
+    assert_eq!(initial["currently_verified"], true);
+    assert!(initial["verified_pubkeys"].is_object());
+
+    // A missing or invalid directory clears current verification and retains
+    // the previous keys for movement detection.
     record_seat_bindings(client, federation, Some(&seats), None, observed(1)).await?;
+    let missing = read_binding_data(client, &args).await?;
+    assert_eq!(missing["currently_verified"], false);
+    assert_eq!(missing["verified_pubkeys"], initial["verified_pubkeys"]);
     let reassigned = signed_directory(&seats, &[(2, 3, 1_700_000_010), (3, 4, 1_700_000_010)]);
     let next = verify_for_federation(&reassigned, &seats).unwrap();
     let mut tampered: Value = serde_json::from_str(&reassigned)?;
@@ -119,6 +134,9 @@ async fn check_moves(client: &mut Client) -> anyhow::Result<()> {
         observed(2),
     )
     .await?;
+    let unverified = read_binding_data(client, &args).await?;
+    assert_eq!(unverified["currently_verified"], false);
+    assert_eq!(unverified["verified_pubkeys"], initial["verified_pubkeys"]);
     assert_eq!(
         read_seat_movements(client, federation, first_page())
             .await
@@ -136,6 +154,9 @@ async fn check_moves(client: &mut Client) -> anyhow::Result<()> {
         observed(3),
     )
     .await?;
+    let recovered = read_binding_data(client, &args).await?;
+    assert_eq!(recovered["currently_verified"], true);
+    assert_ne!(recovered["verified_pubkeys"], initial["verified_pubkeys"]);
     record_seat_bindings(
         client,
         federation,
@@ -237,4 +258,14 @@ async fn check_moves(client: &mut Client) -> anyhow::Result<()> {
     .unwrap_err();
     assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
     Ok(())
+}
+
+async fn read_binding_data(client: &Client, federation_id: &[u8]) -> anyhow::Result<Value> {
+    Ok(client
+        .query_one(
+            "SELECT data FROM federation_observations WHERE federation_id = $1 AND kind = $2",
+            &[&federation_id, &SEAT_BINDINGS_OBSERVATION],
+        )
+        .await?
+        .get(0))
 }

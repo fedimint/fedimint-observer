@@ -20,14 +20,19 @@ const MODULES: Record<ActivityModule, { label: string; color: string }> = {
 };
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
-const bitcoin = new Intl.NumberFormat('en', { maximumFractionDigits: 11 });
+const bitcoin = new Intl.NumberFormat('en', { maximumFractionDigits: 4 });
+
+function formatVolume(value: number) {
+  const amount = bitcoin.format(value);
+  return value > 0 && amount === '0' ? '<0.0001 BTC' : `${amount} BTC`;
+}
 
 export function ActivityChart({ data, view }: { data: ActivitySeries; view: ActivityView }) {
   const { isDark } = useTheme();
   const theme = chartTheme(isDark);
   const isVolume = view.measure === 'volume';
   const scale = isVolume ? MSATS_PER_BTC : 1;
-  const format = (value: number) => isVolume ? `${bitcoin.format(value)} BTC` : formatNumber(value);
+  const format = isVolume ? formatVolume : formatNumber;
   const periods = activityPeriods(data);
   const values = new Map<string, number>();
   const totals = new Map<ActivityModule, number>();

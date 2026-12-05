@@ -7,6 +7,7 @@ import { Segmented } from '../components/ui/Segmented';
 import { Select } from '../components/ui/Select';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { TextInput } from '../components/ui/TextInput';
+import { InfoTip } from '../components/ui/Tooltip';
 import { ActivityChart } from '../features/activity/ActivityChart';
 import { FederationFilter } from '../features/activity/FederationFilter';
 import {
@@ -26,6 +27,12 @@ const ACTIVITY_RETRY_MS = 30_000;
 function CopyActivityLink({ query }: { query: string }) {
   const [feedback, setFeedback] = useState<'copied' | 'error' | null>(null);
 
+  useEffect(() => {
+    if (feedback !== 'copied') return;
+    const timer = window.setTimeout(() => setFeedback(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
   const copy = async () => {
     const link = new URL(window.location.href);
     link.search = query;
@@ -38,13 +45,22 @@ function CopyActivityLink({ query }: { query: string }) {
   };
 
   return (
-    <>
-      <Button icon={feedback === 'copied' ? 'check' : 'copy'} onClick={() => { void copy(); }}>Copy view link</Button>
-      <span role="status" className="text-xs text-ink-3">
+    <div className="relative">
+      <Button
+        variant="ghost"
+        size="md"
+        icon={feedback === 'copied' ? 'check' : 'share'}
+        aria-label="Copy view link"
+        title={feedback === 'copied' ? 'Link copied' : 'Copy view link'}
+        onClick={() => { void copy(); }}
+      />
+      <span role="status" className={feedback === 'error'
+        ? 'absolute top-full right-0 z-10 mt-1 w-max max-w-56 rounded-md border border-line bg-surface px-2 py-1 text-xs text-crit-ink shadow-sm'
+        : 'sr-only'}>
         {feedback === 'copied' && 'Link copied'}
         {feedback === 'error' && 'Copy the URL from the address bar.'}
       </span>
-    </>
+    </div>
   );
 }
 
@@ -136,7 +152,7 @@ export function Activity() {
 
   return (
     <>
-      <PageHeader title="Federation activity" actions={<CopyActivityLink key={viewQuery} query={viewQuery} />} />
+      <PageHeader title="Federation activity" inlineActions actions={<CopyActivityLink key={viewQuery} query={viewQuery} />} />
       <div className="space-y-4">
         <ActivityToolbar view={view} today={today} matched={data?.federations} onChange={update} />
         <Panel>
@@ -145,7 +161,12 @@ export function Activity() {
               <Segmented label="Transaction type" options={GRAINS} value={view.grain} onChange={(grain) => update({ grain })} />
               <Segmented label="Metric" options={MEASURES} value={view.measure} onChange={(measure) => update({ measure })} />
             </div>
-            {data && <span className="text-xs text-ink-3" aria-live="polite">{data.federations} {data.federations === 1 ? 'federation' : 'federations'} matched</span>}
+            <div className="ml-auto flex items-center gap-2">
+              {data && <span className="text-xs text-ink-3" aria-live="polite">{data.federations} {data.federations === 1 ? 'federation' : 'federations'} matched</span>}
+              <InfoTip label="How activity is counted" align="end" icon="info">
+                Federation activity counts recorded transactions. User activity estimates publicly visible operations. Volume uses known amounts. Dates are in UTC.
+              </InfoTip>
+            </div>
           </div>
           {result.failed ? (
             <ErrorState title="Could not load activity" message={errorMessage(result.error)} onRetry={reload} />
@@ -162,15 +183,6 @@ export function Activity() {
             </>
           )}
         </Panel>
-        <details className="rounded-lg border border-line bg-surface px-4 py-3 text-sm text-ink-2">
-          <summary className="cursor-pointer font-medium text-ink">How activity is counted</summary>
-          <ul className="mt-3 max-w-3xl list-disc space-y-2 pl-5">
-            <li>Federation activity counts each recorded transaction once under its primary module. Volume sums known input amounts.</li>
-            <li>User activity estimates publicly observable operations within each federation. It counts the first funding for each Lightning v1 contract and each Lightning v2 funding output. Other funded transactions count once. Wallet volume uses the deposit or withdrawal amount where available.</li>
-            <li>Activity uses estimated session dates in UTC. Weeks start Monday. Observation gaps and unknown amounts can reduce reported totals.</li>
-            <li>The Manifold filter uses verified seat bindings from observed consensus metadata.</li>
-          </ul>
-        </details>
       </div>
     </>
   );
