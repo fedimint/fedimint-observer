@@ -22,6 +22,7 @@ function navGroups(): NavGroup[] {
       label: 'Explore',
       items: [
         { to: '/', label: 'Federations', icon: 'federations', end: true },
+        { to: '/activity', label: 'Activity', icon: 'signal' },
         { to: '/nostr', label: 'Nostr announcements', icon: 'nostr' },
       ],
     },

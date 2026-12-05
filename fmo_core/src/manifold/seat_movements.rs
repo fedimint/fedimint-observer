@@ -49,8 +49,6 @@ pub(crate) async fn save_seat_bindings_observation(
     }
 }
 
-// The snapshot's value reflects the latest poll. Its compact key map keeps
-// the last verified assignments even when the next poll cannot verify them.
 fn verified_pubkeys(seats: Option<&FederationSeats>, value: Option<&str>) -> Option<Value> {
     let bindings = match verify_for_federation(value?, seats?) {
         Ok(bindings) => bindings,
@@ -73,7 +71,17 @@ async fn record_seat_bindings(
     observed_at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let current = verified_pubkeys(seats, value);
-    let mut data = json!({ "value": value, "verified_pubkeys": current });
+    let currently_verified = current
+        .as_ref()
+        .and_then(Value::as_object)
+        .is_some_and(|keys| !keys.is_empty());
+    // The value and verification flag follow the latest observation. Keep the
+    // last verified key map separately so movement detection survives gaps.
+    let mut data = json!({
+        "value": value,
+        "currently_verified": currently_verified,
+        "verified_pubkeys": current,
+    });
     let federation_id = federation_id.consensus_encode_to_vec();
     let tx = client.transaction().await?;
     let inserted = tx

@@ -31,7 +31,7 @@ use crate::config::meta::{MetaFields, MetaFieldsExt};
 use crate::config::FederationConfigCache;
 use crate::federation::db::Federation;
 use crate::federation::projector::ProjectorWakeups;
-use crate::federation::{db, instance_to_kind, list};
+use crate::federation::{activity_metadata, db, instance_to_kind, list};
 use crate::module::{schema_name, ModuleRegistry, Services};
 use crate::task::supervise;
 use crate::util::{query, query_one, query_opt, query_value};
@@ -59,6 +59,7 @@ const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v12.sql"),
     include_str!("../../schema/v13.sql"),
     include_str!("../../schema/v14.sql"),
+    include_str!("../../schema/v15.sql"),
 ];
 const NO_ACTIVITY: FederationActivity = FederationActivity {
     num_transactions: 0,
@@ -236,6 +237,8 @@ impl FederationObserver {
             );
             let connection = slf.connection().await?;
             crate::manifold::check_manifold_schema(&connection).await?;
+            activity_metadata::check_backfilled(&connection).await?;
+            drop(connection);
             slf.restore_guardian_endpoints_at_startup().await?;
             slf.spawn_guardian_endpoint_refresh(Duration::from_secs(
                 options.replica_endpoint_refresh_secs,
@@ -243,6 +246,7 @@ impl FederationObserver {
             return Ok(slf);
         }
         slf.setup_schema().await?;
+        activity_metadata::backfill(&mut slf.connection().await?).await?;
         slf.worker_epoch = Some(slf.claim_guardian_endpoint_worker_epoch().await?);
         slf.restore_guardian_endpoints_at_startup().await?;
         slf.spawn_guardian_endpoint_refresh(Duration::from_secs(
@@ -1407,17 +1411,12 @@ impl FederationObserver {
 
         let observer = self.clone();
         tokio::spawn(async move {
-            observer
-                .connection()
-                .await?
-                .execute(
-                    "INSERT INTO federations VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                    &[
-                        &federation_id.consensus_encode_to_vec(),
-                        &config.consensus_encode_to_vec(),
-                    ],
-                )
-                .await?;
+            {
+                let mut connection = observer.connection().await?;
+                let transaction = connection.transaction().await?;
+                activity_metadata::register(&transaction, federation_id, &config).await?;
+                transaction.commit().await?;
+            }
             let federation = observer
                 .get_federation(federation_id)
                 .await?

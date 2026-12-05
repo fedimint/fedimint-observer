@@ -85,8 +85,11 @@ async fn postgres_deposit_replay_and_instance_pagination() -> anyhow::Result<()>
              PRIMARY KEY(federation_id,txid,in_index));
          CREATE TABLE session_times(federation_id BYTEA,session_index INTEGER,estimated_session_timestamp TIMESTAMP);
          CREATE TABLE federation_daily_activity(federation_id BYTEA,day DATE,volume_msat BIGINT);
-         CREATE FUNCTION lock_federation_read_models(fed BYTEA) RETURNS VOID AS $$
-             SELECT pg_advisory_xact_lock(12, hashtext(encode(fed,'hex')));
+         CREATE TABLE module_volume_updates(federation_id BYTEA, txid BYTEA, session_index INTEGER, volume_msat BIGINT);
+         CREATE FUNCTION record_walletv2_activity_volume(fed BYTEA, tx BYTEA, idx INTEGER, amount BIGINT)
+         RETURNS VOID AS $$
+             INSERT INTO module_volume_updates VALUES (fed, tx, idx, amount);
+             UPDATE federation_daily_activity SET volume_msat = volume_msat + amount WHERE federation_id = fed;
          $$ LANGUAGE sql;",
     ).await?;
     tx.batch_execute(include_str!("../schema/v0.sql")).await?;
@@ -187,6 +190,12 @@ async fn postgres_deposit_replay_and_instance_pagination() -> anyhow::Result<()>
             .get::<_, i64>(0),
         1000 + amount
     );
+    let updates = tx.query("SELECT * FROM module_volume_updates", &[]).await?;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].get::<_, Vec<u8>>(0), fed);
+    assert_eq!(updates[0].get::<_, Vec<u8>>(1), txid);
+    assert_eq!(updates[0].get::<_, i32>(2), 7);
+    assert_eq!(updates[0].get::<_, i64>(3), amount);
     assert_eq!(
         tx.query_one("SELECT count(*) FROM fmo_walletv2.deposit_jobs", &[])
             .await?
