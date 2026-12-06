@@ -179,8 +179,9 @@ an empty body on success and authenticate through the event signature.
 ## Administration
 
 These write routes require `Authorization: Bearer <token>` with the server's
-`FO_ADMIN_AUTH` token. Deployments may also restrict admin routes at the
-reverse proxy.
+`FO_ADMIN_AUTH` token. Send admin writes to the collector. API-only replicas
+(`FO_API_ONLY=true`) return HTTP 503 even with a valid token. Deployments may
+also restrict admin routes at the reverse proxy.
 
 - `PUT /federations` adds an observed federation. Send
   `{"invite":"<invite-code>"}`. Invites containing a federation API secret are
