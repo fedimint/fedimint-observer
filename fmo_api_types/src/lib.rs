@@ -23,6 +23,10 @@ pub struct FedimintTotals {
     pub recent_activity: Vec<FederationActivity>,
     /// Transactions dated to the current, unfinished UTC day.
     pub today_tx_count: Option<u64>,
+    /// Volume dated to that same UTC day.
+    pub today_tx_volume: Option<Amount>,
+    /// UTC date of the unfinished day excluded from `recent_activity`.
+    pub activity_today: Option<NaiveDate>,
     /// Some daily activity is being rebuilt.
     #[serde(default)]
     pub activity_pending: bool,

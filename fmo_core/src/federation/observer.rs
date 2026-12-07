@@ -26,6 +26,7 @@ use postgres_from_row::FromRow;
 use subtle::ConstantTimeEq;
 use tokio::sync::Notify;
 use tokio::time::sleep;
+use tokio_postgres::IsolationLevel;
 use tracing::{debug, info, info_span, warn, Instrument};
 
 use crate::config::meta::{MetaFields, MetaFieldsExt};
@@ -2076,9 +2077,16 @@ impl FederationObserver {
             .count() as u64;
 
         let today = Utc::now().date_naive();
-        let connection = self.connection().await?;
+        let mut connection = self.connection().await?;
+        // The frontend subtracts daily activity from the lifetime counters.
+        let transaction = connection
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await?;
         let totals = query_one::<FedimintTotalsResult>(
-            &connection,
+            &transaction,
             "
                 SELECT (SELECT count(*) from federations)::bigint as federations,
                        COALESCE(sum(tx_count), 0)::bigint         as tx_count,
@@ -2091,7 +2099,7 @@ impl FederationObserver {
         )
         .await?;
         let mut recent = query::<DailyActivity>(
-            &connection,
+            &transaction,
             "WITH activity AS (
                 SELECT day, SUM(tx_count)::bigint AS tx_count, SUM(volume_msat)::bigint AS volume_msat
                 FROM federation_daily_activity
@@ -2105,14 +2113,15 @@ impl FederationObserver {
             &[&today, &COMPARISON_DAYS],
         )
         .await?;
-        let today_tx_count = recent.pop().map(|day| day.tx_count as u64);
+        let today_activity = recent.pop();
         let custody = query::<DailyCustody>(
-            &connection,
+            &transaction,
             "SELECT day, assets_msat, reporting, unknown, observed_federations FROM observer_daily_custody
              WHERE day > $1::date - $2::integer AND day <= $1::date ORDER BY day",
             &[&today, &CUSTODY_HISTORY_DAYS],
         )
         .await?;
+        transaction.commit().await?;
         drop(connection);
 
         let assets =
@@ -2139,7 +2148,9 @@ impl FederationObserver {
                     amount_transferred: Amount::from_msats(row.volume_msat as u64),
                 })
                 .collect(),
-            today_tx_count,
+            today_tx_count: today_activity.as_ref().map(|day| day.tx_count as u64),
+            today_tx_volume: today_activity.map(|day| Amount::from_msats(day.volume_msat as u64)),
+            activity_today: Some(today),
             activity_pending: totals.activity_pending,
             custody_history: custody
                 .into_iter()

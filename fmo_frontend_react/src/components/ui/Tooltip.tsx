@@ -9,9 +9,10 @@ interface InfoTipProps {
   icon?: 'help' | 'info';
   trigger?: ReactNode;
   triggerClassName?: string;
+  className?: string;
 }
 
-export function InfoTip({ label, children, align = 'center', icon = 'help', trigger, triggerClassName }: InfoTipProps) {
+export function InfoTip({ label, children, align = 'center', icon = 'help', trigger, triggerClassName, className = '' }: InfoTipProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
@@ -40,7 +41,7 @@ export function InfoTip({ label, children, align = 'center', icon = 'help', trig
   return (
     <span
       ref={anchor}
-      className="relative inline-flex align-middle"
+      className={`relative inline-flex align-middle ${className}`}
       onPointerEnter={(event) => { if (event.pointerType === 'mouse') setOpen(true); }}
       onPointerLeave={(event) => { if (event.pointerType === 'mouse') setOpen(false); }}
     >

@@ -616,6 +616,7 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     assert_eq!(stalled.observed_federations, Some(3));
     assert!(stalled.activity_pending);
     assert_eq!(stalled.today_tx_count, Some(100));
+    assert_eq!(stalled.today_tx_volume, Some(Amount::from_msats(100_000)));
     assert_eq!(stalled.recent_activity.len(), 14);
     assert_eq!(stalled.recent_activity[0].num_transactions, 1);
     assert_eq!(stalled.recent_activity[1].num_transactions, 0);
@@ -626,6 +627,10 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     assert_eq!(stalled.custody_history[1].assets.msats, 1_300);
     assert_eq!(stalled.custody_history[1].unknown, 1);
     assert_eq!(stalled.custody_history[1].observed_federations, Some(2));
+    assert_eq!(
+        stalled.activity_today,
+        stalled.custody_history[1].day.succ_opt()
+    );
     assert_eq!(
         (
             stalled.active_assets,

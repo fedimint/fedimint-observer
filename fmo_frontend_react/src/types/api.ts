@@ -10,6 +10,8 @@ export interface FedimintTotals {
   active_assets_reporting?: number | null;
   recent_activity?: FederationActivity[];
   today_tx_count?: number | null;
+  today_tx_volume?: number | null;
+  activity_today?: string | null;
   activity_pending?: boolean;
   custody_history?: CustodySnapshot[];
 }

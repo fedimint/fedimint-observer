@@ -16,14 +16,22 @@ export interface SummaryDisclosure {
   toggle: (id: string) => void;
 }
 
-export function SummaryInfo({ detail, disclosure }: { detail: SummaryDetail; disclosure: SummaryDisclosure }) {
+export function SummaryInfo({ detail, disclosure, fillArea = false }: {
+  detail: SummaryDetail;
+  disclosure: SummaryDisclosure;
+  fillArea?: boolean;
+}) {
   const { id, label, content, align, trigger, triggerClassName } = detail;
   const open = disclosure.expanded === id;
+  const tooltipClass = fillArea ? 'hidden size-full lg:inline-flex [@media(hover:hover)]:inline-flex' : 'hidden lg:inline-flex';
+  const buttonClass = fillArea
+    ? `${triggerClassName} lg:hidden [@media(hover:hover)]:hidden`
+    : `inline-flex min-h-8 shrink-0 items-center justify-center rounded-full lg:hidden ${trigger ? 'px-1' : 'w-8 text-ink-3 hover:text-ink'}`;
 
   return (
     <>
-      <span className="hidden lg:inline-flex">
-        <InfoTip label={label} icon="info" align={align} trigger={trigger} triggerClassName={triggerClassName}>
+      <span className={tooltipClass}>
+        <InfoTip label={label} icon="info" align={align} trigger={trigger} triggerClassName={triggerClassName} className={fillArea ? 'size-full' : undefined}>
           {content}
         </InfoTip>
       </span>
@@ -34,9 +42,9 @@ export function SummaryInfo({ detail, disclosure }: { detail: SummaryDetail; dis
         aria-controls={open ? id : undefined}
         onClick={() => disclosure.toggle(id)}
         onKeyDown={(event) => { if (open && event.key === 'Escape') disclosure.toggle(id); }}
-        className={`inline-flex min-h-8 shrink-0 items-center justify-center rounded-full lg:hidden ${trigger ? 'px-1' : 'w-8 text-ink-3 hover:text-ink'}`}
+        className={buttonClass}
       >
-        {trigger ? <span className={triggerClassName}>{trigger}</span> : <Icon name="info" className="size-4" />}
+        {trigger ? <span className={fillArea ? 'contents' : triggerClassName}>{trigger}</span> : <Icon name="info" className="size-4" />}
       </button>
     </>
   );

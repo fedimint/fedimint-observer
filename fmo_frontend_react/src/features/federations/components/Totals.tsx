@@ -6,7 +6,7 @@ import { formatUtcDate } from '../../../utils/time';
 import type { useTotals } from '../hooks/useTotals';
 import { activeAssetsStat } from '../lib/activeAssets';
 import { PUBLIC_FEDERATION_SCOPE } from '../lib/federationList';
-import { transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots } from '../lib/summaryTrends';
+import { transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
 import { SummaryInfo, SummaryNote, type SummaryDetail, type SummaryDisclosure } from './SummaryInfo';
 import { SummaryTrend } from './SummaryTrend';
 
@@ -48,32 +48,57 @@ function custodySnapshotDetail(id: string, snapshot: CustodySnapshot): SummaryDe
   };
 }
 
+function transactionSampleDetail(id: string, label: string, period: 'Week ending' | 'Through', sample: TransactionSample): SummaryDetail {
+  const date = `${period} ${formatUtcDate(sample.day)} (UTC)`;
+  const count = `${formatNumber(sample.count)} ${sample.count === 1 ? 'transaction' : 'transactions'}`;
+  const volume = sample.volume == null ? null : formatBitcoinAmount(sample.volume);
+  return {
+    id,
+    label: `${label}, ${date}`,
+    trigger: <span aria-hidden="true" className="pointer-events-none h-full w-px bg-accent opacity-0 group-hover/point:opacity-60 group-focus-visible/point:opacity-60 group-aria-expanded/point:opacity-60" />,
+    triggerClassName: 'group/point flex size-full cursor-crosshair items-center justify-center rounded-sm focus-visible:outline-offset-[-2px]',
+    content: <><strong className="text-ink">{date}</strong><br />{count}{volume && <> · {volume} volume</>}</>,
+  };
+}
+
 interface TransactionTotalProps {
   className: string;
   label: string;
   activity: FederationActivity | null;
   loading: boolean;
   trend: number[];
+  points: SummaryDetail[];
   detail: SummaryDetail | null;
   pending?: boolean;
   disclosure: SummaryDisclosure;
 }
 
-function TransactionTotal({ className, label, activity, loading, trend, detail, pending, disclosure }: TransactionTotalProps) {
+function TransactionTotal({ className, label, activity, loading, trend, points, detail, pending, disclosure }: TransactionTotalProps) {
   return (
-    <div className={`relative min-w-0 px-4 pt-4 pb-7 sm:px-6 lg:pt-6 lg:pb-12 ${className}`}>
+    <div className={`relative min-w-0 px-4 pt-4 pb-8 sm:px-6 lg:pt-6 lg:pb-12 ${className}`}>
       <dt className="text-xs font-medium text-ink-2 sm:text-sm">{label}</dt>
       <dd className={`${valueClass} mt-1.5 text-2xl sm:text-3xl`} title={activity ? formatNumber(activity.num_transactions) : undefined}>
         {loading ? '…' : activity ? compact.format(activity.num_transactions) : '—'}
-        {trend.some((count) => count > 0) && (
-          <SummaryTrend className="absolute inset-x-4 bottom-0 h-7 opacity-75 sm:inset-x-6 lg:h-11" values={trend} declining={weeklyChange(trend) < 0} />
-        )}
       </dd>
       <dd className="mt-1 text-xs text-ink-2 tabular sm:text-sm">
         {activity && <>{formatBitcoinAmount(activity.amount_transferred)} <span className="text-xs text-ink-3">volume</span></>}
       </dd>
       {pending && <dd className="mt-1 text-xs text-warn-ink">Partial data</dd>}
       {detail && <dd className="mt-0.5 lg:mt-2"><SummaryInfo detail={detail} disclosure={disclosure} /></dd>}
+      {trend.some((count) => count > 0) && (
+        <dd className="absolute inset-x-3 bottom-0 sm:inset-x-5">
+          <div role="group" aria-label={`${label} trend`} className="relative grid h-8 auto-cols-fr grid-flow-col lg:h-11">
+            <div className="pointer-events-none absolute inset-y-0" style={{ insetInline: `${50 / points.length}%` }}>
+              <SummaryTrend className="absolute inset-0 opacity-75" values={trend} declining={weeklyChange(trend) < 0} />
+            </div>
+            {points.map((point) => (
+              <div key={point.id}>
+                <SummaryInfo detail={point} disclosure={disclosure} fillArea />
+              </div>
+            ))}
+          </div>
+        </dd>
+      )}
     </div>
   );
 }
@@ -88,8 +113,12 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
   }
 
   const assets = activeAssetsStat(totals);
-  const { weekly, weeklyTrend, lifetimeTrend } = transactionSummary(totals);
   const today = new Date();
+  const { weekly, weeklyTrend, lifetimeTrend } = transactionSummary(totals, today);
+  const weeklyCounts = weeklyTrend.map((sample) => sample.count);
+  const lifetimeCounts = lifetimeTrend.map((sample) => sample.count);
+  const weeklyPoints = weeklyTrend.map((sample, index) => transactionSampleDetail(`${id}-week-${index}`, 'Weekly transactions', 'Week ending', sample));
+  const lifetimePoints = lifetimeTrend.map((sample, index) => transactionSampleDetail(`${id}-lifetime-${index}`, 'Lifetime transactions', 'Through', sample));
   const firstDay = new Date(today);
   firstDay.setUTCDate(today.getUTCDate() - WEEK_DAYS);
   const snapshots = weeklySnapshots(totals?.custody_history, today);
@@ -116,8 +145,8 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
     content: assets.title,
   };
   const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'The line shows daily BTC balances when all active public federations reported.');
-  const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyTrend), 'The line shows the rolling seven-day count.');
-  const lifetimeNote = changeDetail(`${id}-lifetime`, 'Lifetime transactions', weeklyChange(lifetimeTrend), 'The line follows the last seven completed UTC days.');
+  const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyCounts), 'The line shows the rolling seven-day count.');
+  const lifetimeNote = changeDetail(`${id}-lifetime`, 'Lifetime transactions', weeklyChange(lifetimeCounts), 'The line follows the last seven completed UTC days.');
 
   return (
     <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface lg:grid-cols-[1.55fr_1fr_1fr]">
@@ -164,7 +193,8 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
         label="Weekly transactions"
         activity={weekly}
         loading={loadingTotals}
-        trend={weeklyTrend}
+        trend={weeklyCounts}
+        points={weeklyPoints}
         detail={weeklyNote}
         pending={totals?.activity_pending}
         disclosure={disclosure}
@@ -174,11 +204,12 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
         label="Lifetime transactions"
         activity={totals ? { num_transactions: totals.tx_count, amount_transferred: totals.tx_volume } : null}
         loading={loadingTotals}
-        trend={lifetimeTrend}
+        trend={lifetimeCounts}
+        points={lifetimePoints}
         detail={lifetimeNote}
         disclosure={disclosure}
       />
-      <SummaryNote label="Transaction details" details={[weeklyNote, lifetimeNote]} disclosure={disclosure} />
+      <SummaryNote label="Transaction details" details={[weeklyNote, lifetimeNote, ...weeklyPoints, ...lifetimePoints]} disclosure={disclosure} />
       <div className="col-span-full grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-b-2xl border-t border-line bg-surface-2/50 px-4 py-2 sm:px-6">
         <dt className="col-start-2 row-start-1 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm">
           {federationLabel}
