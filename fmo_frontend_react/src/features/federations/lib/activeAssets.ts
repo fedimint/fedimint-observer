@@ -1,12 +1,12 @@
 import type { FedimintTotals } from '../../../types/api';
 
-const SCOPE = 'Bitcoin held by all active federations, whatever the search or page below';
+const SCOPE = 'Bitcoin held by active federations listed on this Observer';
 
 export type ActiveAssetsStat =
   | { kind: 'unavailable'; title: string }
   | { kind: 'held'; msat: number; title: string; coverage: string | null };
 
-/** The Total Assets stat: an unknown total never shows as zero, and a partial one says so */
+/** Unknown balances are excluded from the custody subtotal. */
 export function activeAssetsStat(totals: FedimintTotals | null | undefined): ActiveAssetsStat {
   const held = totals?.active_assets;
   const unknown = totals?.active_assets_unknown ?? 0;
@@ -15,17 +15,19 @@ export function activeAssetsStat(totals: FedimintTotals | null | undefined): Act
       totals?.active_assets_unknown != null && unknown > 0
         ? 'no active federation has reported a balance yet'
         : 'asset data could not be read';
-    return { kind: 'unavailable', title: `${SCOPE}. Unavailable: ${reason}.` };
+    return { kind: 'unavailable', title: `${SCOPE}. Unavailable because ${reason}.` };
   }
   if (unknown === 0) {
     return { kind: 'held', msat: held, title: `${SCOPE}.`, coverage: null };
   }
   const reporting = totals?.active_assets_reporting;
-  const coverage = reporting == null ? `${unknown} not counted` : `${reporting} of ${reporting + unknown} counted`;
+  const coverage = reporting == null
+    ? `${unknown} missing a balance`
+    : `${reporting} of ${reporting + unknown} active federations counted`;
   return {
     kind: 'held',
     msat: held,
-    title: `${SCOPE}. ${unknown} without a known balance yet are not counted.`,
+    title: `${SCOPE}. The total includes available balances.`,
     coverage,
   };
 }

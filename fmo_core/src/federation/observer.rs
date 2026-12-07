@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, NaiveDate, Utc};
 use deadpool_postgres::{GenericClient, Transaction};
 use fedimint_connectors::ConnectorRegistry;
 use fedimint_core::config::{ClientConfig, FederationId};
@@ -18,7 +18,8 @@ use fedimint_core::util::backoff_util::background_backoff;
 use fedimint_core::util::retry;
 use fedimint_core::{Amount, NumPeers, PeerId, TransactionId};
 use fmo_api_types::{
-    FederationActivity, FederationHealth, FederationRating, FederationSummary, FedimintTotals,
+    CustodySnapshot, FederationActivity, FederationHealth, FederationRating, FederationSummary,
+    FedimintTotals,
 };
 use futures::StreamExt;
 use postgres_from_row::FromRow;
@@ -43,6 +44,10 @@ mod endpoint_restore_tests;
 const ESPLORA_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SESSION_FETCH_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(90);
 const ACTIVE_ASSETS_DEADLINE: Duration = Duration::from_secs(5);
+const CUSTODY_SAMPLE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const CUSTODY_HISTORY_DAYS: i32 = 90;
+const COMPARISON_DAYS: i32 = 14;
+const ACTIVITY_SCHEMA_VERSION: usize = 15;
 const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v0.sql"),
     include_str!("../../schema/v1.sql"),
@@ -232,7 +237,8 @@ impl FederationObserver {
             .await?;
             ensure!(
                 version == CORE_MIGRATIONS.len() as i32 - 1
-                    && slf.has_unix_time_clock_schema().await?,
+                    && slf.has_unix_time_clock_schema().await?
+                    && slf.has_activity_schema().await?,
                 "Start the worker to migrate the database before API replicas"
             );
             let connection = slf.connection().await?;
@@ -310,6 +316,13 @@ impl FederationObserver {
             "metadata snapshots",
             supervise("Metadata snapshots", move || {
                 observer.clone().refresh_metadata()
+            }),
+        );
+        let observer = slf.clone();
+        slf.task_group.spawn_cancellable(
+            "custody snapshots",
+            supervise("Custody snapshots", move || {
+                observer.clone().sample_custody()
             }),
         );
 
@@ -905,6 +918,20 @@ impl FederationObserver {
         .await
     }
 
+    async fn has_activity_schema(&self) -> anyhow::Result<bool> {
+        query_value(
+            &self.connection().await?,
+            "SELECT to_regclass('federation_activity_sources') IS NOT NULL
+                AND to_regclass('federation_activity_sources_guardians') IS NOT NULL
+                AND to_regclass('session_time_repairs_activity_pending') IS NOT NULL
+                AND EXISTS (SELECT 1 FROM pg_attribute
+                    WHERE attrelid = to_regclass('observer_daily_custody')
+                      AND attname = 'observed_federations' AND NOT attisdropped)",
+            &[],
+        )
+        .await
+    }
+
     async fn setup_schema(&self) -> anyhow::Result<()> {
         self.connection()
             .await?
@@ -974,8 +1001,12 @@ impl FederationObserver {
             );
         }
 
+        let reapply_activity_schema = maybe_schema_version == Some(ACTIVITY_SCHEMA_VERSION)
+            && !self.has_activity_schema().await?;
         for (index, sql) in CORE_MIGRATIONS.iter().enumerate() {
-            if maybe_schema_version.is_none_or(|schema_version| index > schema_version) {
+            if maybe_schema_version.is_none_or(|schema_version| index > schema_version)
+                || (reapply_activity_schema && index == ACTIVITY_SCHEMA_VERSION)
+            {
                 let mut conn = self.connection().await?;
                 let transaction = conn.transaction().await?;
                 transaction
@@ -2021,6 +2052,22 @@ impl FederationObserver {
             federations: i64,
             tx_count: i64,
             tx_volume: i64,
+            activity_pending: bool,
+        }
+
+        #[derive(Debug, FromRow)]
+        struct DailyActivity {
+            tx_count: i64,
+            volume_msat: i64,
+        }
+
+        #[derive(Debug, FromRow)]
+        struct DailyCustody {
+            day: NaiveDate,
+            assets_msat: i64,
+            reporting: i64,
+            unknown: i64,
+            observed_federations: Option<i64>,
         }
 
         let offline_federations = health
@@ -2028,17 +2075,45 @@ impl FederationObserver {
             .filter(|&health| *health == FederationHealth::Offline)
             .count() as u64;
 
+        let today = Utc::now().date_naive();
+        let connection = self.connection().await?;
         let totals = query_one::<FedimintTotalsResult>(
-            &self.connection().await?,
+            &connection,
             "
                 SELECT (SELECT count(*) from federations)::bigint as federations,
                        COALESCE(sum(tx_count), 0)::bigint         as tx_count,
-                       COALESCE(sum(tx_volume_msat), 0)::bigint   as tx_volume
+                       COALESCE(sum(tx_volume_msat), 0)::bigint   as tx_volume,
+                       EXISTS (SELECT 1 FROM session_time_repairs
+                               WHERE block_height = -1 OR attempted_at IS NOT NULL) AS activity_pending
                 FROM federation_totals
             ",
             &[],
         )
         .await?;
+        let mut recent = query::<DailyActivity>(
+            &connection,
+            "WITH activity AS (
+                SELECT day, SUM(tx_count)::bigint AS tx_count, SUM(volume_msat)::bigint AS volume_msat
+                FROM federation_daily_activity
+                WHERE day BETWEEN $1::date - $2::integer AND $1::date
+                GROUP BY day
+             )
+             SELECT COALESCE(tx_count, 0) AS tx_count, COALESCE(volume_msat, 0) AS volume_msat
+             FROM generate_series(0, $2::integer) AS days(ago)
+             LEFT JOIN activity ON day = $1::date - ago
+             ORDER BY ago DESC",
+            &[&today, &COMPARISON_DAYS],
+        )
+        .await?;
+        let today_tx_count = recent.pop().map(|day| day.tx_count as u64);
+        let custody = query::<DailyCustody>(
+            &connection,
+            "SELECT day, assets_msat, reporting, unknown, observed_federations FROM observer_daily_custody
+             WHERE day > $1::date - $2::integer AND day <= $1::date ORDER BY day",
+            &[&today, &CUSTODY_HISTORY_DAYS],
+        )
+        .await?;
+        drop(connection);
 
         let assets =
             list::available_assets(tokio::time::timeout(deadline, assets).await.unwrap_or_else(
@@ -2051,12 +2126,64 @@ impl FederationObserver {
 
         Ok(FedimintTotals {
             federations: (totals.federations as u64) - offline_federations,
+            observed_federations: Some(totals.federations as u64),
             tx_count: totals.tx_count as u64,
             tx_volume: Amount::from_msats(totals.tx_volume as u64),
             active_assets: assets.and_then(|assets| assets.known_held()),
             active_assets_unknown: assets.map(|assets| assets.unknown),
             active_assets_reporting: assets.map(|assets| assets.reporting),
+            recent_activity: recent
+                .into_iter()
+                .map(|row| FederationActivity {
+                    num_transactions: row.tx_count as u64,
+                    amount_transferred: Amount::from_msats(row.volume_msat as u64),
+                })
+                .collect(),
+            today_tx_count,
+            activity_pending: totals.activity_pending,
+            custody_history: custody
+                .into_iter()
+                .map(|row| CustodySnapshot {
+                    day: row.day,
+                    assets: Amount::from_msats(row.assets_msat as u64),
+                    reporting: row.reporting as u64,
+                    unknown: row.unknown as u64,
+                    observed_federations: row.observed_federations.map(|count| count as u64),
+                })
+                .collect(),
         })
+    }
+
+    async fn sample_custody(self) -> anyhow::Result<()> {
+        loop {
+            let observed_at = Utc::now();
+            let health = self.get_guardian_health_summary(None).await?;
+            let assets = tokio::time::timeout(ACTIVE_ASSETS_DEADLINE, self.active_assets(&health))
+                .await
+                .context("Custody sample timed out")??;
+            if assets.reporting > 0 {
+                self.connection()
+                    .await?
+                    .execute(
+                        "INSERT INTO observer_daily_custody
+                             (day, observed_at, assets_msat, reporting, unknown, observed_federations)
+                         VALUES ($1, $2, $3, $4, $5, (SELECT count(*) FROM federations))
+                         ON CONFLICT (day) DO UPDATE SET observed_at = EXCLUDED.observed_at,
+                             assets_msat = EXCLUDED.assets_msat, reporting = EXCLUDED.reporting,
+                             unknown = EXCLUDED.unknown, observed_federations = EXCLUDED.observed_federations
+                         WHERE observer_daily_custody.observed_at < EXCLUDED.observed_at",
+                        &[
+                            &observed_at.date_naive(),
+                            &observed_at,
+                            &i64::try_from(assets.held.msats)?,
+                            &i64::try_from(assets.reporting)?,
+                            &i64::try_from(assets.unknown)?,
+                        ],
+                    )
+                    .await?;
+            }
+            sleep(CUSTODY_SAMPLE_INTERVAL).await;
+        }
     }
 
     /// Asset-only read: the list's grouping without activity, ratings or

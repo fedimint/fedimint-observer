@@ -1,3 +1,11 @@
+-- Earlier Activity builds already applied this part of v15. Preserve their
+-- rollups and repair queue when adding custody to an existing v15 database.
+DO $activity_v15$
+BEGIN
+    IF EXISTS (SELECT 1 FROM schema_version WHERE version = 15) THEN
+        RETURN;
+    END IF;
+
 -- One row per nonempty federation, UTC day, and module. Keep the raw and
 -- user-facing counters in the same rollup so one read serves either metric.
 CREATE TABLE federation_module_activity (
@@ -195,19 +203,35 @@ $$ LANGUAGE plpgsql;
 
 -- The worker rebuilds history in its existing bounded date windows. The
 -- durable job also tells the activity API which federations are catching up.
-SELECT schedule_read_model_rebuild(f.federation_id, 0)
+PERFORM schedule_read_model_rebuild(f.federation_id, 0)
 FROM federations f
 WHERE EXISTS (SELECT 1 FROM transactions t WHERE t.federation_id = f.federation_id);
 
+INSERT INTO schema_version(version) VALUES (15);
+END;
+$activity_v15$;
+
 -- Activity requests need only the small, fixed part of each federation config.
 -- The worker fills existing rows before serving requests.
-CREATE TABLE federation_activity_sources (
+CREATE TABLE IF NOT EXISTS federation_activity_sources (
     federation_id BYTEA PRIMARY KEY REFERENCES federations(federation_id) ON DELETE CASCADE,
     config_name TEXT,
     guardians INTEGER NOT NULL CHECK (guardians >= 0)
 );
 
-CREATE INDEX federation_activity_sources_guardians
+CREATE INDEX IF NOT EXISTS federation_activity_sources_guardians
     ON federation_activity_sources (guardians, federation_id);
 
-INSERT INTO schema_version(version) VALUES (15);
+CREATE TABLE IF NOT EXISTS observer_daily_custody (
+    day DATE PRIMARY KEY,
+    observed_at TIMESTAMPTZ NOT NULL,
+    assets_msat BIGINT NOT NULL CHECK (assets_msat >= 0),
+    reporting BIGINT NOT NULL CHECK (reporting > 0),
+    unknown BIGINT NOT NULL CHECK (unknown >= 0)
+);
+
+ALTER TABLE observer_daily_custody ADD COLUMN IF NOT EXISTS observed_federations BIGINT
+    CHECK (observed_federations >= 0);
+
+CREATE INDEX IF NOT EXISTS session_time_repairs_activity_pending ON session_time_repairs (federation_id)
+    WHERE block_height = -1 OR attempted_at IS NOT NULL;

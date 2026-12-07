@@ -10,6 +10,7 @@ import { CollapsibleFederations } from '../features/federations/components/Colla
 import { useFederationGroup } from '../features/federations/hooks/useFederationGroup';
 import { useFederationSort } from '../features/federations/hooks/useFederationSort';
 import { useFederationSearch } from '../features/federations/hooks/useFederationSearch';
+import { useTotals } from '../features/federations/hooks/useTotals';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { usePageSize } from '../hooks/usePageSize';
 import type { PageSize } from '../utils/pageSize';
@@ -34,6 +35,7 @@ function GroupPager({ group, label, pageSize, onPageSizeChange }: { group: Group
 }
 
 export function Home() {
+  const totals = useTotals();
   const { sortKey, sortDirection, setSort } = useFederationSort();
   const {
     searchQuery,
@@ -60,7 +62,7 @@ export function Home() {
   return (
     <div className="pb-4">
       <div className="mb-6 sm:mb-8">
-        <Totals />
+        <Totals {...totals} />
       </div>
 
       <div className="mb-6">

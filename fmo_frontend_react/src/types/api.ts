@@ -1,5 +1,6 @@
 export interface FedimintTotals {
   federations: number;
+  observed_federations?: number | null;
   tx_volume: number;
   tx_count: number;
   /** msat; null if unavailable or no active federation reports, absent on older servers */
@@ -7,6 +8,18 @@ export interface FedimintTotals {
   /** Active federations with no known balance yet, left out of active_assets */
   active_assets_unknown?: number | null;
   active_assets_reporting?: number | null;
+  recent_activity?: FederationActivity[];
+  today_tx_count?: number | null;
+  activity_pending?: boolean;
+  custody_history?: CustodySnapshot[];
+}
+
+export interface CustodySnapshot {
+  day: string;
+  assets: number;
+  reporting: number;
+  unknown: number;
+  observed_federations?: number | null;
 }
 
 export interface FederationOverview {

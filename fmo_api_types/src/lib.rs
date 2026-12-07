@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FedimintTotals {
     pub federations: u64,
+    /// All listed federations, including offline and shut-down federations.
+    pub observed_federations: Option<u64>,
     pub tx_volume: Amount,
     pub tx_count: u64,
     /// All active federations; `None` if unavailable or none reports a balance
@@ -16,6 +18,27 @@ pub struct FedimintTotals {
     /// Active federations with no known balance, left out of `active_assets`
     pub active_assets_unknown: Option<u64>,
     pub active_assets_reporting: Option<u64>,
+    /// Daily transaction activity for the last 14 completed UTC days.
+    #[serde(default)]
+    pub recent_activity: Vec<FederationActivity>,
+    /// Transactions dated to the current, unfinished UTC day.
+    pub today_tx_count: Option<u64>,
+    /// Some daily activity is being rebuilt.
+    #[serde(default)]
+    pub activity_pending: bool,
+    /// Recorded aggregate custody snapshots for the last 90 UTC days.
+    #[serde(default)]
+    pub custody_history: Vec<CustodySnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustodySnapshot {
+    pub day: NaiveDate,
+    pub assets: Amount,
+    pub reporting: u64,
+    pub unknown: u64,
+    /// Listed federations at sample time, if recorded.
+    pub observed_federations: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

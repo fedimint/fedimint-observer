@@ -50,6 +50,12 @@ just run
    requests, in batches of 64 federations. This reads federation configs and
    their latest saved seat observations. The aggregate activity API reports the
    number of selected federations still preparing rollups as `pending_federations`.
+   Core v15 also adds a daily custody table. The collector samples the same active
+   federation balances as `/federations/totals` every hour and keeps the latest
+   successful sample for each UTC day. Each snapshot includes the balance
+   coverage and number of listed federations. Collection starts at deployment.
+   On databases that ran the earlier v15, the collector adds the custody schema
+   and preserves the activity backfill progress.
 4. Check `/ready`, then start API replicas with the same binary and module set,
    and deploy the matching frontend.
 5. Downgrading the binary after migration is refused. Roll back by restoring a

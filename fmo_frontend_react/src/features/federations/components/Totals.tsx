@@ -1,52 +1,156 @@
-import type { ReactNode } from 'react';
-import { api } from '../../../services/api';
-import { toBitcoin, formatNumber } from '../../../utils/format';
+import { useId, useState } from 'react';
 import { Alert } from '../../../components/ui/Alert';
-import { Icon } from '../../../components/ui/Icon';
-import { useApiResource } from '../../../hooks/useApiResource';
+import type { FederationActivity } from '../../../types/api';
+import { formatBitcoinAmount, formatNumber } from '../../../utils/format';
+import type { useTotals } from '../hooks/useTotals';
 import { activeAssetsStat } from '../lib/activeAssets';
+import { transactionSummary, weeklyChange, weeklySnapshots } from '../lib/summaryTrends';
+import { SummaryInfo, SummaryNote, type SummaryDetail, type SummaryDisclosure } from './SummaryInfo';
+import { SummaryTrend } from './SummaryTrend';
 
-export function Totals() {
-  const { data: totals, loading, failed } = useApiResource((signal) => api.getTotals(signal), [], { label: 'totals' });
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
+const valueClass = 'font-semibold leading-tight tracking-tight text-ink tabular';
 
-  if (failed) {
-    return <Alert level="error" message="Could not load the totals. Please try again later." />;
-  }
+function changeDetail(id: string, name: string, change: number, description: string, unit: 'count' | 'percent' = 'percent'): SummaryDetail | null {
+  if (change === 0) return null;
+  const up = change > 0;
+  const absolute = Math.abs(change);
+  const tiny = unit === 'percent' && absolute < 0.0005;
+  const magnitude = unit === 'count' ? formatNumber(absolute) : tiny ? '0.1%' : percent.format(absolute);
+  const changeText = tiny ? `less than ${magnitude}` : magnitude;
+  const direction = up ? 'rose' : 'fell';
+  const colors = up ? 'bg-ok-soft text-ok-ink' : 'bg-crit-soft text-crit-ink';
+  return {
+    id,
+    align: 'end',
+    label: `${name} ${direction} by ${changeText} over the last seven days`,
+    trigger: <span aria-hidden="true">{up ? '▲' : '▼'} {tiny ? '<' : ''}{magnitude}</span>,
+    triggerClassName: `inline-flex items-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-xs font-medium tabular sm:px-2 ${colors}`,
+    content: <><strong className="text-ink">Last 7 days.</strong> {name} {direction} by {changeText}. {description}</>,
+  };
+}
 
-  const assets = activeAssetsStat(totals);
+interface TransactionTotalProps {
+  className: string;
+  label: string;
+  activity: FederationActivity | null;
+  loading: boolean;
+  trend: number[];
+  detail: SummaryDetail | null;
+  pending?: boolean;
+  disclosure: SummaryDisclosure;
+}
 
+function TransactionTotal({ className, label, activity, loading, trend, detail, pending, disclosure }: TransactionTotalProps) {
   return (
-    <div className="grid grid-cols-3 divide-x divide-line-strong text-ink">
-      <Stat label={<><span className="sm:hidden">Federations</span><span className="hidden sm:inline">Observed federations</span></>}>
-        {loading ? '…' : formatNumber(totals?.federations || 0)}
-      </Stat>
-      <Stat label="Total transactions">
-        {loading ? '…' : formatNumber(totals?.tx_count || 0)}
-      </Stat>
-      <Stat
-        label="Total assets"
-        title={assets.title}
-        note={!loading && assets.kind === 'held' ? assets.coverage : undefined}
-      >
-        {loading ? '…' : assets.kind === 'unavailable' ? (
-          <span className="text-base font-medium text-ink-2 sm:text-2xl">Unavailable</span>
-        ) : (
-          <>
-            <Icon name="bitcoin" className="size-5 sm:size-8" />
-            <span className="whitespace-nowrap">{toBitcoin(assets.msat, 3)}</span>
-          </>
+    <div className={`relative min-w-0 px-4 pt-4 pb-7 sm:px-6 lg:pt-6 lg:pb-12 ${className}`}>
+      <dt className="text-xs font-medium text-ink-2 sm:text-sm">{label}</dt>
+      <dd className={`${valueClass} mt-1.5 text-2xl sm:text-3xl`} title={activity ? formatNumber(activity.num_transactions) : undefined}>
+        {loading ? '…' : activity ? compact.format(activity.num_transactions) : '—'}
+        {trend.some((count) => count > 0) && (
+          <SummaryTrend className="absolute inset-x-4 bottom-0 h-7 opacity-75 sm:inset-x-6 lg:h-11" values={trend} declining={weeklyChange(trend) < 0} />
         )}
-      </Stat>
+      </dd>
+      <dd className="mt-1 text-xs text-ink-2 tabular sm:text-sm">
+        {activity && <>{formatBitcoinAmount(activity.amount_transferred)} <span className="text-xs text-ink-3">volume</span></>}
+      </dd>
+      {pending && <dd className="mt-1 text-xs text-warn-ink">Partial data</dd>}
+      {detail && <dd className="mt-0.5 lg:mt-2"><SummaryInfo detail={detail} disclosure={disclosure} /></dd>}
     </div>
   );
 }
 
-function Stat({ label, title, note, children }: { label: ReactNode; title?: string; note?: ReactNode; children: ReactNode }) {
+export function Totals({ data: totals, loading, failed }: ReturnType<typeof useTotals>) {
+  const id = useId();
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const disclosure = { expanded, toggle: (next: string) => setExpanded((open) => open === next ? null : next) };
+
+  if (failed && !totals) {
+    return <Alert level="error" message="Could not load the totals. Please try again later." />;
+  }
+
+  const assets = activeAssetsStat(totals);
+  const { weekly, weeklyTrend, lifetimeTrend } = transactionSummary(totals);
+  const snapshots = weeklySnapshots(totals?.custody_history);
+  const publicTrend = snapshots.map((snapshot) => snapshot?.observed_federations ?? null);
+  const custodyTrend = snapshots.map((snapshot) => snapshot?.unknown === 0 ? snapshot.assets : null);
+  const publicChange = weeklyChange(publicTrend, 'count');
+  const custodyChange = weeklyChange(custodyTrend);
+  const loadingTotals = loading && !totals;
+  const observed = totals?.observed_federations;
+  const publicScope: SummaryDetail = {
+    id: `${id}-public`,
+    label: 'Which federations are included',
+    content: <><strong className="text-ink">Public federations only.</strong> This Observer reports on publicly listed federations. Private federations stay outside this public view to protect members’ privacy.</>,
+  };
+  const publicNote = changeDetail(`${id}-count`, 'Public federation count', publicChange, 'The line shows the count recorded each day.', 'count');
+  const custodyScope: SummaryDetail = {
+    id: `${id}-custody`,
+    label: 'About the custodied amount',
+    align: 'end',
+    content: assets.title,
+  };
+  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'The line shows daily BTC balances wherever all active federations reported.');
+  const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyTrend), 'The line shows the rolling seven-day count.');
+  const lifetimeNote = changeDetail(`${id}-lifetime`, 'Lifetime transactions', weeklyChange(lifetimeTrend), 'The line follows the last seven completed UTC days.');
+
   return (
-    <div className="px-2 text-center" title={title}>
-      <div className="flex h-8 items-center justify-center gap-1.5 text-2xl font-semibold tabular sm:h-10 sm:text-4xl">{children}</div>
-      <div className="mt-1 text-xs text-ink-2 sm:mt-2 sm:text-sm">{label}</div>
-      {note && <div className="mt-0.5 text-xs text-ink-3">{note}</div>}
-    </div>
+    <dl className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface lg:grid-cols-[1.55fr_1fr_1fr]">
+      <div className="relative col-span-2 min-w-0 px-5 pt-4 pb-10 before:absolute before:inset-0 before:-z-20 before:rounded-t-2xl before:bg-linear-to-br before:from-accent-soft/60 before:to-transparent sm:px-6 lg:col-span-1 lg:border-r lg:border-line lg:pt-6 lg:pb-14 lg:before:rounded-tr-none">
+        <dt className="flex items-center gap-1.5 text-sm font-medium text-ink-2 sm:text-base">
+          Amount custodied on Fedimint
+          <SummaryInfo detail={custodyScope} disclosure={disclosure} />
+        </dt>
+        <dd className={`${valueClass} mt-1 flex items-center gap-2 text-4xl lg:mt-2`}>
+          <SummaryTrend className="absolute inset-x-3 bottom-0 h-10 opacity-90 sm:inset-x-5 lg:h-14" values={custodyTrend} declining={custodyChange < 0} />
+          {loadingTotals ? '…' : assets.kind === 'held' ? (
+            <>
+              <span aria-hidden="true" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-2xl font-normal text-canvas">₿</span>
+              <span className="min-w-0 wrap-break-word">{formatBitcoinAmount(assets.msat).slice(0, -4)}{' '}<span className="text-lg font-medium tracking-normal text-ink-2 sm:text-xl">BTC</span></span>
+            </>
+          ) : <span className="text-2xl">Unavailable</span>}
+        </dd>
+        <dd className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-ink-3 lg:mt-3">
+          {custodyNote && <SummaryInfo detail={custodyNote} disclosure={disclosure} />}
+          {!loadingTotals && assets.kind === 'held' && assets.coverage}
+        </dd>
+      </div>
+      <SummaryNote label="Custody details" details={[custodyScope, custodyNote]} disclosure={disclosure} />
+      <TransactionTotal
+        className="border-t border-line lg:border-t-0"
+        label="Weekly transactions"
+        activity={weekly}
+        loading={loadingTotals}
+        trend={weeklyTrend}
+        detail={weeklyNote}
+        pending={totals?.activity_pending}
+        disclosure={disclosure}
+      />
+      <TransactionTotal
+        className="border-t border-l border-line lg:border-t-0"
+        label="Lifetime transactions"
+        activity={totals ? { num_transactions: totals.tx_count, amount_transferred: totals.tx_volume } : null}
+        loading={loadingTotals}
+        trend={lifetimeTrend}
+        detail={lifetimeNote}
+        disclosure={disclosure}
+      />
+      <SummaryNote label="Transaction details" details={[weeklyNote, lifetimeNote]} disclosure={disclosure} />
+      <div className="col-span-full grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-b-2xl border-t border-line bg-surface-2/50 px-4 py-2 sm:px-6">
+        <dt className="col-start-2 row-start-1 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm">
+          {observed == null && !loadingTotals ? 'Observed federations' : 'Public federations'}
+          <SummaryInfo detail={publicScope} disclosure={disclosure} />
+        </dt>
+        <dd className={`${valueClass} col-start-1 row-start-1 text-xl`}>
+          {loadingTotals ? '…' : formatNumber(observed ?? totals?.federations ?? 0)}
+        </dd>
+        <dd className="col-start-3 row-start-1 flex items-center gap-1 sm:gap-3">
+          {publicNote && <SummaryInfo detail={publicNote} disclosure={disclosure} />}
+          <SummaryTrend className="relative block h-5 w-8 opacity-75 sm:w-24" values={publicTrend} stepped declining={publicChange < 0} />
+        </dd>
+      </div>
+      <SummaryNote label="Coverage details" details={[publicScope, publicNote]} disclosure={disclosure} />
+    </dl>
   );
 }

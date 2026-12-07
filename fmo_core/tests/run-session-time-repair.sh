@@ -69,6 +69,32 @@ psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/unix_time_clo
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/seed_module_activity_upgrade.sql" >/dev/null
 migrate "$db" 15 15
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/module_activity.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" >/dev/null <<'SQL'
+-- Restore the schema shape of the first v15 build after some repairs ran.
+DROP TABLE federation_activity_sources, observer_daily_custody;
+DROP INDEX session_time_repairs_activity_pending;
+UPDATE session_time_repairs SET attempted_at = '2024-07-12 00:00:00+00'
+WHERE federation_id = '\xaa' AND block_height = -1;
+SQL
+migrate "$db" 15 15
+psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" >/dev/null <<'SQL'
+DO $$ BEGIN
+    IF to_regclass('federation_activity_sources') IS NULL
+       OR NOT EXISTS (SELECT FROM pg_attribute
+                      WHERE attrelid = to_regclass('observer_daily_custody')
+                        AND attname = 'observed_federations' AND NOT attisdropped)
+       OR to_regclass('session_time_repairs_activity_pending') IS NULL THEN
+        RAISE EXCEPTION 'reapplying v15 did not add the missing schema';
+    END IF;
+    IF (SELECT count(*) FROM schema_version WHERE version = 15) <> 1 THEN
+        RAISE EXCEPTION 'reapplying v15 recorded the version again';
+    END IF;
+    IF NOT EXISTS (SELECT FROM session_time_repairs WHERE federation_id = '\xaa'
+                   AND block_height = -1 AND attempted_at = '2024-07-12 00:00:00+00') THEN
+        RAISE EXCEPTION 'reapplying v15 reset activity repair progress';
+    END IF;
+END $$;
+SQL
 createdb "$fresh_db"
 migrate "$fresh_db" 0
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$fresh_db" -f "$root/fmo_core/tests/session_time_repair.sql" >/dev/null

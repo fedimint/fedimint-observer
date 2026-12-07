@@ -9,7 +9,9 @@ import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { TextInput } from '../components/ui/TextInput';
 import { InfoTip } from '../components/ui/Tooltip';
 import { ActivityChart } from '../features/activity/ActivityChart';
+import { CustodyChart } from '../features/activity/CustodyChart';
 import { FederationFilter } from '../features/activity/FederationFilter';
+import { useTotals } from '../features/federations/hooks/useTotals';
 import {
   activityParams, activityViewParams, INTERVALS, MAX_ACTIVITY_DAYS,
   readActivityView, todayUtc, validDateRange, type ActivityView,
@@ -127,6 +129,7 @@ function ActivityToolbar({ view, today, matched, onChange }: ActivityToolbarProp
 }
 
 export function Activity() {
+  const totals = useTotals();
   const [params, setParams] = useSearchParams();
   const today = todayUtc();
   const view = readActivityView(params, today);
@@ -183,6 +186,7 @@ export function Activity() {
             </>
           )}
         </Panel>
+        {totals.data?.custody_history && <CustodyChart snapshots={totals.data.custody_history} />}
       </div>
     </>
   );
