@@ -11,6 +11,7 @@ import { useFederationGroup } from '../features/federations/hooks/useFederationG
 import { useFederationSort } from '../features/federations/hooks/useFederationSort';
 import { useFederationSearch } from '../features/federations/hooks/useFederationSearch';
 import { useTotals } from '../features/federations/hooks/useTotals';
+import { PUBLIC_FEDERATION_SCOPE } from '../features/federations/lib/federationList';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { usePageSize } from '../hooks/usePageSize';
 import type { PageSize } from '../utils/pageSize';
@@ -74,7 +75,7 @@ export function Home() {
               resolveInvite();
             }
           }}
-          label="Search federations by name, invite code or ID"
+          label="Search public federations by name, invite code or ID"
           clearLabel="Clear federation search"
           placeholder="Search by name, invite code or ID"
           size="md"
@@ -111,7 +112,7 @@ export function Home() {
           className="mb-6 p-4 text-sm text-accent-ink rounded-lg bg-accent-soft border border-accent/30"
         >
           <span className="font-semibold">Valid federation invite: </span>
-          Federation <code className="font-mono">{unobservedFederationId.slice(0, 8)}…{unobservedFederationId.slice(-8)}</code> is not currently observed by this instance.
+          Federation <code className="font-mono">{unobservedFederationId.slice(0, 8)}…{unobservedFederationId.slice(-8)}</code> is outside this Observer’s public directory.
           You can{' '}
           <Link
             to="/nostr"
@@ -126,9 +127,9 @@ export function Home() {
       <ListCard>
         <div className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between bg-surface">
           <div className="text-base font-medium text-left rtl:text-right text-ink">
-            <h1>Observed federations</h1>
+            <h1>Active public federations</h1>
             <p className="mt-0.5 text-xs sm:text-sm font-normal text-ink-3">
-              List of all active federations this instance is collecting statistics on
+              {PUBLIC_FEDERATION_SCOPE}
             </p>
             {active.error && active.page && (
               <p role="status" className="mt-1 text-xs font-normal text-warn-ink">
@@ -145,35 +146,35 @@ export function Home() {
           failed={active.failed}
           scale={active.scale}
           loading={active.loading ? <FederationListSkeleton /> : null}
-          emptyText={search ? 'No federations match your search' : 'No active federations found'}
-          pager={<GroupPager group={active} label="Active federation pages" {...pagerProps} />}
+          emptyText={search ? 'No active public federations match your search' : 'No active public federations found'}
+          pager={<GroupPager group={active} label="Active public federation pages" {...pagerProps} />}
         />
       </ListCard>
 
       <CollapsibleFederations
         id="offline-federations"
-        title="Offline federations"
+        title="Offline public federations"
         description="Federations where fewer guardians answered the observer in the last 5 minutes than consensus needs"
-        emptyText={search ? 'No offline federations match your search' : 'No offline federations'}
+        emptyText={search ? 'No offline public federations match your search' : 'No offline public federations'}
         federations={offline.federations}
         total={offline.total}
         loading={offline.loading}
         failed={offline.failed}
         scale={active.page ? active.scale : offline.scale}
-        pager={<GroupPager group={offline} label="Offline federation pages" {...pagerProps} />}
+        pager={<GroupPager group={offline} label="Offline public federation pages" {...pagerProps} />}
       />
 
       <CollapsibleFederations
         id="shut-down-federations"
-        title="Shut down federations"
+        title="Shut-down public federations"
         description="Federations whose guardians announced an expiry date that has passed"
-        emptyText={search ? 'No shut down federations match your search' : 'No shut down federations'}
+        emptyText={search ? 'No shut-down public federations match your search' : 'No shut-down public federations'}
         federations={shutDown.federations}
         total={shutDown.total}
         loading={shutDown.loading}
         failed={shutDown.failed}
         scale={active.page ? active.scale : shutDown.scale}
-        pager={<GroupPager group={shutDown} label="Shut down federation pages" {...pagerProps} />}
+        pager={<GroupPager group={shutDown} label="Shut-down public federation pages" {...pagerProps} />}
         secondaryColumn="operational"
       />
     </div>

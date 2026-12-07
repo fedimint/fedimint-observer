@@ -1,16 +1,19 @@
 import { useId, useState } from 'react';
 import { Alert } from '../../../components/ui/Alert';
-import type { FederationActivity } from '../../../types/api';
+import type { CustodySnapshot, FederationActivity } from '../../../types/api';
 import { formatBitcoinAmount, formatNumber } from '../../../utils/format';
+import { formatUtcDate } from '../../../utils/time';
 import type { useTotals } from '../hooks/useTotals';
 import { activeAssetsStat } from '../lib/activeAssets';
-import { transactionSummary, weeklyChange, weeklySnapshots } from '../lib/summaryTrends';
+import { PUBLIC_FEDERATION_SCOPE } from '../lib/federationList';
+import { transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots } from '../lib/summaryTrends';
 import { SummaryInfo, SummaryNote, type SummaryDetail, type SummaryDisclosure } from './SummaryInfo';
 import { SummaryTrend } from './SummaryTrend';
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const valueClass = 'font-semibold leading-tight tracking-tight text-ink tabular';
+const shortDay = { month: 'short', day: 'numeric' } as const;
 
 function changeDetail(id: string, name: string, change: number, description: string, unit: 'count' | 'percent' = 'percent'): SummaryDetail | null {
   if (change === 0) return null;
@@ -28,6 +31,20 @@ function changeDetail(id: string, name: string, change: number, description: str
     trigger: <span aria-hidden="true">{up ? '▲' : '▼'} {tiny ? '<' : ''}{magnitude}</span>,
     triggerClassName: `inline-flex items-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-xs font-medium tabular sm:px-2 ${colors}`,
     content: <><strong className="text-ink">Last 7 days.</strong> {name} {direction} by {changeText}. {description}</>,
+  };
+}
+
+function custodySnapshotDetail(id: string, snapshot: CustodySnapshot): SummaryDetail {
+  const date = `${formatUtcDate(snapshot.day)} (UTC)`;
+  const amount = formatBitcoinAmount(snapshot.assets);
+  const color = snapshot.unknown > 0 ? 'bg-warn' : 'bg-ok';
+  return {
+    id,
+    label: `Custody snapshot, ${date}, ${amount}`,
+    trigger: <span aria-hidden="true" className={`size-2.5 rounded-full ring-2 ring-surface ${color}`} />,
+    triggerClassName: 'inline-flex size-7 items-center justify-center rounded-full hover:bg-surface-3/70',
+    content: <><strong className="text-ink">{date} · {amount}</strong><br />
+      {snapshot.reporting} of {snapshot.reporting + snapshot.unknown} active public federations reporting</>,
   };
 }
 
@@ -72,17 +89,24 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
 
   const assets = activeAssetsStat(totals);
   const { weekly, weeklyTrend, lifetimeTrend } = transactionSummary(totals);
-  const snapshots = weeklySnapshots(totals?.custody_history);
+  const today = new Date();
+  const firstDay = new Date(today);
+  firstDay.setUTCDate(today.getUTCDate() - WEEK_DAYS);
+  const snapshots = weeklySnapshots(totals?.custody_history, today);
   const publicTrend = snapshots.map((snapshot) => snapshot?.observed_federations ?? null);
   const custodyTrend = snapshots.map((snapshot) => snapshot?.unknown === 0 ? snapshot.assets : null);
+  const custodySamples = snapshots.map((snapshot) => snapshot?.assets ?? null);
+  const custodyPoints = snapshots.map((snapshot) => snapshot ? custodySnapshotDetail(`${id}-snapshot-${snapshot.day}`, snapshot) : null);
   const publicChange = weeklyChange(publicTrend, 'count');
   const custodyChange = weeklyChange(custodyTrend);
   const loadingTotals = loading && !totals;
   const observed = totals?.observed_federations;
+  const federationCount = observed ?? totals?.federations;
+  const federationLabel = totals && observed == null ? 'Reachable public federations' : 'Public federations';
   const publicScope: SummaryDetail = {
     id: `${id}-public`,
     label: 'Which federations are included',
-    content: <><strong className="text-ink">Public federations only.</strong> This Observer reports on publicly listed federations. Private federations stay outside this public view to protect members’ privacy.</>,
+    content: PUBLIC_FEDERATION_SCOPE,
   };
   const publicNote = changeDetail(`${id}-count`, 'Public federation count', publicChange, 'The line shows the count recorded each day.', 'count');
   const custodyScope: SummaryDetail = {
@@ -91,19 +115,18 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
     align: 'end',
     content: assets.title,
   };
-  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'The line shows daily BTC balances wherever all active federations reported.');
+  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'The line shows daily BTC balances when all active public federations reported.');
   const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyTrend), 'The line shows the rolling seven-day count.');
   const lifetimeNote = changeDetail(`${id}-lifetime`, 'Lifetime transactions', weeklyChange(lifetimeTrend), 'The line follows the last seven completed UTC days.');
 
   return (
-    <dl className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface lg:grid-cols-[1.55fr_1fr_1fr]">
-      <div className="relative col-span-2 min-w-0 px-5 pt-4 pb-10 before:absolute before:inset-0 before:-z-20 before:rounded-t-2xl before:bg-linear-to-br before:from-accent-soft/60 before:to-transparent sm:px-6 lg:col-span-1 lg:border-r lg:border-line lg:pt-6 lg:pb-14 lg:before:rounded-tr-none">
+    <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface lg:grid-cols-[1.55fr_1fr_1fr]">
+      <div className="relative col-span-2 min-w-0 px-5 pt-4 pb-4 before:absolute before:inset-0 before:-z-20 before:rounded-t-2xl before:bg-linear-to-br before:from-accent-soft/60 before:to-transparent sm:px-6 lg:col-span-1 lg:border-r lg:border-line lg:pt-6 lg:before:rounded-tr-none">
         <dt className="flex items-center gap-1.5 text-sm font-medium text-ink-2 sm:text-base">
-          Amount custodied on Fedimint
+          BTC custodied by public federations
           <SummaryInfo detail={custodyScope} disclosure={disclosure} />
         </dt>
         <dd className={`${valueClass} mt-1 flex items-center gap-2 text-4xl lg:mt-2`}>
-          <SummaryTrend className="absolute inset-x-3 bottom-0 h-10 opacity-90 sm:inset-x-5 lg:h-14" values={custodyTrend} declining={custodyChange < 0} />
           {loadingTotals ? '…' : assets.kind === 'held' ? (
             <>
               <span aria-hidden="true" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-2xl font-normal text-canvas">₿</span>
@@ -115,8 +138,27 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
           {custodyNote && <SummaryInfo detail={custodyNote} disclosure={disclosure} />}
           {!loadingTotals && assets.kind === 'held' && assets.coverage}
         </dd>
+        {custodyPoints.some(Boolean) ? (
+          <dd className="mt-3">
+            <div role="group" aria-label="Public federation custody over the last seven days">
+              <SummaryTrend
+                className="relative mx-1 block h-10 lg:h-12"
+                values={custodyTrend}
+                declining={custodyChange < 0}
+                markers={{ values: custodySamples, render: (index) => {
+                  const point = custodyPoints[index];
+                  return point && <SummaryInfo detail={point} disclosure={disclosure} />;
+                } }}
+              />
+              <div className="flex justify-between gap-2 border-t border-line pt-1 text-xs text-ink-3 tabular">
+                <span>{formatUtcDate(firstDay, shortDay)}</span>
+                <span>{formatUtcDate(today, shortDay)} UTC</span>
+              </div>
+            </div>
+          </dd>
+        ) : !loadingTotals && <dd className="mt-3 text-xs text-ink-3">Waiting for recent custody snapshots.</dd>}
       </div>
-      <SummaryNote label="Custody details" details={[custodyScope, custodyNote]} disclosure={disclosure} />
+      <SummaryNote label="Custody details" details={[custodyScope, custodyNote, ...custodyPoints]} disclosure={disclosure} />
       <TransactionTotal
         className="border-t border-line lg:border-t-0"
         label="Weekly transactions"
@@ -139,11 +181,11 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
       <SummaryNote label="Transaction details" details={[weeklyNote, lifetimeNote]} disclosure={disclosure} />
       <div className="col-span-full grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-b-2xl border-t border-line bg-surface-2/50 px-4 py-2 sm:px-6">
         <dt className="col-start-2 row-start-1 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm">
-          {observed == null && !loadingTotals ? 'Observed federations' : 'Public federations'}
+          {federationLabel}
           <SummaryInfo detail={publicScope} disclosure={disclosure} />
         </dt>
         <dd className={`${valueClass} col-start-1 row-start-1 text-xl`}>
-          {loadingTotals ? '…' : formatNumber(observed ?? totals?.federations ?? 0)}
+          {loadingTotals ? '…' : federationCount == null ? '—' : formatNumber(federationCount)}
         </dd>
         <dd className="col-start-3 row-start-1 flex items-center gap-1 sm:gap-3">
           {publicNote && <SummaryInfo detail={publicNote} disclosure={disclosure} />}

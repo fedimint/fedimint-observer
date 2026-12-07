@@ -1,6 +1,6 @@
 import type { CustodySnapshot, FederationActivity, FedimintTotals } from '../../../types/api';
 
-const WEEK_DAYS = 7;
+export const WEEK_DAYS = 7;
 const COMPARISON_DAYS = 2 * WEEK_DAYS;
 
 function sumActivity(days: FederationActivity[]) {

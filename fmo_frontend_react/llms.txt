@@ -1,6 +1,6 @@
 # Fedimint Observer API
 
-> HTTP API for inspecting Fedimint invite codes and querying observed federations,
+> HTTP API for inspecting Fedimint invite codes and querying listed public federations,
 > transactions, guardians, wallets, Lightning gateways, and Nostr announcements.
 
 API base for this deployment: `%API_BASE%`
@@ -43,7 +43,9 @@ decode it locally if only the federation ID is needed.
   announced by the federation's guardians. This route requires the Lightning
   v1 observer module.
 
-## Observed federations
+## Public federation monitoring
+
+Monitoring statistics cover only the public federations listed by the current Observer.
 
 - `GET /federations` returns an unpaged array of federation summaries. Each
   summary includes `id`, `name`, `invite`, `health`, `deposits` (observed wallet
@@ -53,10 +55,13 @@ decode it locally if only the federation ID is needed.
   `search` for a name, ID, or invite code, `sort=assets|volume|transactions|name`
   (default `assets`), and `dir=asc|desc`. Direction defaults to ascending for
   `name` and descending for the other sorts.
-- `GET /federations/totals` returns `federations` (observed federations excluding
-  those classified offline), lifetime `tx_count` and `tx_volume` across observed
-  federations, and `active_assets` with `active_assets_reporting` and
-  `active_assets_unknown` for balance coverage.
+- `GET /federations/totals` returns `observed_federations` for the full public
+  list and the legacy `federations` count excluding those classified offline.
+  Lifetime `tx_count` and `tx_volume` cover the listed public federations.
+  `active_assets` covers active public federations with available balances, with
+  `active_assets_reporting` and `active_assets_unknown` describing coverage.
+  `recent_activity` covers the last 14 completed UTC days. `custody_history`
+  contains daily snapshots for up to 90 UTC days from the start of collection.
 - `GET /federations/{id}` returns `session_count`, `total_assets_msat`, and
   `module_sessions` with the processing position of each observer module.
 - `GET /federations/{id}/summary` returns one federation summary, including

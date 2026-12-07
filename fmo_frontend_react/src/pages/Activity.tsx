@@ -11,11 +11,12 @@ import { InfoTip } from '../components/ui/Tooltip';
 import { ActivityChart } from '../features/activity/ActivityChart';
 import { CustodyChart } from '../features/activity/CustodyChart';
 import { FederationFilter } from '../features/activity/FederationFilter';
-import { useTotals } from '../features/federations/hooks/useTotals';
 import {
   activityParams, activityViewParams, INTERVALS, MAX_ACTIVITY_DAYS,
   readActivityView, todayUtc, validDateRange, type ActivityView,
 } from '../features/activity/view';
+import { useTotals } from '../features/federations/hooks/useTotals';
+import { PUBLIC_FEDERATION_SCOPE } from '../features/federations/lib/federationList';
 import { useApiResource } from '../hooks/useApiResource';
 import { api } from '../services/api';
 import type { ActivityInterval } from '../types/api';
@@ -115,7 +116,7 @@ function ActivityToolbar({ view, today, matched, onChange }: ActivityToolbarProp
           </Select>
         </label>
         <div className={`${FILTER_LABEL} col-start-1 row-start-1 @xl:ml-auto`}>
-          <span>Federations</span>
+          <span>Public federations</span>
           <FederationFilter view={view} matched={matched} onApply={onChange} />
         </div>
       </div>
@@ -155,7 +156,7 @@ export function Activity() {
 
   return (
     <>
-      <PageHeader title="Federation activity" inlineActions actions={<CopyActivityLink key={viewQuery} query={viewQuery} />} />
+      <PageHeader title="Public federation activity" description={PUBLIC_FEDERATION_SCOPE} inlineActions actions={<CopyActivityLink key={viewQuery} query={viewQuery} />} />
       <div className="space-y-4">
         <ActivityToolbar view={view} today={today} matched={data?.federations} onChange={update} />
         <Panel>
@@ -165,7 +166,7 @@ export function Activity() {
               <Segmented label="Metric" options={MEASURES} value={view.measure} onChange={(measure) => update({ measure })} />
             </div>
             <div className="ml-auto flex items-center gap-2">
-              {data && <span className="text-xs text-ink-3" aria-live="polite">{data.federations} {data.federations === 1 ? 'federation' : 'federations'} matched</span>}
+              {data && <span className="text-xs text-ink-3" aria-live="polite">{data.federations} public {data.federations === 1 ? 'federation' : 'federations'} matched</span>}
               <InfoTip label="How activity is counted" align="end" icon="info">
                 Federation activity counts recorded transactions. User activity estimates publicly visible operations. Volume uses known amounts. Dates are in UTC.
               </InfoTip>
@@ -176,11 +177,11 @@ export function Activity() {
           ) : !data ? (
             <div role="status" aria-label="Loading activity"><Skeleton className="h-88" /></div>
           ) : data.federations === 0 ? (
-            <EmptyState title={view.scope === 'selected' && !view.ids.length ? 'Select federations to compare' : 'No federations match these filters'} />
+            <EmptyState title={view.scope === 'selected' && !view.ids.length ? 'Select public federations to compare' : 'No public federations match these filters'} />
           ) : (
             <>
               {pending > 0 && <p role="status" className="mb-4 text-sm text-ink-3">
-                Preparing activity for {pending} of {data.federations} {data.federations === 1 ? 'federation' : 'federations'}. This view refreshes automatically.
+                Preparing activity for {pending} of {data.federations} public {data.federations === 1 ? 'federation' : 'federations'}. This view refreshes automatically.
               </p>}
               {pending < data.federations && <ActivityChart data={data} view={view} />}
             </>

@@ -1,6 +1,6 @@
 import type { FedimintTotals } from '../../../types/api';
 
-const SCOPE = 'Bitcoin held by active federations listed on this Observer';
+const SCOPE = 'Bitcoin held by active public federations listed on this Observer';
 
 export type ActiveAssetsStat =
   | { kind: 'unavailable'; title: string }
@@ -23,7 +23,7 @@ export function activeAssetsStat(totals: FedimintTotals | null | undefined): Act
   const reporting = totals?.active_assets_reporting;
   const coverage = reporting == null
     ? `${unknown} missing a balance`
-    : `${reporting} of ${reporting + unknown} active federations counted`;
+    : `${reporting} of ${reporting + unknown} active public federations counted`;
   return {
     kind: 'held',
     msat: held,

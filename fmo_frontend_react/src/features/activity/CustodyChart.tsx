@@ -30,7 +30,7 @@ export function CustodyChart({ snapshots }: { snapshots: CustodySnapshot[] }) {
       valueFormatter: (_, index) => {
         const point = daily[index];
         if (!point) return 'No snapshot';
-        const available = `${point.reporting} of ${point.reporting + point.unknown} active federations reporting`;
+        const available = `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting`;
         return `${formatBitcoinAmount(point.assets)}\n${available}`;
       },
     },
@@ -64,17 +64,17 @@ export function CustodyChart({ snapshots }: { snapshots: CustodySnapshot[] }) {
     <Panel>
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-ink">Custody over time</h2>
-          <p className="mt-1 text-xs text-ink-3">Daily balances in BTC · Last 90 days (UTC)</p>
+          <h2 className="text-base font-semibold text-ink">BTC custody over time</h2>
+          <p className="mt-1 text-xs text-ink-3">All active public federations listed here · Last 90 days (UTC)</p>
         </div>
         <InfoTip label="About custody history" align="end" icon="info">
-          Each point is the latest available snapshot for that day. Amber points show days when some active federations had no balance available.
+          Each point shows the latest daily balance across this Observer’s active public federations. Amber points indicate incomplete balance coverage.
         </InfoTip>
       </div>
       {snapshots.length === 0 ? (
         <p className="mt-4 text-sm text-ink-2">Daily custody snapshots will appear here as they’re recorded.</p>
       ) : (
-        <Chart label="Daily custodied bitcoin across active observed federations" option={option} height={220} />
+        <Chart label="Daily BTC custodied by active public federations" option={option} height={220} />
       )}
     </Panel>
   );
