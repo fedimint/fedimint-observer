@@ -180,9 +180,11 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
   const lifetimeCounts = lifetimeTrend.map((sample) => sample.count);
   const weeklyPoints = weeklyTrend.map((sample, index) => transactionSampleDetail(`${id}-week-${index}`, 'Weekly transactions', 'Week ending', sample));
   const lifetimePoints = lifetimeTrend.map((sample, index) => transactionSampleDetail(`${id}-lifetime-${index}`, 'Lifetime transactions', 'Through', sample));
-  const firstDay = new Date(today);
-  firstDay.setUTCDate(today.getUTCDate() - WEEK_DAYS);
-  const custodySeries = weeklySnapshots(totals?.custody_history, today);
+  const lastDay = new Date(today);
+  lastDay.setUTCDate(today.getUTCDate() - 1);
+  const firstDay = new Date(lastDay);
+  firstDay.setUTCDate(lastDay.getUTCDate() - WEEK_DAYS);
+  const custodySeries = weeklySnapshots(totals?.custody_history, lastDay);
   const publicTrend = custodySeries.map((snapshot) => snapshot?.observed_federations ?? null);
   const publicChange = weeklyChange(publicTrend, 'count');
   const custodyChange = weeklyChange(custodySeries.map((snapshot) => snapshot?.unknown === 0 ? snapshot.assets : null));
@@ -208,12 +210,12 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
       ? <>{assets.title} Days this Observer did not sample are estimated from peg-ins and peg-outs.</>
       : assets.title,
   };
-  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'The line shows daily BTC balances when all active public federations reported.');
+  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'The line shows the BTC balance at the end of each of the last seven completed UTC days when all active public federations reported.');
   const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyCounts), 'The line shows the rolling seven-day count.');
   const lifetimeNote = changeDetail(`${id}-lifetime`, 'Lifetime transactions', weeklyChange(lifetimeCounts), 'The line follows the last seven completed UTC days.');
 
   return (
-    <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[0.8fr_1.5fr_1fr_1fr]">
+    <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[auto_1.5fr_1fr_1fr]">
       <div className="col-span-full flex flex-wrap items-center gap-x-2 rounded-t-2xl border-b border-line bg-surface-2/50 px-4 py-1.5 sm:px-6 xl:col-span-1 xl:flex-col xl:flex-nowrap xl:items-start xl:gap-0 xl:rounded-t-none xl:rounded-l-2xl xl:border-r xl:border-b-0 xl:pt-4 xl:pb-3">
         <dt className="order-2 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm xl:order-none">
           {breakdown ? 'Active Federations' : federationLabel}
@@ -267,7 +269,7 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
               <CustodyTrend snapshots={custodySeries} className="h-12 lg:h-14" />
               <span className="flex justify-between gap-2 border-t border-line pt-1 text-xs text-ink-3 tabular">
                 <span>{formatUtcDate(firstDay, shortDay)}</span>
-                <span>{formatUtcDate(today, shortDay)} UTC</span>
+                <span>{formatUtcDate(lastDay, shortDay)} UTC</span>
               </span>
             </Link>
           </dd>
