@@ -22,20 +22,18 @@ const shortDay = { month: 'short', day: 'numeric' } as const;
 export interface FederationGroupCounts {
   active: number | null;
   offline: number | null;
-  shutDown: number | null;
 }
 
 function knownGroups(groups: FederationGroupCounts | undefined) {
-  if (!groups || groups.active == null || groups.offline == null || groups.shutDown == null) return null;
-  const total = groups.active + groups.offline + groups.shutDown;
-  return total > 0 ? { active: groups.active, offline: groups.offline, shutDown: groups.shutDown, total } : null;
+  if (!groups || groups.active == null || groups.offline == null) return null;
+  const total = groups.active + groups.offline;
+  return total > 0 ? { active: groups.active, offline: groups.offline, total } : null;
 }
 
-function FederationRing({ active, offline, shutDown, total }: NonNullable<ReturnType<typeof knownGroups>>) {
+function FederationRing({ active, offline, total }: NonNullable<ReturnType<typeof knownGroups>>) {
   const parts = [
     { label: 'active', count: active, stroke: 'stroke-accent', fill: 'bg-accent' },
     { label: 'offline', count: offline, stroke: 'stroke-accent/50', fill: 'bg-accent/50' },
-    { label: 'shut down', count: shutDown, stroke: 'stroke-accent/20', fill: 'bg-accent/20' },
   ];
   const shown = parts.filter((part) => part.count > 0);
   const gap = shown.length > 1 ? 2 : 0;
@@ -224,12 +222,12 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
         {breakdown ? (
           <>
             <dd className={`${valueClass} order-1 text-lg xl:hidden`}>{formatNumber(breakdown.active)}</dd>
-            <dd className="order-3 text-xs text-ink-3 xl:hidden">of {formatNumber(breakdown.total)} listed</dd>
+            <dd className="order-3 text-xs text-ink-3 xl:hidden">of {formatNumber(breakdown.total)}</dd>
             <dd className="hidden xl:my-auto xl:block xl:pt-3">
               <FederationRing {...breakdown} />
             </dd>
             <dd className="order-4 ml-auto text-xs text-ink-3 tabular xl:hidden">
-              {formatNumber(breakdown.offline)} offline · {formatNumber(breakdown.shutDown)} shut down
+              {formatNumber(breakdown.offline)} offline
             </dd>
           </>
         ) : (
