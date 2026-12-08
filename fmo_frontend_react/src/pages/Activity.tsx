@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Panel } from '../components/ui/Panel';
@@ -12,7 +12,7 @@ import { ActivityChart } from '../features/activity/ActivityChart';
 import { CustodyChart } from '../features/activity/CustodyChart';
 import { FederationFilter } from '../features/activity/FederationFilter';
 import {
-  activityParams, activityViewParams, INTERVALS, MAX_ACTIVITY_DAYS,
+  activityParams, activityViewParams, CUSTODY_HISTORY_ID, INTERVALS, MAX_ACTIVITY_DAYS,
   readActivityView, todayUtc, validDateRange, type ActivityView,
 } from '../features/activity/view';
 import { useTotals } from '../features/federations/hooks/useTotals';
@@ -147,6 +147,13 @@ export function Activity() {
   };
   const { loading, reload } = result;
   const pending = data?.pending_federations ?? 0;
+  const location = useLocation();
+  const settled = Boolean(totals.data) && (data !== null || result.failed);
+
+  useEffect(() => {
+    if (!settled || location.hash !== `#${CUSTODY_HISTORY_ID}`) return;
+    document.getElementById(CUSTODY_HISTORY_ID)?.scrollIntoView({ block: 'start' });
+  }, [settled, location.key, location.hash]);
 
   useEffect(() => {
     if (!pending || loading) return;
@@ -156,7 +163,7 @@ export function Activity() {
 
   return (
     <>
-      <PageHeader title="Public federation activity" description={PUBLIC_FEDERATION_SCOPE} inlineActions actions={<CopyActivityLink key={viewQuery} query={viewQuery} />} />
+      <PageHeader title="Public Federation Activity" description={PUBLIC_FEDERATION_SCOPE} inlineActions actions={<CopyActivityLink key={viewQuery} query={viewQuery} />} />
       <div className="space-y-4">
         <ActivityToolbar view={view} today={today} matched={data?.federations} onChange={update} />
         <Panel>

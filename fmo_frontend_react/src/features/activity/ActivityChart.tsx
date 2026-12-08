@@ -86,11 +86,11 @@ export function ActivityChart({ data, view }: { data: ActivitySeries; view: Acti
     <>
       <div className="flex flex-wrap gap-x-8 gap-y-3">
         <div>
-          <h2 className="text-sm font-medium text-ink-3">{view.grain === 'user' ? 'User' : 'Federation'} transactions</h2>
+          <h2 className="text-sm font-medium text-ink-3">{view.grain === 'user' ? 'User' : 'Federation'} Transactions</h2>
           <p className="mt-1 text-2xl font-semibold tracking-tight text-ink tabular">{formatNumber(count)}</p>
         </div>
         <div>
-          <h2 className="text-sm font-medium text-ink-3">Transaction volume</h2>
+          <h2 className="text-sm font-medium text-ink-3">Transaction Volume</h2>
           <p className="mt-1 text-2xl font-semibold tracking-tight text-ink tabular">{formatBitcoinAmount(volume)}</p>
         </div>
       </div>

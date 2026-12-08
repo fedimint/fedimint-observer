@@ -22,6 +22,7 @@ export interface CustodySnapshot {
   reporting: number;
   unknown: number;
   observed_federations?: number | null;
+  estimated?: boolean;
 }
 
 export interface FederationOverview {

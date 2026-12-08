@@ -576,7 +576,8 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
              CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
              CREATE TEMP TABLE federation_daily_activity(day DATE, tx_count BIGINT, volume_msat BIGINT);
              CREATE TEMP TABLE observer_daily_custody(
-                 day DATE, assets_msat BIGINT, reporting BIGINT, unknown BIGINT, observed_federations BIGINT
+                 day DATE, assets_msat BIGINT, reporting BIGINT, unknown BIGINT, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false
              );
              INSERT INTO federations SELECT int4send(i) FROM generate_series(1, 3) AS i;
              INSERT INTO federation_totals VALUES (5, 7000), (2, 1000);
@@ -588,9 +589,9 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
                  ((now() AT TIME ZONE 'UTC')::date - 1, 3, 1500),
                  ((now() AT TIME ZONE 'UTC')::date, 100, 100000);
              INSERT INTO observer_daily_custody VALUES
-                 ((now() AT TIME ZONE 'UTC')::date - 90, 999, 1, 0, NULL),
-                 ((now() AT TIME ZONE 'UTC')::date - 2, 1000, 1, 0, NULL),
-                 ((now() AT TIME ZONE 'UTC')::date - 1, 1300, 1, 1, 2);",
+                 ((now() AT TIME ZONE 'UTC')::date - 91, 999, 1, 0, NULL, false),
+                 ((now() AT TIME ZONE 'UTC')::date - 2, 1000, 1, 0, NULL, true),
+                 ((now() AT TIME ZONE 'UTC')::date - 1, 1300, 1, 1, 2, false);",
         )
         .await?;
     let observer = endpoint_test_observer(pool).await?;
@@ -624,6 +625,8 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     assert_eq!(stalled.recent_activity[13].amount_transferred.msats, 2_000);
     assert_eq!(stalled.custody_history.len(), 2);
     assert_eq!(stalled.custody_history[0].observed_federations, None);
+    assert!(stalled.custody_history[0].estimated);
+    assert!(!stalled.custody_history[1].estimated);
     assert_eq!(stalled.custody_history[1].assets.msats, 1_300);
     assert_eq!(stalled.custody_history[1].unknown, 1);
     assert_eq!(stalled.custody_history[1].observed_federations, Some(2));

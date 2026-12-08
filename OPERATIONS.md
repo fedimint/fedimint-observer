@@ -54,6 +54,13 @@ just run
    federation balances as `/federations/totals` every hour and keeps the latest
    successful sample for each UTC day. Each snapshot includes the balance
    coverage and number of listed federations. Collection starts at deployment.
+   Every hour the collector also estimates each of the previous 90 UTC days
+   that has no sample: today's balances less the peg-ins and peg-outs dated
+   after that day, counting federations that closed a session that day and had
+   not reached their expiry. Estimates are flagged, never replace a sample, and
+   wait while session times are being repaired. The estimate reads each
+   federation's indexed wallet inputs and outputs, a few hundred milliseconds on
+   current data.
    On databases that ran the earlier v15, the collector adds the custody schema
    and preserves the activity backfill progress.
 4. Check `/ready`, then start API replicas with the same binary and module set,

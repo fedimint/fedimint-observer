@@ -62,8 +62,9 @@ Monitoring statistics cover only the public federations listed by the current Ob
   `active_assets_reporting` and `active_assets_unknown` describing coverage.
   `recent_activity` covers the 14 completed UTC days before `activity_today`.
   `today_tx_count` and `today_tx_volume` cover that unfinished UTC day.
-  `custody_history` contains daily snapshots for up to 90 UTC days from the
-  start of collection.
+  `custody_history` contains daily snapshots for the current UTC day and the 90
+  days before it. Days the Observer did not sample are estimated from stored
+  peg-ins and peg-outs and have `estimated: true`.
 - `GET /federations/{id}` returns `session_count`, `total_assets_msat`, and
   `module_sessions` with the processing position of each observer module.
 - `GET /federations/{id}/summary` returns one federation summary, including

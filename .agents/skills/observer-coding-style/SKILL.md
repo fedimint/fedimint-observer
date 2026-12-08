@@ -82,7 +82,11 @@ The observer has to keep working as federations, sessions and gateways grow.
   are untrusted. Validate URLs from that data (`https:` only) before using
   them in links or images.
 - Support light and dark mode and phone widths.
-- Write copy in sentence case, and start every piece of text with a capital
+- Dashboard headings (stat labels and section and panel titles on the
+  overview and Activity pages) use title case: capitalize every word except
+  articles, conjunctions and prepositions ("BTC Custodied by Public
+  Federations", "Shut-Down Public Federations", "BTC Custody over Time").
+- Write other copy in sentence case, and start every piece of text with a capital
   letter: titles, labels, values, details, badges, stamps, and each part
   between ` · ` separators ("Seat 7 · Bound Oct 19", "Live · Updated 2 min
   ago"). Pass relative times and enum values shown on their own through

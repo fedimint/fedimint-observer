@@ -5,11 +5,12 @@ interface SummaryTrendProps {
   values: (number | null)[];
   stepped?: boolean;
   declining?: boolean;
+  accent?: boolean;
   className: string;
   markers?: { values: (number | null)[]; render: (index: number) => ReactNode };
 }
 
-export function SummaryTrend({ values, stepped = false, declining = false, className, markers }: SummaryTrendProps) {
+export function SummaryTrend({ values, stepped = false, declining = false, accent = false, className, markers }: SummaryTrendProps) {
   const segments = chartSegments(values).filter((segment) => segment.length > 1);
   const shown = markers ? chartSegments(markers.values).flat() : segments.flat();
   if (!shown.length) return null;
@@ -17,8 +18,8 @@ export function SummaryTrend({ values, stepped = false, declining = false, class
   const seen = shown.map(({ value }) => value);
   const min = Math.min(...seen);
   const range = Math.max(...seen) - min;
-  const fill = declining ? 'from-crit/22 via-crit/10' : 'from-ok/22 via-ok/10';
-  const stroke = declining ? 'bg-crit/45' : 'bg-ok/45';
+  const fill = accent ? 'from-accent/25 via-accent/8' : declining ? 'from-crit/22 via-crit/10' : 'from-ok/22 via-ok/10';
+  const stroke = accent ? 'bg-accent/80' : declining ? 'bg-crit/45' : 'bg-ok/45';
   const position = (index: number, value: number) => ({
     x: index / Math.max(1, values.length - 1) * 100,
     y: range === 0 ? (markers ? 54 : 67) : 77 - (value - min) / range * 64,

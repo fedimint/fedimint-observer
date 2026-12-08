@@ -233,5 +233,8 @@ CREATE TABLE IF NOT EXISTS observer_daily_custody (
 ALTER TABLE observer_daily_custody ADD COLUMN IF NOT EXISTS observed_federations BIGINT
     CHECK (observed_federations >= 0);
 
+-- Days the collector rebuilt from stored wallet flows instead of sampling.
+ALTER TABLE observer_daily_custody ADD COLUMN IF NOT EXISTS estimated BOOLEAN NOT NULL DEFAULT false;
+
 CREATE INDEX IF NOT EXISTS session_time_repairs_activity_pending ON session_time_repairs (federation_id)
     WHERE block_height = -1 OR attempted_at IS NOT NULL;

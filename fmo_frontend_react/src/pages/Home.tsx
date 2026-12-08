@@ -63,7 +63,7 @@ export function Home() {
   return (
     <div className="pb-4">
       <div className="mb-6 sm:mb-8">
-        <Totals {...totals} />
+        <Totals {...totals} groups={search ? undefined : { active: active.total, offline: offline.total, shutDown: shutDown.total }} />
       </div>
 
       <div className="mb-6">
@@ -127,7 +127,7 @@ export function Home() {
       <ListCard>
         <div className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between bg-surface">
           <div className="text-base font-medium text-left rtl:text-right text-ink">
-            <h1>Active public federations</h1>
+            <h1>Active Public Federations</h1>
             <p className="mt-0.5 text-xs sm:text-sm font-normal text-ink-3">
               {PUBLIC_FEDERATION_SCOPE}
             </p>
@@ -153,7 +153,7 @@ export function Home() {
 
       <CollapsibleFederations
         id="offline-federations"
-        title="Offline public federations"
+        title="Offline Public Federations"
         description="Federations where fewer guardians answered the observer in the last 5 minutes than consensus needs"
         emptyText={search ? 'No offline public federations match your search' : 'No offline public federations'}
         federations={offline.federations}
@@ -166,7 +166,7 @@ export function Home() {
 
       <CollapsibleFederations
         id="shut-down-federations"
-        title="Shut-down public federations"
+        title="Shut-Down Public Federations"
         description="Federations whose guardians announced an expiry date that has passed"
         emptyText={search ? 'No shut-down public federations match your search' : 'No shut-down public federations'}
         federations={shutDown.federations}

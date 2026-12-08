@@ -30,7 +30,7 @@ pub struct FedimintTotals {
     /// Some daily activity is being rebuilt.
     #[serde(default)]
     pub activity_pending: bool,
-    /// Recorded aggregate custody snapshots for the last 90 UTC days.
+    /// Aggregate custody snapshots for this UTC day and the 90 before it.
     #[serde(default)]
     pub custody_history: Vec<CustodySnapshot>,
 }
@@ -43,6 +43,9 @@ pub struct CustodySnapshot {
     pub unknown: u64,
     /// Listed federations at sample time, if recorded.
     pub observed_federations: Option<u64>,
+    /// Rebuilt from stored wallet flows because the day was not sampled.
+    #[serde(default)]
+    pub estimated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

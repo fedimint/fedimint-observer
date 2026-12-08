@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use deadpool_postgres::{GenericClient, Transaction};
 use fedimint_connectors::ConnectorRegistry;
 use fedimint_core::config::{ClientConfig, FederationId};
@@ -33,7 +33,7 @@ use crate::config::meta::{MetaFields, MetaFieldsExt};
 use crate::config::FederationConfigCache;
 use crate::federation::db::Federation;
 use crate::federation::projector::ProjectorWakeups;
-use crate::federation::{activity_metadata, db, instance_to_kind, list};
+use crate::federation::{activity_metadata, custody, db, instance_to_kind, list};
 use crate::module::{schema_name, ModuleRegistry, Services};
 use crate::task::supervise;
 use crate::util::{query, query_one, query_opt, query_value};
@@ -324,6 +324,13 @@ impl FederationObserver {
             "custody snapshots",
             supervise("Custody snapshots", move || {
                 observer.clone().sample_custody()
+            }),
+        );
+        let observer = slf.clone();
+        slf.task_group.spawn_cancellable(
+            "custody estimates",
+            supervise("Custody estimates", move || {
+                observer.clone().estimate_custody_history()
             }),
         );
 
@@ -927,7 +934,10 @@ impl FederationObserver {
                 AND to_regclass('session_time_repairs_activity_pending') IS NOT NULL
                 AND EXISTS (SELECT 1 FROM pg_attribute
                     WHERE attrelid = to_regclass('observer_daily_custody')
-                      AND attname = 'observed_federations' AND NOT attisdropped)",
+                      AND attname = 'observed_federations' AND NOT attisdropped)
+                AND EXISTS (SELECT 1 FROM pg_attribute
+                    WHERE attrelid = to_regclass('observer_daily_custody')
+                      AND attname = 'estimated' AND NOT attisdropped)",
             &[],
         )
         .await
@@ -1363,29 +1373,11 @@ impl FederationObserver {
             .collect())
     }
 
-    /// What each federation's wallet holds: all peg-ins minus all peg-outs
     async fn federation_assets(
         &self,
         only: Option<FederationId>,
     ) -> anyhow::Result<HashMap<FederationId, Amount>> {
-        self.connection()
-            .await?
-            .query(
-                "SELECT federation_id, wallet_in_msat - wallet_out_msat FROM federation_totals
-                 WHERE $1::bytea IS NULL OR federation_id = $1",
-                &[&federation_filter(only)],
-            )
-            .await?
-            .iter()
-            .map(|row| {
-                Ok((
-                    federation_id_from_db(&row.get::<_, Vec<u8>>(0))?,
-                    Amount::from_msats(
-                        u64::try_from(row.get::<_, i64>(1)).context("Negative wallet balance")?,
-                    ),
-                ))
-            })
-            .collect()
+        wallet_assets(&self.connection().await?, only).await
     }
 
     pub async fn get_federation(
@@ -2069,6 +2061,7 @@ impl FederationObserver {
             reporting: i64,
             unknown: i64,
             observed_federations: Option<i64>,
+            estimated: bool,
         }
 
         let offline_federations = health
@@ -2116,8 +2109,8 @@ impl FederationObserver {
         let today_activity = recent.pop();
         let custody = query::<DailyCustody>(
             &transaction,
-            "SELECT day, assets_msat, reporting, unknown, observed_federations FROM observer_daily_custody
-             WHERE day > $1::date - $2::integer AND day <= $1::date ORDER BY day",
+            "SELECT day, assets_msat, reporting, unknown, observed_federations, estimated FROM observer_daily_custody
+             WHERE day >= $1::date - $2::integer AND day <= $1::date ORDER BY day",
             &[&today, &CUSTODY_HISTORY_DAYS],
         )
         .await?;
@@ -2160,6 +2153,7 @@ impl FederationObserver {
                     reporting: row.reporting as u64,
                     unknown: row.unknown as u64,
                     observed_federations: row.observed_federations.map(|count| count as u64),
+                    estimated: row.estimated,
                 })
                 .collect(),
         })
@@ -2181,8 +2175,10 @@ impl FederationObserver {
                          VALUES ($1, $2, $3, $4, $5, (SELECT count(*) FROM federations))
                          ON CONFLICT (day) DO UPDATE SET observed_at = EXCLUDED.observed_at,
                              assets_msat = EXCLUDED.assets_msat, reporting = EXCLUDED.reporting,
-                             unknown = EXCLUDED.unknown, observed_federations = EXCLUDED.observed_federations
-                         WHERE observer_daily_custody.observed_at < EXCLUDED.observed_at",
+                             unknown = EXCLUDED.unknown, observed_federations = EXCLUDED.observed_federations,
+                             estimated = false
+                         WHERE observer_daily_custody.estimated
+                            OR observer_daily_custody.observed_at < EXCLUDED.observed_at",
                         &[
                             &observed_at.date_naive(),
                             &observed_at,
@@ -2195,6 +2191,74 @@ impl FederationObserver {
             }
             sleep(CUSTODY_SAMPLE_INTERVAL).await;
         }
+    }
+
+    async fn estimate_custody_history(self) -> anyhow::Result<()> {
+        loop {
+            self.estimate_custody(Utc::now().date_naive()).await?;
+            sleep(CUSTODY_SAMPLE_INTERVAL).await;
+        }
+    }
+
+    /// Rebuilds unsampled past days in the window from today's balances
+    async fn estimate_custody(&self, today: NaiveDate) -> anyhow::Result<()> {
+        let last = today.pred_opt().context("Custody day out of range")?;
+        let first = today
+            .checked_sub_days(Days::new(u64::try_from(CUSTODY_HISTORY_DAYS)?))
+            .context("Custody day out of range")?;
+        let federations = self.list_federations().await?;
+        let mut metas = self.meta_observations(None).await?;
+        let snapshots = self.asset_snapshots(None).await?;
+        let kinds = std::iter::once("wallet".to_owned())
+            .chain(
+                self.modules
+                    .modules()
+                    .filter(|module| module.reports_assets())
+                    .map(|module| module.kind().to_string()),
+            )
+            .collect::<Vec<_>>();
+
+        let mut connection = self.connection().await?;
+        let transaction = connection
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await?;
+        let pending = query_value::<bool>(
+            &transaction,
+            "SELECT EXISTS (SELECT 1 FROM session_time_repairs
+                            WHERE block_height = -1 OR attempted_at IS NOT NULL)",
+            &[],
+        )
+        .await?;
+        if pending {
+            info!("Session times are being rebuilt; custody estimates wait for the next run");
+            return Ok(());
+        }
+        let legacy = wallet_assets(&transaction, None).await?;
+        let mut flows = custody::daily_flows(&transaction, first, &kinds).await?;
+        let mut active_days = custody::session_days(&transaction, first, last).await?;
+        transaction.commit().await?;
+
+        let sources = federations
+            .iter()
+            .map(|federation| {
+                let id = federation.federation_id;
+                Ok(custody::CustodySource {
+                    balance: self.combined_assets(federation, &legacy, &snapshots)?,
+                    expiry: expiry_timestamp(metas.remove(&id).as_ref(), federation),
+                    flows: flows.remove(&id).unwrap_or_default(),
+                    active_days: active_days.remove(&id).unwrap_or_default(),
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let estimates = custody::estimate(&sources, first..=last)?;
+        let transaction = connection.transaction().await?;
+        custody::store(&transaction, first..=last, &estimates).await?;
+        transaction.commit().await?;
+        debug!(days = estimates.len(), "Estimated custody history");
+        Ok(())
     }
 
     /// Asset-only read: the list's grouping without activity, ratings or
@@ -2596,6 +2660,30 @@ fn expiry_timestamp(meta: Option<&MetaFields>, federation: &Federation) -> Optio
                 .get("federation_expiry_timestamp")
                 .and_then(|value| value.parse().ok())
         })
+}
+
+/// What each federation's wallet holds: all peg-ins minus all peg-outs
+async fn wallet_assets(
+    client: &impl GenericClient,
+    only: Option<FederationId>,
+) -> anyhow::Result<HashMap<FederationId, Amount>> {
+    client
+        .query(
+            "SELECT federation_id, wallet_in_msat - wallet_out_msat FROM federation_totals
+             WHERE $1::bytea IS NULL OR federation_id = $1",
+            &[&federation_filter(only)],
+        )
+        .await?
+        .iter()
+        .map(|row| {
+            Ok((
+                federation_id_from_db(&row.get::<_, Vec<u8>>(0))?,
+                Amount::from_msats(
+                    u64::try_from(row.get::<_, i64>(1)).context("Negative wallet balance")?,
+                ),
+            ))
+        })
+        .collect()
 }
 
 /// Latest observed meta field, else the config's
