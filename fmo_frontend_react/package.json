@@ -8,17 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:charts": "node --experimental-strip-types --test scripts/test-charts.mjs",
-    "test:pagination": "node --experimental-strip-types --test scripts/test-page-requests.mjs",
-    "test:config": "node --experimental-strip-types --test scripts/test-config.mjs",
-    "test:format": "node --experimental-strip-types --test scripts/test-format.mjs",
-    "test:gateways": "node --experimental-strip-types --test scripts/test-gateways.mjs",
-    "test:http": "node --experimental-strip-types --test scripts/test-http.mjs",
-    "test:guardians": "node --experimental-strip-types --test scripts/test-guardians.mjs",
-    "test:manifold": "node --experimental-strip-types --test scripts/test-manifold.mjs",
-    "test:lookups": "node --experimental-strip-types --test scripts/test-lookups.mjs",
-    "test:search": "node --experimental-strip-types --test scripts/test-federation-search.mjs",
-    "test:activity": "node --experimental-strip-types --test scripts/test-activity.mjs"
+    "test": "node --experimental-strip-types --test \"scripts/test-*.mjs\""
   },
   "dependencies": {
     "echarts": "^6.1.0",

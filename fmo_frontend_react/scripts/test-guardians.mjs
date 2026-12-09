@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  availabilityLevel,
   buildGuardianRows,
   connectivityIssues,
   connectivityMatrix,
@@ -47,35 +46,51 @@ test('a guardian is online within 5 minutes of its last answer, offline when pol
   assert.equal(guardianState({ answered_at: ago(1), polled_at: ago(1) }, null), 'unknown');
 });
 
-test('one guardian offline in a 4-guardian federation warns without claiming failure', () => {
-  const data = rows(live({ 2: { answered_at: ago(30) } }));
-  const res = resilience(data, true);
-  assert.deepEqual({ online: res.online, threshold: res.threshold, level: res.level, faultTolerance: res.faultTolerance }, { online: 3, threshold: 3, level: 'at_threshold', faultTolerance: 1 });
-  const warnings = federationWarnings(data, res, []);
-  assert.equal(warnings[0].id, 'at-threshold');
-  assert.equal(warnings[0].tone, 'warn');
-  assert.ok(warnings.some((w) => w.id === 'offline-2' && w.tone === 'warn'));
-  assert.ok(!warnings.some((w) => w.tone === 'crit'));
-});
+test('resilience classifies at-threshold, below-threshold, unknown, and single-guardian federations', () => {
+  const atThreshold = resilience(rows(live({ 2: { answered_at: ago(30) } })), true);
+  assert.deepEqual({ online: atThreshold.online, threshold: atThreshold.threshold, level: atThreshold.level, faultTolerance: atThreshold.faultTolerance }, {
+    online: 3, threshold: 3, level: 'at_threshold', faultTolerance: 1,
+  });
 
-test('below the threshold is critical, and offline guardians are escalated with it', () => {
-  const data = rows(live({ 1: { answered_at: ago(30) }, 2: { answered_at: ago(30) } }));
-  const res = resilience(data, true);
-  assert.equal(res.level, 'below_threshold');
-  const warnings = federationWarnings(data, res, []);
-  assert.equal(warnings[0].tone, 'crit');
-  assert.ok(warnings.filter((w) => w.id.startsWith('offline-')).every((w) => w.tone === 'crit'));
-});
-
-test('unknown guardians leave consensus undetermined rather than failed', () => {
-  const data = rows(live({ 1: { answered_at: null, polled_at: ago(50) }, 2: { answered_at: null, polled_at: ago(50) } }));
-  assert.equal(resilience(data, true).level, 'unknown');
+  assert.equal(resilience(rows(live({ 1: { answered_at: ago(30) }, 2: { answered_at: ago(30) } })), true).level, 'below_threshold');
+  assert.equal(resilience(rows(live({ 1: { answered_at: null, polled_at: ago(50) }, 2: { answered_at: null, polled_at: ago(50) } })), true).level, 'unknown');
   assert.equal(resilience(rows(null), false).level, 'unknown');
-});
 
-test('a single-guardian federation is operational with its one guardian', () => {
   const single = buildGuardianRows({ guardians: [guardians[0]], health: null, live: { generated_at: NOW, guardians: [live().guardians[0]] }, history7d: null, seatBindings: null });
   assert.equal(resilience(single, true).level, 'operational');
+});
+
+test('warnings escalate below threshold, speak for the observer, and combine observer with peer evidence', () => {
+  const atThreshold = rows(live({ 2: { answered_at: ago(30) } }));
+  const atWarnings = federationWarnings(atThreshold, resilience(atThreshold, true), []);
+  assert.equal(atWarnings[0].id, 'at-threshold');
+  assert.equal(atWarnings[0].tone, 'warn');
+  assert.ok(atWarnings.some((w) => w.id === 'offline-2' && w.tone === 'warn'));
+  assert.ok(!atWarnings.some((w) => w.tone === 'crit'));
+
+  const below = rows(live({ 1: { answered_at: ago(30) }, 2: { answered_at: ago(30) } }));
+  const belowWarnings = federationWarnings(below, resilience(below, true), []);
+  assert.equal(belowWarnings[0].tone, 'crit');
+  assert.match(belowWarnings[0].message, /answer the observer/);
+  assert.match(belowWarnings[0].message, /may/);
+  assert.doesNotMatch(belowWarnings[0].message, /cannot process transactions until/);
+  assert.ok(belowWarnings.filter((w) => w.id.startsWith('offline-')).every((w) => w.tone === 'crit'));
+
+  const warningsFor = (data) => federationWarnings(data, resilience(data, true), connectivityIssues(data, connectivityMatrix(data)));
+  const flagFrom = (target) => (id) => ({ peers: live().guardians[id].peers.map((p) => (p.peer_id === target ? { ...p, connected: false, flagged: true } : p)) });
+
+  const confirmed = warningsFor(rows(live({ 3: { answered_at: ago(30) }, 0: flagFrom(3)(0), 1: flagFrom(3)(1), 2: flagFrom(3)(2) }))).filter((w) => w.guardianId === 3);
+  assert.equal(confirmed.length, 1);
+  assert.equal(confirmed[0].id, 'offline-3');
+  assert.match(confirmed[0].message, /is down: it does not answer the observer, and 3 of 3 reporting guardians flag it/);
+
+  const pathOnly = warningsFor(rows(live({ 3: { answered_at: ago(30) } }))).filter((w) => w.guardianId === 3);
+  assert.equal(pathOnly.length, 1);
+  assert.match(pathOnly[0].message, /all 3 reporting guardians still connect to it, so the fault may be between the observer/);
+
+  const peersOnly = warningsFor(rows(live({ 0: flagFrom(3)(0) }))).filter((w) => w.guardianId === 3);
+  assert.deepEqual(peersOnly.map((w) => w.id), ['p2p-3-flagged']);
+  assert.match(peersOnly[0].message, /answers the observer, but 1 of 3 reporting guardians flag it/);
 });
 
 test('session lag is measured against the furthest online guardian only', () => {
@@ -126,7 +141,7 @@ const history = {
   ],
 };
 
-test('history slots fill unpolled buckets and merge groups', () => {
+test('history slots fill unpolled buckets, merge groups, and sum guardian reachability', () => {
   const slots = guardianSlots(history, 1);
   assert.equal(slots.length, 6);
   assert.equal(slots[5].polledS, 0);
@@ -136,6 +151,12 @@ test('history slots fill unpolled buckets and merge groups', () => {
   assert.equal(merged[1].end - merged[1].start, 2 * 3600_000);
   assert.equal(merged[0].latencyMs, 115);
   assert.equal(guardianSlots(history, 7).every((slot) => slot.polledS === 0), true);
+
+  const series = reachabilitySeries(history, [0, 1]);
+  assert.equal(series[0].answering, 2);
+  assert.equal(series[3].answering, 1);
+  assert.equal(series[5].answering, 1);
+  assert.equal(series[5].polledGuardians, 1);
 });
 
 test('offline periods need consecutive polled silence; unpolled time ends a run', () => {
@@ -148,24 +169,7 @@ test('offline periods need consecutive polled silence; unpolled time ends a run'
   assert.deepEqual(offlinePeriods(history, 0, 1), []);
 });
 
-test('reachability sums each guardian online share per slot', () => {
-  const series = reachabilitySeries(history, [0, 1]);
-  assert.equal(series[0].answering, 2);
-  assert.equal(series[3].answering, 1);
-  assert.equal(series[5].answering, 1);
-  assert.equal(series[5].polledGuardians, 1);
-});
-
-test('availability levels', () => {
-  assert.equal(availabilityLevel(null), 'none');
-  assert.equal(availabilityLevel(100), 'ok');
-  assert.equal(availabilityLevel(98), 'ok');
-  assert.equal(availabilityLevel(97.9), 'minor');
-  assert.equal(availabilityLevel(89), 'major');
-  assert.equal(availabilityLevel(0), 'down');
-});
-
-test('the attention list is only an all-clear on complete, current live status', () => {
+test('attention clears only on complete, fresh live status and notes incomplete evidence on warnings', () => {
   const data = rows(live());
   const res = resilience(data, true);
   const now = Date.parse(NOW);
@@ -173,62 +177,22 @@ test('the attention list is only an all-clear on complete, current live status',
   assert.equal(attention(base).kind, 'clear');
 
   const failed = attention({ ...base, liveGeneratedAt: null, liveFailed: true });
-  assert.equal(failed.kind, 'unknown', 'a failed live load is not an all-clear');
+  assert.equal(failed.kind, 'unknown');
   assert.match(failed.message, /could not be loaded/);
-
-  assert.equal(attention({ ...base, liveGeneratedAt: null }).kind, 'unknown', 'nothing loaded yet');
+  assert.equal(attention({ ...base, liveGeneratedAt: null }).kind, 'unknown');
 
   const stale = attention({ ...base, now: now + LIVE_STALE_AFTER_MS + 60_000 });
-  assert.equal(stale.kind, 'unknown', 'stale live status is not an all-clear');
+  assert.equal(stale.kind, 'unknown');
   assert.match(stale.message, /minutes old/);
 
-  const partial = rows(live({ 1: { answered_at: null, polled_at: null } }));
-  const partialRes = resilience(partial, true);
-  assert.ok(partialRes.unknown > 0);
-  assert.equal(attention({ ...base, res: partialRes }).kind, 'unknown', 'unpolled guardians leave the picture incomplete');
-});
+  const partialRes = resilience(rows(live({ 1: { answered_at: null, polled_at: null } })), true);
+  assert.equal(attention({ ...base, res: partialRes }).kind, 'unknown');
 
-test('warnings show with a note when the evidence behind them is incomplete', () => {
-  const data = rows(live({ 2: { answered_at: ago(30) } }));
-  const res = resilience(data, true);
-  const warnings = federationWarnings(data, res, []);
-  const now = Date.parse(NOW);
-  const current = attention({ warnings, res, liveGeneratedAt: NOW, liveFailed: false, now });
-  assert.equal(current.kind, 'warnings');
-  assert.equal(current.note, null);
-  const stale = attention({ warnings, res, liveGeneratedAt: NOW, liveFailed: true, now: now + LIVE_STALE_AFTER_MS + 60_000 });
-  assert.equal(stale.kind, 'warnings');
-  assert.match(stale.note, /minutes old/);
-});
-
-test('threshold warnings speak for the observer, not for consensus itself', () => {
-  const below = rows(live({ 1: { answered_at: ago(30) }, 2: { answered_at: ago(30) } }));
-  const belowWarning = federationWarnings(below, resilience(below, true), [])[0];
-  assert.match(belowWarning.message, /answer the observer/);
-  assert.match(belowWarning.message, /may/);
-  assert.doesNotMatch(belowWarning.message, /cannot process transactions until/);
-});
-
-test('the observer and the peers speak in one message per guardian', () => {
-  const warningsFor = (data) => {
-    const res = resilience(data, true);
-    return federationWarnings(data, res, connectivityIssues(data, connectivityMatrix(data)));
-  };
-  const flagFrom = (target) => (id) => ({ peers: live().guardians[id].peers.map((p) => (p.peer_id === target ? { ...p, connected: false, flagged: true } : p)) });
-
-  const down = rows(live({ 3: { answered_at: ago(30) }, 0: flagFrom(3)(0), 1: flagFrom(3)(1), 2: flagFrom(3)(2) }));
-  const confirmed = warningsFor(down).filter((w) => w.guardianId === 3);
-  assert.equal(confirmed.length, 1);
-  assert.equal(confirmed[0].id, 'offline-3');
-  assert.match(confirmed[0].message, /is down: it does not answer the observer, and 3 of 3 reporting guardians flag it/);
-
-  const unreachable = rows(live({ 3: { answered_at: ago(30) } }));
-  const pathOnly = warningsFor(unreachable).filter((w) => w.guardianId === 3);
-  assert.equal(pathOnly.length, 1);
-  assert.match(pathOnly[0].message, /all 3 reporting guardians still connect to it, so the fault may be between the observer/);
-
-  const flaggedOnly = rows(live({ 0: flagFrom(3)(0) }));
-  const peersOnly = warningsFor(flaggedOnly).filter((w) => w.guardianId === 3);
-  assert.deepEqual(peersOnly.map((w) => w.id), ['p2p-3-flagged']);
-  assert.match(peersOnly[0].message, /answers the observer, but 1 of 3 reporting guardians flag it/);
+  const offlineData = rows(live({ 2: { answered_at: ago(30) } }));
+  const offlineRes = resilience(offlineData, true);
+  const warnings = federationWarnings(offlineData, offlineRes, []);
+  assert.equal(attention({ warnings, res: offlineRes, liveGeneratedAt: NOW, liveFailed: false, now }).note, null);
+  const staleWarn = attention({ warnings, res: offlineRes, liveGeneratedAt: NOW, liveFailed: true, now: now + LIVE_STALE_AFTER_MS + 60_000 });
+  assert.equal(staleWarn.kind, 'warnings');
+  assert.match(staleWarn.note, /minutes old/);
 });

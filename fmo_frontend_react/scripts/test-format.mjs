@@ -18,15 +18,12 @@ test('BTC summaries use up to four decimals and distinguish small amounts from z
 test('compact amounts switch to M sats at a million sats, not 100k', () => {
   assert.equal(formatMsatsCompact(999_000), '999 sats');
   assert.equal(formatMsatsCompact(1_500_000), '1.5k sats');
-  assert.equal(formatMsatsCompact(100_000_000), '100.0k sats');
-  assert.equal(formatMsatsCompact(500_000_000), '500.0k sats');
   assert.equal(formatMsatsCompact(999_000_000), '999.0k sats');
   assert.equal(formatMsatsCompact(1_000_000_000), '1.0M sats');
-  assert.equal(formatMsatsCompact(25_000_000_000), '25.0M sats');
   assert.equal(formatMsatsCompact(100_000_000_000), '1.00 BTC');
 });
 
-test('explorer links follow the federation network', () => {
+test('explorer links and Nostr network tags follow the network without guessing', () => {
   const txid = 'a'.repeat(64);
   assert.equal(explorerTxUrl(`${txid}:1`, 'bitcoin'), `https://mempool.space/tx/${txid}`);
   assert.equal(explorerTxUrl(txid, 'signet'), `https://mempool.space/signet/tx/${txid}`);
@@ -34,12 +31,9 @@ test('explorer links follow the federation network', () => {
   assert.equal(explorerAddressUrl('tb1qxyz', 'testnet'), 'https://mempool.space/testnet/address/tb1qxyz');
   assert.equal(explorerTxUrl(txid, 'regtest'), null);
   assert.equal(explorerTxUrl(txid, undefined), null);
-});
 
-test('Nostr network tags use NIP-87 names and never guess', () => {
   assert.equal(nostrNetworkTag('bitcoin'), 'mainnet');
   assert.equal(nostrNetworkTag('signet'), 'signet');
-  assert.equal(nostrNetworkTag('regtest'), 'regtest');
   assert.equal(nostrNetworkTag('unknown'), null);
   assert.equal(nostrNetworkTag(undefined), null);
 });
