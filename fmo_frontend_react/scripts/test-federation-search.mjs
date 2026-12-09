@@ -7,7 +7,7 @@ import {
   observedSessionSpan,
   searchKey,
 } from '../src/features/federations/lib/federationList.ts';
-import { activeAssetsStat } from '../src/features/federations/lib/activeAssets.ts';
+import { activeAssetsStat, federationRingCounts } from '../src/features/federations/lib/activeAssets.ts';
 
 test('normalizeSearchInput cleans whitespace and protocol schemes', () => {
   assert.equal(normalizeSearchInput('  fed1example  '), 'fed1example');
@@ -102,4 +102,19 @@ test('activeAssetsStat shows partial coverage next to the subtotal', () => {
   assert.match(stat.title, /active public federations listed on this Observer/);
   const older = activeAssetsStat({ federations: 3, tx_count: 1, tx_volume: 0, active_assets: 1400, active_assets_unknown: 2 });
   assert.equal(older.coverage, '2 missing a balance');
+});
+
+test('federationRingCounts uses one totals snapshot and omits missing or zero totals', () => {
+  assert.deepEqual(
+    federationRingCounts({ federations: 5, tx_count: 1, tx_volume: 0, active_federations: 5, offline_federations: 2 }),
+    { active: 5, offline: 2, total: 7 },
+  );
+  assert.equal(
+    federationRingCounts({ federations: 0, tx_count: 0, tx_volume: 0, active_federations: 0, offline_federations: 0 }),
+    null,
+  );
+  assert.equal(
+    federationRingCounts({ federations: 5, tx_count: 1, tx_volume: 0 }),
+    null,
+  );
 });

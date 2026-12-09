@@ -1,6 +1,8 @@
 export interface FedimintTotals {
   federations: number;
   observed_federations?: number | null;
+  active_federations?: number | null;
+  offline_federations?: number | null;
   tx_volume: number;
   tx_count: number;
   /** msat; null if unavailable or no active federation reports, absent on older servers */

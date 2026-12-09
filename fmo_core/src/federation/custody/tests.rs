@@ -26,19 +26,25 @@ fn unix(day: NaiveDate, hour: u32) -> u64 {
     u64::try_from(day.and_time(time).and_utc().timestamp()).expect("after 1970")
 }
 
+fn all_days(from: u64, to: u64) -> BTreeSet<NaiveDate> {
+    (from..=to).map(day).collect()
+}
+
 #[test]
 fn rolls_balances_back_by_later_flows_until_expiry() -> anyhow::Result<()> {
     let alpha = CustodySource {
         balance: Some(Amount::from_msats(1_000)),
         flows: BTreeMap::from([(day(3), flow(300)), (day(5), flow(100))]),
-        active_days: (1..=5).map(day).collect(),
+        active_days: all_days(1, 5),
+        covered_days: all_days(1, 5),
         ..Default::default()
     };
     let bravo = CustodySource {
         balance: Some(Amount::from_msats(500)),
         expiry: Some(unix(day(4), 12)),
         flows: BTreeMap::from([(day(2), flow(-200))]),
-        active_days: (1..=5).map(day).collect(),
+        active_days: all_days(1, 5),
+        covered_days: all_days(1, 5),
     };
 
     assert_eq!(
@@ -58,16 +64,19 @@ fn days_without_a_session_or_a_known_balance_are_not_measured() -> anyhow::Resul
     let late = CustodySource {
         balance: Some(Amount::from_msats(100)),
         active_days: [day(2)].into(),
+        covered_days: [day(2)].into(),
         ..Default::default()
     };
     let unreported = CustodySource {
-        active_days: [day(1), day(2)].into(),
+        active_days: all_days(1, 2),
+        covered_days: all_days(1, 2),
         ..Default::default()
     };
     let inconsistent = CustodySource {
         balance: Some(Amount::from_msats(50)),
         flows: BTreeMap::from([(day(2), flow(80))]),
-        active_days: [day(1), day(2)].into(),
+        active_days: all_days(1, 2),
+        covered_days: all_days(1, 2),
         ..Default::default()
     };
 
@@ -99,12 +108,14 @@ fn an_unresolved_amount_leaves_every_day_unknown() -> anyhow::Result<()> {
             ),
             (day(3), flow(100)),
         ]),
-        active_days: (1..=3).map(day).collect(),
+        active_days: all_days(1, 3),
+        covered_days: all_days(1, 3),
         ..Default::default()
     };
     let settled = CustodySource {
         balance: Some(Amount::from_msats(50)),
-        active_days: (1..=3).map(day).collect(),
+        active_days: all_days(1, 3),
+        covered_days: all_days(1, 3),
         ..Default::default()
     };
 
@@ -120,12 +131,50 @@ fn an_unresolved_amount_leaves_every_day_unknown() -> anyhow::Result<()> {
 }
 
 #[test]
+fn uncovered_active_days_count_as_unknown() -> anyhow::Result<()> {
+    let lagging = CustodySource {
+        balance: Some(Amount::from_msats(500)),
+        flows: BTreeMap::from([(day(2), flow(100))]),
+        active_days: all_days(1, 2),
+        covered_days: [day(1)].into(),
+        ..Default::default()
+    };
+    let caught_up = CustodySource {
+        balance: Some(Amount::from_msats(200)),
+        active_days: all_days(1, 2),
+        covered_days: all_days(1, 2),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        estimate(&[lagging, caught_up], day(1)..=day(2))?.days,
+        [(day(1), assets(600, 2, 0)), (day(2), assets(200, 1, 1)),]
+    );
+    Ok(())
+}
+
+#[test]
+fn guardian_session_reference_ignores_faulty_outliers_and_requires_quorum() {
+    assert_eq!(guardian_session_reference(1, &[]), None);
+    assert_eq!(guardian_session_reference(1, &[10]), Some(10));
+    assert_eq!(guardian_session_reference(4, &[10, 10]), None);
+    assert_eq!(
+        guardian_session_reference(4, &[999_999, 10, 10, 10]),
+        Some(10)
+    );
+    assert_eq!(guardian_session_reference(4, &[10, 10, 10, 1]), Some(10));
+    assert_eq!(guardian_session_reference(4, &[10, 10, 9]), Some(10));
+    assert_eq!(guardian_session_reference(4, &[10, 9, 9]), Some(9));
+}
+
+#[test]
 fn inconsistent_rollbacks_keep_a_bounded_sample() -> anyhow::Result<()> {
     let sources = (0..MAX_INCONSISTENT_EXAMPLES + 3)
         .map(|_| CustodySource {
             balance: Some(Amount::from_msats(10)),
             flows: BTreeMap::from([(day(2), flow(20))]),
             active_days: [day(1)].into(),
+            covered_days: [day(1)].into(),
             ..Default::default()
         })
         .collect::<Vec<_>>();
@@ -141,12 +190,22 @@ fn inconsistent_rollbacks_keep_a_bounded_sample() -> anyhow::Result<()> {
 #[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
 async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -> anyhow::Result<()>
 {
+    use fedimint_core::config::{ClientConfig, GlobalClientConfig, PeerUrl};
+    use fedimint_core::encoding::Encodable;
+    use fedimint_core::module::CoreConsensusVersion;
+    use fedimint_core::util::SafeUrl;
+    use fedimint_core::PeerId;
+
     let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(
         "SET LOCAL TIME ZONE 'Europe/Berlin';
-         CREATE TEMP TABLE federations(federation_id BYTEA PRIMARY KEY);
+         CREATE TEMP TABLE federations(federation_id BYTEA PRIMARY KEY, config BYTEA NOT NULL);
+         CREATE TEMP TABLE sessions(federation_id BYTEA NOT NULL, session_index INTEGER NOT NULL);
+         CREATE TEMP TABLE federation_session_counts(federation_id BYTEA PRIMARY KEY, session_count BIGINT NOT NULL);
+         CREATE TEMP TABLE guardian_health(
+             federation_id BYTEA NOT NULL, time TIMESTAMP NOT NULL, guardian_id INTEGER NOT NULL, status JSONB);
          CREATE TEMP TABLE transactions(federation_id BYTEA, txid BYTEA, session_index INTEGER);
          CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
          CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
@@ -158,17 +217,59 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
              estimated BOOLEAN NOT NULL DEFAULT false);",
     )
     .await?;
-    let alpha = vec![0xaa_u8; 32];
-    let bravo = vec![0xbb_u8; 32];
+    let test_config = |url: &str| ClientConfig {
+        global: GlobalClientConfig {
+            api_endpoints: BTreeMap::from([(
+                PeerId::from(0),
+                PeerUrl {
+                    url: SafeUrl::parse(url).expect("valid test URL"),
+                    name: "g0".to_owned(),
+                },
+            )]),
+            broadcast_public_keys: None,
+            consensus_version: CoreConsensusVersion::new(0, 0),
+            meta: BTreeMap::new(),
+        },
+        modules: BTreeMap::new(),
+    };
+    let alpha_cfg = test_config("wss://alpha.example.com");
+    let bravo_cfg = test_config("wss://bravo.example.com");
+    let alpha_id = alpha_cfg.global.calculate_federation_id();
+    let bravo_id = bravo_cfg.global.calculate_federation_id();
+    let alpha = alpha_id.consensus_encode_to_vec();
+    let bravo = bravo_id.consensus_encode_to_vec();
     tx.execute(
-        "INSERT INTO federations VALUES ($1), ($2)",
+        "INSERT INTO federations VALUES ($1, $2), ($3, $4)",
+        &[
+            &alpha,
+            &alpha_cfg.consensus_encode_to_vec(),
+            &bravo,
+            &bravo_cfg.consensus_encode_to_vec(),
+        ],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO sessions VALUES ($1, 0), ($1, 1), ($1, 2), ($2, 0), ($2, 1)",
+        &[&alpha, &bravo],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO federation_session_counts VALUES ($1, 3), ($2, 2)",
+        &[&alpha, &bravo],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO guardian_health VALUES
+             ($1, '2026-12-04 12:00', 0, '{\"federation\": {\"session_count\": 3}}'),
+             ($2, '2026-12-04 12:00', 0, '{\"federation\": {\"session_count\": 10}}')",
         &[&alpha, &bravo],
     )
     .await?;
     tx.execute(
         "INSERT INTO session_times VALUES
-             ($1, 0, '2026-11-30 10:00'), ($1, 1, '2026-12-01 23:30'), ($1, 2, '2026-12-03 00:10')",
-        &[&alpha],
+             ($1, 0, '2026-11-30 10:00'), ($1, 1, '2026-12-01 23:30'), ($1, 2, '2026-12-03 00:10'),
+             ($2, 0, '2026-12-01 12:00'), ($2, 1, '2026-12-03 12:00')",
+        &[&alpha, &bravo],
     )
     .await?;
     tx.execute(
@@ -188,7 +289,6 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
         &[&alpha],
     )
     .await?;
-    let alpha_id = federation_id_from_db(&alpha)?;
     let kinds = ["wallet".to_owned(), "walletv2".to_owned()];
 
     let flows = daily_flows(&tx, day(0), &kinds).await?;
@@ -208,10 +308,35 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
             ])
         )])
     );
-    let sessions = session_days(&tx, day(0), day(2)).await?;
+    let federations = vec![
+        Federation {
+            federation_id: alpha_id,
+            config: alpha_cfg,
+        },
+        Federation {
+            federation_id: bravo_id,
+            config: bravo_cfg,
+        },
+    ];
+    let coverage = session_coverage(&tx, &federations, day(0), day(2)).await?;
     assert_eq!(
-        sessions,
-        HashMap::from([(alpha_id, BTreeSet::from([day(0), day(2)]))])
+        coverage,
+        HashMap::from([
+            (
+                alpha_id,
+                DayCoverage {
+                    active: BTreeSet::from([day(0), day(2)]),
+                    covered: BTreeSet::from([day(0), day(2)]),
+                }
+            ),
+            (
+                bravo_id,
+                DayCoverage {
+                    active: BTreeSet::from([day(0), day(2)]),
+                    covered: BTreeSet::from([day(0)]),
+                }
+            ),
+        ])
     );
 
     tx.execute(

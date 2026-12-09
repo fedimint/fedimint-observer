@@ -23,7 +23,9 @@ interface CustodyChartProps {
 
 function pointText(label: string, point: CustodySnapshot | undefined) {
   if (!point) return `${label}\nNo snapshot`;
-  const coverage = `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting`;
+  const coverage = point.unknown > 0
+    ? `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting (partial subtotal)`
+    : `${point.reporting} active public ${point.reporting === 1 ? 'federation' : 'federations'} reporting`;
   const source = point.estimated ? 'Estimated from peg-ins and peg-outs' : 'Last successful observation of the day';
   return `${label}\n${formatBitcoinAmount(point.assets)}\n${coverage}\n${source}`;
 }
@@ -99,11 +101,11 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
 
   return (
     <>
-      <Chart label="Daily BTC custodied by active public federations" option={option} height={220} />
+      <Chart label="Daily reported BTC subtotals for active public federations" option={option} height={220} />
       <ul aria-label="Point types" className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-xs text-ink-2">
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Sampled</li>
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
-        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Incomplete coverage</li>
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Incomplete coverage (reporting subtotal)</li>
       </ul>
     </>
   );
@@ -119,10 +121,10 @@ export function CustodyChart({ snapshots, loading, error, onRetry }: CustodyChar
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 id={headingId} className="text-base font-semibold text-ink">BTC Custody over Time</h2>
-            <p className="mt-1 text-xs text-ink-3">Active public federations listed here · Last 90 days (UTC)</p>
+            <p className="mt-1 text-xs text-ink-3">Reported subtotal across active public federations listed here · Last 90 days (UTC)</p>
           </div>
           <InfoTip label="About custody history" align="end" icon="info">
-            A sampled point is the last successful observation of that UTC day, not a closing balance, over the federations whose guardians were reachable then. Days this Observer did not sample are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances are not reconstructed, so a federation using Wallet v2, or one whose record has amounts not yet resolved, counts as not reporting on estimated days. Amber points cover only some active federations. The 7-day change on the overview compares sampled days only, and the active federations can differ between them.
+            Each point is the reported subtotal across active public federations listed here. A sampled point is the last successful observation of that UTC day, not a closing balance, over federations active then: quorum guardians had answered health checks within the previous 5 minutes (recent guardian health, not instantaneous reachability) and their latest known expiry had not passed. Days this Observer did not sample are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances are not reconstructed on estimated days, and federations whose stored wallet amounts are unresolved or whose session ingestion has not reached the cutoff count as not reporting. Amber points cover only some active federations and sum only those with reportable balances. The 7-day change on the overview compares sampled days only, and the active federations can differ between them.
           </InfoTip>
         </div>
         <div className="mt-4">

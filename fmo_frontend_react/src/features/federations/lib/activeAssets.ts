@@ -2,6 +2,21 @@ import type { FedimintTotals } from '../../../types/api';
 
 const SCOPE = 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it';
 
+export interface FederationRingCounts {
+  active: number;
+  offline: number;
+  total: number;
+}
+
+/** Active and offline counts from the same `/federations/totals` snapshot. */
+export function federationRingCounts(totals: FedimintTotals | null | undefined): FederationRingCounts | null {
+  const active = totals?.active_federations;
+  const offline = totals?.offline_federations;
+  if (active == null || offline == null) return null;
+  const total = active + offline;
+  return total > 0 ? { active, offline, total } : null;
+}
+
 export type ActiveAssetsStat =
   | { kind: 'unavailable'; title: string }
   | { kind: 'held'; msat: number; title: string; coverage: string | null };

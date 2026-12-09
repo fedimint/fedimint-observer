@@ -11,6 +11,10 @@ pub struct FedimintTotals {
     pub federations: u64,
     /// All listed federations, including offline and shut-down federations.
     pub observed_federations: Option<u64>,
+    /// Non-expired federations active by recent guardian health.
+    pub active_federations: Option<u64>,
+    /// Non-expired federations offline by recent guardian health.
+    pub offline_federations: Option<u64>,
     pub tx_volume: Amount,
     pub tx_count: u64,
     /// All active federations; `None` if unavailable or none reports a balance

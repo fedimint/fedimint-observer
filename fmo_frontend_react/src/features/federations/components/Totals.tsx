@@ -6,7 +6,7 @@ import type { FederationActivity } from '../../../types/api';
 import { formatBitcoinAmount, formatNumber } from '../../../utils/format';
 import { formatUtcDate } from '../../../utils/time';
 import type { useTotals } from '../hooks/useTotals';
-import { activeAssetsStat } from '../lib/activeAssets';
+import { activeAssetsStat, federationRingCounts, type FederationRingCounts } from '../lib/activeAssets';
 import { PUBLIC_FEDERATION_SCOPE } from '../lib/federationList';
 import { CUSTODY_HISTORY_ID } from '../../activity/view';
 import { monthlySummary, sampledCustody, transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
@@ -23,18 +23,7 @@ const shortMonth = { month: 'short', year: 'numeric' } as const;
 const longMonth = { month: 'long', year: 'numeric' } as const;
 const lastSevenDays = { heading: 'Last 7 days', span: 'over the last seven days' };
 
-export interface FederationGroupCounts {
-  active: number | null;
-  offline: number | null;
-}
-
-function knownGroups(groups: FederationGroupCounts | undefined) {
-  if (!groups || groups.active == null || groups.offline == null) return null;
-  const total = groups.active + groups.offline;
-  return total > 0 ? { active: groups.active, offline: groups.offline, total } : null;
-}
-
-function FederationRing({ active, offline, total }: NonNullable<ReturnType<typeof knownGroups>>) {
+function FederationRing({ active, offline, total }: FederationRingCounts) {
   const parts = [
     { label: 'active', count: active, stroke: 'stroke-accent', fill: 'bg-accent' },
     { label: 'offline', count: offline, stroke: 'stroke-accent/50', fill: 'bg-accent/50' },
@@ -189,7 +178,7 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
   );
 }
 
-export function Totals({ data: totals, loading, failed, groups }: ReturnType<typeof useTotals> & { groups?: FederationGroupCounts }) {
+export function Totals({ data: totals, loading, failed, searching = false }: ReturnType<typeof useTotals> & { searching?: boolean }) {
   const id = useId();
   const [expanded, setExpanded] = useState<string | null>(null);
   const disclosure = { expanded, toggle: (next: string) => setExpanded((open) => open === next ? null : next) };
@@ -215,7 +204,7 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
   const estimatedCustody = custodySeries.some((snapshot) => snapshot?.estimated);
   const custodyHistory = `/activity#${CUSTODY_HISTORY_ID}`;
   const loadingTotals = loading && !totals;
-  const breakdown = loadingTotals ? null : knownGroups(groups);
+  const breakdown = loadingTotals || searching ? null : federationRingCounts(totals);
   const observed = totals?.observed_federations;
   const federationCount = observed ?? totals?.federations;
   const federationLabel = totals && observed == null ? 'Reachable Public Federations' : 'Public Federations';

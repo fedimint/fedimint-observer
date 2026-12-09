@@ -409,18 +409,26 @@ impl FederationObserver {
         &self,
         only: Option<FederationId>,
     ) -> anyhow::Result<BTreeMap<FederationId, FederationHealth>> {
-        #[derive(FromRow)]
-        struct FederationHealthRow {
-            federation_id: Vec<u8>,
-            guardians: i32,
-            online_guardians: i32,
-        }
+        guardian_health_summary(&self.connection().await?, only).await
+    }
+}
 
-        let federations = query::<FederationHealthRow>(
-            &self.connection().await?,
-            // This CTE emulates PostgreSQL's missing index skip-scan.
-            // language=postgresql
-            "WITH RECURSIVE guardians AS (
+pub(crate) async fn guardian_health_summary(
+    client: &impl deadpool_postgres::GenericClient,
+    only: Option<FederationId>,
+) -> anyhow::Result<BTreeMap<FederationId, FederationHealth>> {
+    #[derive(FromRow)]
+    struct FederationHealthRow {
+        federation_id: Vec<u8>,
+        guardians: i32,
+        online_guardians: i32,
+    }
+
+    let federations = query::<FederationHealthRow>(
+        client,
+        // This CTE emulates PostgreSQL's missing index skip-scan.
+        // language=postgresql
+        "WITH RECURSIVE guardians AS (
                  SELECT f.federation_id,
                         (SELECT h.guardian_id
                          FROM guardian_health h
@@ -459,45 +467,44 @@ impl FederationObserver {
              ) answered ON true
              WHERE g.guardian_id IS NOT NULL
              GROUP BY g.federation_id",
-            &[&federation_filter(only)],
-        )
-        .await?;
+        &[&federation_filter(only)],
+    )
+    .await?;
 
-        federations
-            .into_iter()
-            .map(|federation| {
-                let federation_id = FederationId(bitcoin::hashes::Hash::from_byte_array(
-                    federation
-                        .federation_id
-                        .try_into()
-                        .map_err(|_| anyhow!("Invalid federation id in DB"))?,
+    federations
+        .into_iter()
+        .map(|federation| {
+            let federation_id = FederationId(bitcoin::hashes::Hash::from_byte_array(
+                federation
+                    .federation_id
+                    .try_into()
+                    .map_err(|_| anyhow!("Invalid federation id in DB"))?,
+            ));
+
+            if federation.guardians == 1 {
+                return Ok((
+                    federation_id,
+                    if federation.online_guardians == 1 {
+                        FederationHealth::Online
+                    } else {
+                        FederationHealth::Offline
+                    },
                 ));
+            }
 
-                if federation.guardians == 1 {
-                    return Ok((
-                        federation_id,
-                        if federation.online_guardians == 1 {
-                            FederationHealth::Online
-                        } else {
-                            FederationHealth::Offline
-                        },
-                    ));
-                }
+            let threshold = NumPeers::from(federation.guardians as usize).threshold();
+            let online = federation.online_guardians as usize;
 
-                let threshold = NumPeers::from(federation.guardians as usize).threshold();
-                let online = federation.online_guardians as usize;
-
-                #[allow(clippy::comparison_chain)]
-                if online > threshold {
-                    Ok((federation_id, FederationHealth::Online))
-                } else if online == threshold {
-                    Ok((federation_id, FederationHealth::Degraded))
-                } else {
-                    Ok((federation_id, FederationHealth::Offline))
-                }
-            })
-            .collect()
-    }
+            #[allow(clippy::comparison_chain)]
+            if online > threshold {
+                Ok((federation_id, FederationHealth::Online))
+            } else if online == threshold {
+                Ok((federation_id, FederationHealth::Degraded))
+            } else {
+                Ok((federation_id, FederationHealth::Offline))
+            }
+        })
+        .collect()
 }
 
 fn clamp_to_u32(value: i64) -> u32 {

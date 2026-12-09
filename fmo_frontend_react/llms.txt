@@ -56,7 +56,9 @@ Monitoring statistics cover only the public federations listed by the current Ob
   (default `assets`), and `dir=asc|desc`. Direction defaults to ascending for
   `name` and descending for the other sorts.
 - `GET /federations/totals` returns `observed_federations` for the full public
-  list and the legacy `federations` count excluding those classified offline.
+  list, `active_federations` and `offline_federations` for non-expired public
+  federations from the same snapshot, and the legacy `federations` count
+  excluding those classified offline.
   Lifetime `tx_count` and `tx_volume` cover the listed public federations.
   `active_assets` sums active public federations with available balances, not all
   public holdings, with `active_assets_reporting` and `active_assets_unknown`
@@ -72,14 +74,14 @@ Monitoring statistics cover only the public federations listed by the current Ob
   days before it, oldest first. It is sparse: a day without a reportable
   balance is omitted, not returned as zero or as an unknown entry. A sample is
   the day's last successful observation, not a closing balance, over the
-  federations active by guardian health at that time. Days the Observer did
-  not sample are estimated from stored peg-ins and peg-outs and have
+  federations active by recent guardian health and expiry at that time. Days the
+  Observer did not sample are estimated from stored peg-ins and peg-outs and have
   `estimated: true`; there a federation counts as active if it closed a
   session that day and its latest known expiry had not passed. Wallet v2
   balances are not reconstructed, so federations using Wallet v2 count in
   `unknown` on estimated days. A federation whose stored wallet amounts are
-  not all resolved counts in `unknown` in samples, estimates and
-  `active_assets` alike.
+  not all resolved or whose session ingestion has not reached the relevant
+  cutoff counts in `unknown` in samples, estimates and `active_assets` alike.
   `assets` sums the reporting federations only, and the active set can differ
   from day to day, so a change between days is a change in that observed
   subtotal. Compare like with like: estimates select federations differently

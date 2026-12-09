@@ -2,14 +2,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Bound, RangeInclusive};
 
 use anyhow::Context;
-use chrono::{NaiveDate, Utc};
+use chrono::{NaiveDate, NaiveDateTime, Utc};
 use deadpool_postgres::GenericClient;
 use fedimint_core::config::FederationId;
-use fedimint_core::Amount;
+use fedimint_core::encoding::Encodable;
+use fedimint_core::{Amount, NumPeers};
 use fmo_api_types::FederationHealth;
 
+use super::db::Federation;
 use super::list::{self, ActiveAssets};
-use super::observer::federation_id_from_db;
+use super::observer::{federation_filter, federation_id_from_db};
 
 #[cfg(test)]
 mod tests;
@@ -34,6 +36,14 @@ pub(crate) struct CustodySource {
     pub(crate) expiry: Option<u64>,
     pub(crate) flows: BTreeMap<NaiveDate, DailyFlow>,
     pub(crate) active_days: BTreeSet<NaiveDate>,
+    /// Days in `active_days` with evidence that ingestion reached `day + 1`
+    pub(crate) covered_days: BTreeSet<NaiveDate>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct DayCoverage {
+    pub(crate) active: BTreeSet<NaiveDate>,
+    pub(crate) covered: BTreeSet<NaiveDate>,
 }
 
 /// A rollback that went below zero: that federation counts as unknown
@@ -91,7 +101,7 @@ pub(crate) fn estimate(
                 FederationHealth::Offline
             };
             let group = list::group_for(source.expiry, health, end);
-            let balance = match anchor {
+            let balance = match anchor.filter(|_| source.covered_days.contains(&day)) {
                 Some(now) => {
                     let msats = i128::from(now.msats) - later;
                     let balance = u64::try_from(msats).ok().map(Amount::from_msats);
@@ -181,13 +191,119 @@ pub(crate) async fn daily_flows(
     Ok(flows)
 }
 
-/// The UTC days in `from..=to` on which each federation closed a session
-pub(crate) async fn session_days(
+/// Consensus-safe guardian `session_count` from answering peers: ignores up to
+/// `max_faulty` outliers, or returns `None` without a quorum of answers.
+pub(crate) fn guardian_session_reference(num_guardians: usize, reported: &[u64]) -> Option<u64> {
+    let threshold = NumPeers::from(num_guardians).threshold();
+    if num_guardians == 0 || reported.len() < threshold {
+        return None;
+    }
+    let max_faulty = num_guardians.saturating_sub(1) / 3;
+    let mut counts = reported.to_vec();
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+    counts.get(max_faulty).copied()
+}
+
+/// Contiguous stored session count per federation, or `None` when a gap exists
+pub(crate) async fn session_ingestion(
     client: &impl GenericClient,
+    only: Option<FederationId>,
+) -> anyhow::Result<HashMap<FederationId, Option<u64>>> {
+    let mut ingestion = HashMap::new();
+    for row in client
+        .query(
+            "SELECT f.federation_id,
+                    CASE WHEN COALESCE(fsc.session_count, 0)
+                              = COALESCE((SELECT MAX(s.session_index)::bigint + 1
+                                          FROM sessions s
+                                          WHERE s.federation_id = f.federation_id), 0)
+                         THEN COALESCE(fsc.session_count, 0)
+                    END
+             FROM federations f
+             LEFT JOIN federation_session_counts fsc USING (federation_id)
+             WHERE $1::bytea IS NULL OR f.federation_id = $1",
+            &[&federation_filter(only)],
+        )
+        .await?
+    {
+        let id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
+        let contiguous = row
+            .get::<_, Option<i64>>(1)
+            .and_then(|count| u64::try_from(count).ok());
+        ingestion.insert(id, contiguous);
+    }
+    Ok(ingestion)
+}
+
+/// Guardian-reported session count per federation from answers within
+/// `lookback_minutes`, or absent without a quorum of answers
+pub(crate) async fn live_guardian_sessions(
+    client: &impl GenericClient,
+    federations: &[Federation],
+    lookback_minutes: i32,
+) -> anyhow::Result<HashMap<FederationId, u64>> {
+    let mut fed_bytes = Vec::new();
+    let mut peer_ids = Vec::new();
+    for federation in federations {
+        let bytes = federation.federation_id.consensus_encode_to_vec();
+        for &peer_id in federation.config.global.api_endpoints.keys() {
+            fed_bytes.push(bytes.clone());
+            peer_ids.push(i32::try_from(peer_id.to_usize())?);
+        }
+    }
+    if fed_bytes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut reported: HashMap<FederationId, Vec<u64>> = HashMap::new();
+    for row in client
+        .query(
+            "SELECT target.federation_id,
+                    (SELECT LEAST(GREATEST((h.status -> 'federation' ->> 'session_count')::numeric, 0),
+                                  4294967295)::bigint
+                     FROM guardian_health h
+                     WHERE h.federation_id = target.federation_id
+                       AND h.guardian_id = target.guardian_id
+                       AND h.time >= (now() AT TIME ZONE 'UTC') - make_interval(mins => $3)
+                       AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
+                     ORDER BY h.time DESC
+                     LIMIT 1)
+             FROM UNNEST($1::bytea[], $2::integer[]) AS target(federation_id, guardian_id)",
+            &[&fed_bytes, &peer_ids, &lookback_minutes],
+        )
+        .await?
+    {
+        if let Some(count) = row
+            .get::<_, Option<i64>>(1)
+            .and_then(|v| u64::try_from(v).ok())
+        {
+            let id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
+            reported.entry(id).or_default().push(count);
+        }
+    }
+    Ok(federations
+        .iter()
+        .filter_map(|federation| {
+            let counts = reported.get(&federation.federation_id)?;
+            let reference =
+                guardian_session_reference(federation.config.global.api_endpoints.len(), counts)?;
+            Some((federation.federation_id, reference))
+        })
+        .collect())
+}
+
+/// The UTC days in `from..=to` on which each federation closed a session, and
+/// those among them with evidence that ingestion reached `day + 1` (00:00 UTC)
+pub(crate) async fn session_coverage(
+    client: &impl GenericClient,
+    federations: &[Federation],
     from: NaiveDate,
     to: NaiveDate,
-) -> anyhow::Result<HashMap<FederationId, BTreeSet<NaiveDate>>> {
-    let mut days: HashMap<FederationId, BTreeSet<NaiveDate>> = HashMap::new();
+) -> anyhow::Result<HashMap<FederationId, DayCoverage>> {
+    let mut coverage: HashMap<FederationId, DayCoverage> = HashMap::new();
+    if from > to || federations.is_empty() {
+        return Ok(coverage);
+    }
+
     for row in client
         .query(
             "SELECT f.federation_id, days.day
@@ -203,11 +319,133 @@ pub(crate) async fn session_days(
         )
         .await?
     {
-        days.entry(federation_id_from_db(&row.get::<_, Vec<u8>>(0))?)
-            .or_default()
-            .insert(row.get(1));
+        let id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
+        coverage.entry(id).or_default().active.insert(row.get(1));
     }
-    Ok(days)
+
+    let ingestion = session_ingestion(client, None).await?;
+    let mut max_timestamps: HashMap<FederationId, NaiveDateTime> = HashMap::new();
+    for row in client
+        .query(
+            "SELECT f.federation_id,
+                    (SELECT st.estimated_session_timestamp
+                     FROM session_times st
+                     WHERE st.federation_id = f.federation_id
+                       AND st.estimated_session_timestamp IS NOT NULL
+                     ORDER BY st.estimated_session_timestamp DESC
+                     LIMIT 1)
+             FROM federations f",
+            &[],
+        )
+        .await?
+    {
+        if let Some(ts) = row.get::<_, Option<NaiveDateTime>>(1) {
+            max_timestamps.insert(federation_id_from_db(&row.get::<_, Vec<u8>>(0))?, ts);
+        }
+    }
+
+    let mut pending_check: Vec<(&Federation, NaiveDate, u64)> = Vec::new();
+    for federation in federations {
+        let id = federation.federation_id;
+        let Some(entry) = coverage.get_mut(&id) else {
+            continue;
+        };
+        let Some(ingested) = ingestion.get(&id).copied().flatten() else {
+            continue;
+        };
+        let Some(max_ts) = max_timestamps.get(&id).copied() else {
+            continue;
+        };
+        let max_day = max_ts.date();
+        for &day in &entry.active {
+            if day < max_day {
+                entry.covered.insert(day);
+            } else if day == max_day {
+                pending_check.push((federation, day, ingested));
+            }
+        }
+    }
+
+    if pending_check.is_empty() {
+        return Ok(coverage);
+    }
+
+    let latest_day = to.succ_opt().context("Custody day out of range")?;
+    let mut fed_bytes = Vec::new();
+    let mut peer_ids = Vec::new();
+    let mut cutoffs = Vec::new();
+    for &(federation, day, _) in &pending_check {
+        let cutoff = day.succ_opt().context("Custody day out of range")?;
+        let bytes = federation.federation_id.consensus_encode_to_vec();
+        for &peer_id in federation.config.global.api_endpoints.keys() {
+            fed_bytes.push(bytes.clone());
+            peer_ids.push(i32::try_from(peer_id.to_usize())?);
+            cutoffs.push(cutoff);
+        }
+    }
+    let mut at_cutoff: HashMap<FederationId, Vec<u64>> = HashMap::new();
+    let mut at_latest: HashMap<FederationId, Vec<u64>> = HashMap::new();
+    for row in client
+        .query(
+            "SELECT target.federation_id,
+                    (SELECT LEAST(GREATEST((h.status -> 'federation' ->> 'session_count')::numeric, 0),
+                                  4294967295)::bigint
+                     FROM guardian_health h
+                     WHERE h.federation_id = target.federation_id
+                       AND h.guardian_id = target.guardian_id
+                       AND h.time >= target.cutoff
+                       AND h.time < target.cutoff + 1
+                       AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
+                     ORDER BY h.time ASC
+                     LIMIT 1),
+                    (SELECT LEAST(GREATEST((h.status -> 'federation' ->> 'session_count')::numeric, 0),
+                                  4294967295)::bigint
+                     FROM guardian_health h
+                     WHERE h.federation_id = target.federation_id
+                       AND h.guardian_id = target.guardian_id
+                       AND h.time >= $4::date
+                       AND h.time < $4::date + 1
+                       AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
+                     ORDER BY h.time DESC
+                     LIMIT 1)
+             FROM UNNEST($1::bytea[], $2::integer[], $3::date[])
+                 AS target(federation_id, guardian_id, cutoff)",
+            &[&fed_bytes, &peer_ids, &cutoffs, &latest_day],
+        )
+        .await?
+    {
+        let id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
+        if let Some(count) = row
+            .get::<_, Option<i64>>(1)
+            .and_then(|v| u64::try_from(v).ok())
+        {
+            at_cutoff.entry(id).or_default().push(count);
+        }
+        if let Some(count) = row
+            .get::<_, Option<i64>>(2)
+            .and_then(|v| u64::try_from(v).ok())
+        {
+            at_latest.entry(id).or_default().push(count);
+        }
+    }
+
+    for (federation, day, ingested) in pending_check {
+        let id = federation.federation_id;
+        let num_guardians = federation.config.global.api_endpoints.len();
+        let cutoff_ok = at_cutoff
+            .get(&id)
+            .and_then(|counts| guardian_session_reference(num_guardians, counts))
+            .is_some_and(|reported| ingested >= reported);
+        let latest_ok = at_latest
+            .get(&id)
+            .and_then(|counts| guardian_session_reference(num_guardians, counts))
+            .is_some_and(|reported| ingested >= reported);
+        if cutoff_ok || latest_ok {
+            coverage.entry(id).or_default().covered.insert(day);
+        }
+    }
+
+    Ok(coverage)
 }
 
 /// Replaces the estimated days in `days`; recorded samples are never touched

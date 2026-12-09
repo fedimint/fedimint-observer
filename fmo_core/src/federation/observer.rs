@@ -55,6 +55,8 @@ const MAX_INVALID_LEDGER_EXAMPLES: usize = 8;
 const COMPARISON_DAYS: i32 = 14;
 const RECENT_MONTHS: i32 = 12;
 const ACTIVITY_SCHEMA_VERSION: usize = 15;
+const LIVE_GUARDIAN_LOOKBACK_MINUTES: i32 = 5;
+const OFFLINE_GUARDIAN_LOOKBACK_MINUTES: i32 = 24 * 60;
 const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v0.sql"),
     include_str!("../../schema/v1.sql"),
@@ -1123,34 +1125,14 @@ impl FederationObserver {
     }
 
     async fn federations(&self, only: Option<FederationId>) -> anyhow::Result<Vec<db::Federation>> {
-        query(
-            &self.connection().await?,
-            "SELECT * FROM federations WHERE $1::bytea IS NULL OR federation_id = $1",
-            &[&federation_filter(only)],
-        )
-        .await
+        query_federations(&self.connection().await?, only).await
     }
 
     async fn meta_observations(
         &self,
         only: Option<FederationId>,
     ) -> anyhow::Result<HashMap<FederationId, MetaFields>> {
-        self.connection()
-            .await?
-            .query(
-                "SELECT federation_id, data FROM federation_observations
-                 WHERE kind = 'meta' AND ($1::bytea IS NULL OR federation_id = $1)",
-                &[&federation_filter(only)],
-            )
-            .await?
-            .into_iter()
-            .map(|row| {
-                Ok((
-                    federation_id_from_db(&row.get::<_, Vec<u8>>(0))?,
-                    serde_json::from_value::<MetaFields>(row.get(1))?,
-                ))
-            })
-            .collect()
+        query_meta_observations(&self.connection().await?, only).await
     }
 
     pub async fn list_federation_summaries(&self) -> anyhow::Result<Vec<FederationSummary>> {
@@ -1176,22 +1158,32 @@ impl FederationObserver {
         &self,
         only: Option<FederationId>,
     ) -> anyhow::Result<Vec<FederationSummary>> {
+        let asset_snapshot = async {
+            let mut connection = self.connection().await?;
+            let transaction = connection
+                .build_transaction()
+                .isolation_level(IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .await?;
+            let federations = query_federations(&transaction, only).await?;
+            let health =
+                crate::federation::guardians::guardian_health_summary(&transaction, only).await?;
+            let assets =
+                covered_wallet_assets(&transaction, &federations, only, Some(&health)).await?;
+            let snapshots = query_asset_snapshots(&transaction, only).await?;
+            let metas = query_meta_observations(&transaction, only).await?;
+            transaction.commit().await?;
+            anyhow::Ok((federations, health, assets, snapshots, metas))
+        };
         let (
-            federations,
-            federation_health,
-            assets,
-            snapshots,
+            (federations, federation_health, assets, snapshots, mut metas),
             mut activity,
             mut ratings,
-            mut metas,
         ) = tokio::try_join!(
-            self.federations(only),
-            self.get_guardian_health_summary(only),
-            self.federation_assets(only),
-            self.asset_snapshots(only),
+            asset_snapshot,
             self.federations_activity(7, only),
             self.federation_ratings(only),
-            self.meta_observations(only),
         )?;
 
         let mut summaries = federations
@@ -1389,6 +1381,7 @@ impl FederationObserver {
             .collect())
     }
 
+    #[cfg(test)]
     async fn federation_assets(
         &self,
         only: Option<FederationId>,
@@ -1943,60 +1936,33 @@ impl FederationObserver {
         &self,
         federation_id: FederationId,
     ) -> anyhow::Result<Option<Amount>> {
-        let federation = self.observed_federation(federation_id).await?;
-        let services = Services::new(self.clone());
-        let Some(mut amount) = wallet_assets(&self.connection().await?, Some(federation_id))
-            .await?
-            .remove(&federation_id)
-            .unwrap_or(Some(Amount::ZERO))
-        else {
-            return Ok(None);
-        };
-        for kind in self.polled_custody_kinds(&federation) {
-            let Some((value, observed_at)) = services
-                .observation(federation_id, &format!("assets:{kind}"))
-                .await?
-            else {
-                return Ok(None);
-            };
-            if chrono::Utc::now().signed_duration_since(observed_at) > chrono::Duration::minutes(5)
-            {
-                return Ok(None);
-            }
-            amount = amount
-                .checked_add(Amount::from_msats(
-                    value.as_u64().context("Invalid asset snapshot")?,
-                ))
-                .context("Federation asset total overflow")?;
-        }
-        Ok(Some(amount))
-    }
-
-    async fn asset_snapshots(
-        &self,
-        only: Option<FederationId>,
-    ) -> anyhow::Result<HashMap<(FederationId, String), Amount>> {
-        self.connection()
-            .await?
-            .query(
-                "SELECT federation_id, kind, data FROM federation_observations
-             WHERE kind LIKE 'assets:%' AND observed_at >= now() - INTERVAL '5 minutes'
-               AND ($1::bytea IS NULL OR federation_id = $1)",
-                &[&federation_filter(only)],
-            )
-            .await?
+        let mut connection = self.connection().await?;
+        let transaction = connection
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await?;
+        let federations = query_federations(&transaction, Some(federation_id)).await?;
+        let federation = federations
             .into_iter()
-            .map(|row| {
-                let value: serde_json::Value = row.get(2);
-                Ok((
-                    (
-                        federation_id_from_db(&row.get::<_, Vec<u8>>(0))?,
-                        row.get(1),
-                    ),
-                    Amount::from_msats(value.as_u64().context("Invalid asset snapshot")?),
-                ))
-            })
-            .collect()
+            .next()
+            .ok_or_else(|| not_observed(federation_id))?;
+        let health = crate::federation::guardians::guardian_health_summary(
+            &transaction,
+            Some(federation_id),
+        )
+        .await?;
+        let legacy = covered_wallet_assets(
+            &transaction,
+            std::slice::from_ref(&federation),
+            Some(federation_id),
+            Some(&health),
+        )
+        .await?;
+        let snapshots = query_asset_snapshots(&transaction, Some(federation_id)).await?;
+        transaction.commit().await?;
+        self.combined_assets(&federation, &legacy, &snapshots)
     }
 
     fn combined_assets(
@@ -2005,11 +1971,7 @@ impl FederationObserver {
         legacy: &HashMap<FederationId, Option<Amount>>,
         snapshots: &HashMap<(FederationId, String), Amount>,
     ) -> anyhow::Result<Option<Amount>> {
-        let Some(mut total) = legacy
-            .get(&federation.federation_id)
-            .copied()
-            .unwrap_or(Some(Amount::ZERO))
-        else {
+        let Some(mut total) = legacy.get(&federation.federation_id).copied().flatten() else {
             return Ok(None);
         };
         for kind in self.polled_custody_kinds(federation) {
@@ -2087,6 +2049,24 @@ impl FederationObserver {
             .read_only(true)
             .start()
             .await?;
+        let federations = query_federations(&transaction, None).await?;
+        let mut metas = query_meta_observations(&transaction, None).await?;
+        let now = list::unix_now();
+        let mut active_federations = 0_u64;
+        let mut offline_group_federations = 0_u64;
+        for federation in &federations {
+            let expiry =
+                expiry_timestamp(metas.remove(&federation.federation_id).as_ref(), federation);
+            let fed_health = health
+                .get(&federation.federation_id)
+                .copied()
+                .unwrap_or(FederationHealth::Offline);
+            match list::group_for(expiry, fed_health, now) {
+                list::FederationGroup::Active => active_federations += 1,
+                list::FederationGroup::Offline => offline_group_federations += 1,
+                list::FederationGroup::ShutDown => {}
+            }
+        }
         let totals = query_one::<FedimintTotalsResult>(
             &transaction,
             "
@@ -2160,8 +2140,10 @@ impl FederationObserver {
         };
 
         Ok(FedimintTotals {
-            federations: (totals.federations as u64) - offline_federations,
+            federations: (totals.federations as u64).saturating_sub(offline_federations),
             observed_federations: Some(totals.federations as u64),
+            active_federations: Some(active_federations),
+            offline_federations: Some(offline_group_federations),
             tx_count: totals.tx_count as u64,
             tx_volume: Amount::from_msats(totals.tx_volume as u64),
             active_assets: assets.and_then(|assets| assets.known_held()),
@@ -2244,8 +2226,6 @@ impl FederationObserver {
         let first = today
             .checked_sub_days(Days::new(u64::try_from(CUSTODY_HISTORY_DAYS)?))
             .context("Custody day out of range")?;
-        let federations = self.list_federations().await?;
-        let mut metas = self.meta_observations(None).await?;
         let kinds = ["wallet".to_owned()];
 
         let mut connection = self.connection().await?;
@@ -2266,20 +2246,25 @@ impl FederationObserver {
             info!("Session times are being rebuilt; custody estimates wait for the next run");
             return Ok(());
         }
+        let federations = query_federations(&transaction, None).await?;
+        let mut metas = query_meta_observations(&transaction, None).await?;
         let legacy = wallet_assets(&transaction, None).await?;
         let mut flows = custody::daily_flows(&transaction, first, &kinds).await?;
-        let mut active_days = custody::session_days(&transaction, first, last).await?;
+        let mut coverage =
+            custody::session_coverage(&transaction, &federations, first, last).await?;
         transaction.commit().await?;
 
         let sources = federations
             .iter()
             .map(|federation| {
                 let id = federation.federation_id;
+                let day_coverage = coverage.remove(&id).unwrap_or_default();
                 custody::CustodySource {
                     balance: self.ledger_balance(federation, &legacy),
                     expiry: expiry_timestamp(metas.remove(&id).as_ref(), federation),
                     flows: flows.remove(&id).unwrap_or_default(),
-                    active_days: active_days.remove(&id).unwrap_or_default(),
+                    active_days: day_coverage.active,
+                    covered_days: day_coverage.covered,
                 }
             })
             .collect::<Vec<_>>();
@@ -2332,10 +2317,20 @@ impl FederationObserver {
         &self,
         health: &BTreeMap<FederationId, FederationHealth>,
     ) -> anyhow::Result<list::ActiveAssets> {
-        let federations = self.list_federations().await?;
-        let legacy = self.federation_assets(None).await?;
-        let snapshots = self.asset_snapshots(None).await?;
-        let mut metas = self.meta_observations(None).await?;
+        let mut connection = self.connection().await?;
+        let transaction = connection
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await?;
+        let federations = query_federations(&transaction, None).await?;
+        let legacy = covered_wallet_assets(&transaction, &federations, None, None).await?;
+        let snapshots = query_asset_snapshots(&transaction, None).await?;
+        let mut metas = query_meta_observations(&transaction, None).await?;
+        transaction.commit().await?;
+        drop(connection);
+
         let now = list::unix_now();
         let rows = federations
             .iter()
@@ -2784,6 +2779,133 @@ async fn wallet_assets(
         );
     }
     Ok(assets)
+}
+
+async fn query_federations(
+    client: &impl GenericClient,
+    only: Option<FederationId>,
+) -> anyhow::Result<Vec<db::Federation>> {
+    query(
+        client,
+        "SELECT * FROM federations WHERE $1::bytea IS NULL OR federation_id = $1",
+        &[&federation_filter(only)],
+    )
+    .await
+}
+
+async fn query_meta_observations(
+    client: &impl GenericClient,
+    only: Option<FederationId>,
+) -> anyhow::Result<HashMap<FederationId, MetaFields>> {
+    client
+        .query(
+            "SELECT federation_id, data FROM federation_observations
+             WHERE kind = 'meta' AND ($1::bytea IS NULL OR federation_id = $1)",
+            &[&federation_filter(only)],
+        )
+        .await?
+        .into_iter()
+        .map(|row| {
+            Ok((
+                federation_id_from_db(&row.get::<_, Vec<u8>>(0))?,
+                serde_json::from_value::<MetaFields>(row.get(1))?,
+            ))
+        })
+        .collect()
+}
+
+async fn query_asset_snapshots(
+    client: &impl GenericClient,
+    only: Option<FederationId>,
+) -> anyhow::Result<HashMap<(FederationId, String), Amount>> {
+    client
+        .query(
+            "SELECT federation_id, kind, data FROM federation_observations
+             WHERE kind LIKE 'assets:%' AND observed_at >= now() - INTERVAL '5 minutes'
+               AND ($1::bytea IS NULL OR federation_id = $1)",
+            &[&federation_filter(only)],
+        )
+        .await?
+        .into_iter()
+        .map(|row| {
+            let value: serde_json::Value = row.get(2);
+            Ok((
+                (
+                    federation_id_from_db(&row.get::<_, Vec<u8>>(0))?,
+                    row.get(1),
+                ),
+                Amount::from_msats(value.as_u64().context("Invalid asset snapshot")?),
+            ))
+        })
+        .collect()
+}
+
+/// Wallet ledger balances gated on contiguous session ingestion reaching
+/// guardian-reported session counts. Without `health`, every federation needs
+/// fresh guardian health (within 5 minutes); with `health`, offline
+/// federations keep their synced ledger unless recent health shows lag.
+async fn covered_wallet_assets(
+    client: &impl GenericClient,
+    federations: &[Federation],
+    only: Option<FederationId>,
+    health: Option<&BTreeMap<FederationId, FederationHealth>>,
+) -> anyhow::Result<HashMap<FederationId, Option<Amount>>> {
+    let legacy = wallet_assets(client, only).await?;
+    let ingested = custody::session_ingestion(client, only).await?;
+    let recent =
+        custody::live_guardian_sessions(client, federations, LIVE_GUARDIAN_LOOKBACK_MINUTES)
+            .await?;
+    let offline_feds = health
+        .map(|health| {
+            federations
+                .iter()
+                .filter(|federation| {
+                    health
+                        .get(&federation.federation_id)
+                        .copied()
+                        .unwrap_or(FederationHealth::Offline)
+                        == FederationHealth::Offline
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let offline_recent = if offline_feds.is_empty() {
+        HashMap::new()
+    } else {
+        custody::live_guardian_sessions(client, &offline_feds, OFFLINE_GUARDIAN_LOOKBACK_MINUTES)
+            .await?
+    };
+
+    let mut covered = HashMap::with_capacity(federations.len());
+    for federation in federations {
+        let id = federation.federation_id;
+        let Some(stored) = ingested.get(&id).copied().flatten() else {
+            covered.insert(id, None);
+            continue;
+        };
+        let is_covered = match health {
+            Some(health)
+                if health
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(FederationHealth::Offline)
+                    == FederationHealth::Offline =>
+            {
+                match offline_recent.get(&id).copied() {
+                    Some(reported) => stored >= reported,
+                    None => stored > 0,
+                }
+            }
+            _ => recent.get(&id).is_some_and(|&reported| stored >= reported),
+        };
+        if !is_covered {
+            covered.insert(id, None);
+            continue;
+        }
+        covered.insert(id, legacy.get(&id).copied().unwrap_or(Some(Amount::ZERO)));
+    }
+    Ok(covered)
 }
 
 /// Latest observed meta field, else the config's

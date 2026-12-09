@@ -63,7 +63,7 @@ export function Home() {
   return (
     <div className="pb-4">
       <div className="mb-6 sm:mb-8">
-        <Totals {...totals} groups={search ? undefined : { active: active.total, offline: offline.total }} />
+        <Totals {...totals} searching={Boolean(search)} />
       </div>
 
       <div className="mb-6">
