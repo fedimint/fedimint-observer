@@ -935,3 +935,170 @@ async fn postgres_invalid_votes_leave_the_session_transaction_usable() -> anyhow
     tx.rollback().await?;
     Ok(())
 }
+
+struct LiveBalance;
+
+impl crate::module::ObserverModule for LiveBalance {
+    fn kind(&self) -> fedimint_core::core::ModuleKind {
+        fedimint_core::core::ModuleKind::from_static_str("walletv2")
+    }
+
+    fn decoder(&self) -> fedimint_core::core::Decoder {
+        <fedimint_wallet_common::WalletCommonInit as fedimint_core::module::CommonModuleInit>::decoder()
+    }
+
+    fn summarize_input(
+        &self,
+        _input: &fedimint_core::core::DynInput,
+    ) -> anyhow::Result<crate::module::InputSummary> {
+        anyhow::bail!("not decoded in this test")
+    }
+
+    fn summarize_output(
+        &self,
+        _output: &fedimint_core::core::DynOutput,
+    ) -> anyhow::Result<crate::module::OutputSummary> {
+        anyhow::bail!("not decoded in this test")
+    }
+
+    fn summarize_ci(
+        &self,
+        _ci: &fedimint_core::core::DynModuleConsensusItem,
+    ) -> Option<serde_json::Value> {
+        None
+    }
+
+    fn reports_assets(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn custody_rolls_back_only_balances_from_its_own_ledger() -> anyhow::Result<()> {
+    use fedimint_core::config::ClientModuleConfig;
+    use fedimint_core::encoding::DynRawFallback;
+    use fedimint_core::module::ModuleConsensusVersion;
+    use fedimint_core::Amount;
+
+    let pool = crate::runtime::pool("postgresql://127.0.0.1:1/unused", 1, false)?;
+    let mut observer = endpoint_test_observer(pool).await?;
+    observer.modules = crate::module::ModuleRegistry::new(vec![std::sync::Arc::new(LiveBalance)])?;
+    let (_, config, _, _, _) = endpoint_test_config();
+    let mut live = config.clone();
+    live.modules.insert(
+        3,
+        ClientModuleConfig {
+            kind: fedimint_core::core::ModuleKind::from_static_str("walletv2"),
+            version: ModuleConsensusVersion::new(0, 0),
+            config: DynRawFallback::Raw {
+                module_instance_id: 3,
+                raw: Vec::new(),
+            },
+        },
+    );
+    let ledger_only = super::Federation {
+        federation_id: format!("{:064x}", 1).parse()?,
+        config,
+    };
+    let polled = super::Federation {
+        federation_id: format!("{:064x}", 2).parse()?,
+        config: live,
+    };
+    let legacy = std::collections::HashMap::from([
+        (ledger_only.federation_id, Amount::from_msats(700)),
+        (polled.federation_id, Amount::from_msats(300)),
+    ]);
+
+    assert_eq!(
+        observer.ledger_balance(&ledger_only, &legacy),
+        Some(Amount::from_msats(700))
+    );
+    assert_eq!(
+        observer.ledger_balance(&polled, &legacy),
+        None,
+        "a live-polled balance shares no cutoff with the ledger flows"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_earlier_v15_upgrade_keeps_activity_repair_progress() -> anyhow::Result<()> {
+    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let pool = crate::runtime::pool(&database, 1, false)?;
+    let mut db = pool.get().await?;
+    let backend: i32 = db.query_one("SELECT pg_backend_pid()", &[]).await?.get(0);
+    let schema = format!("fmo_test_earlier_v15_{backend}");
+    let wallet_schema = format!("{schema}_wallet");
+    let ln_schema = format!("{schema}_ln");
+    db.batch_execute(&format!(
+        "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+    ))
+    .await?;
+    let migrations = super::CORE_MIGRATIONS;
+    for migration in &migrations[..=super::ACTIVITY_SCHEMA_VERSION] {
+        let tx = db.transaction().await?;
+        tx.batch_execute(
+            &migration
+                .replace("fmo_wallet", &wallet_schema)
+                .replace("fmo_ln", &ln_schema),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    db.batch_execute(
+        "DROP TABLE federation_activity_sources, observer_daily_custody;
+         DROP INDEX session_time_repairs_activity_pending;
+         INSERT INTO federations VALUES ('\\x01', '\\x00');
+         INSERT INTO session_time_repairs VALUES ('\\x01', -1, 7, '2026-12-01 10:00+00');
+         INSERT INTO federation_module_activity VALUES ('\\x01', '2026-11-30', 'ln', 4, 1350, 1, 700);",
+    )
+    .await?;
+    drop(db);
+
+    let observer = endpoint_test_observer(pool.clone()).await?;
+    assert!(!observer.has_activity_schema().await?);
+    observer
+        .apply_core_migrations(Some(super::ACTIVITY_SCHEMA_VERSION))
+        .await?;
+    assert!(observer.has_activity_schema().await?);
+    observer
+        .apply_core_migrations(Some(super::ACTIVITY_SCHEMA_VERSION))
+        .await?;
+
+    let db = pool.get().await?;
+    let repair = db
+        .query_one(
+            "SELECT from_index, attempted_at = '2026-12-01 10:00+00' FROM session_time_repairs
+             WHERE federation_id = '\\x01' AND block_height = -1",
+            &[],
+        )
+        .await?;
+    assert_eq!(repair.get::<_, i32>(0), 7, "repair progress survives");
+    assert!(repair.get::<_, bool>(1), "the claim time survives");
+    let rollup: i64 = db
+        .query_one(
+            "SELECT count(*) FROM federation_module_activity
+             WHERE federation_id = '\\x01' AND federation_count = 4 AND user_volume_msat = 700",
+            &[],
+        )
+        .await?
+        .get(0);
+    assert_eq!(rollup, 1, "existing rollups are kept, not rebuilt");
+    let versions: i64 = db
+        .query_one(
+            "SELECT count(*) FROM schema_version WHERE version = 15",
+            &[],
+        )
+        .await?
+        .get(0);
+    assert_eq!(versions, 1);
+    db.batch_execute(&format!(
+        "SET search_path TO public;
+         DROP SCHEMA {schema} CASCADE;
+         DROP SCHEMA IF EXISTS {wallet_schema} CASCADE;
+         DROP SCHEMA IF EXISTS {ln_schema} CASCADE;"
+    ))
+    .await?;
+    Ok(())
+}

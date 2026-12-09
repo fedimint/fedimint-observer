@@ -1,18 +1,34 @@
 import { useId } from 'react';
 import type { EChartsOption } from 'echarts';
+import type { LineSeriesOption } from 'echarts/charts';
 import { Chart } from '../../components/ui/Chart';
 import { Panel } from '../../components/ui/Panel';
+import { ErrorState, Skeleton } from '../../components/ui/States';
 import { InfoTip } from '../../components/ui/Tooltip';
 import { useTheme } from '../../hooks/useTheme';
 import type { CustodySnapshot } from '../../types/api';
+import { errorMessage } from '../../utils/errors';
 import { formatBitcoinAmount, MSATS_PER_BTC } from '../../utils/format';
 import { axisStyle, chartTheme, tooltipStyle } from '../reliability/lib/chartTheme';
 import { activityPeriods, CUSTODY_HISTORY_ID } from './view';
 
 const axisNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 
-export function CustodyChart({ snapshots }: { snapshots: CustodySnapshot[] }) {
-  const headingId = useId();
+interface CustodyChartProps {
+  snapshots: CustodySnapshot[] | null | undefined;
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+}
+
+function pointText(label: string, point: CustodySnapshot | undefined) {
+  if (!point) return `${label}\nNo snapshot`;
+  const coverage = `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting`;
+  const source = point.estimated ? 'Estimated from peg-ins and peg-outs' : 'Last successful observation of the day';
+  return `${label}\n${formatBitcoinAmount(point.assets)}\n${coverage}\n${source}`;
+}
+
+function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
   const { isDark } = useTheme();
   const theme = chartTheme(isDark);
   const first = snapshots[0];
@@ -20,7 +36,40 @@ export function CustodyChart({ snapshots }: { snapshots: CustodySnapshot[] }) {
   const periods = first && last ? activityPeriods({ from: first.day, to: last.day, interval: 'day' }) : [];
   const byDay = new Map(snapshots.map((snapshot) => [snapshot.day, snapshot]));
   const daily = periods.map(({ key }) => byDay.get(key));
+  const btc = (point: CustodySnapshot) => point.assets / MSATS_PER_BTC;
   const axes = axisStyle(theme);
+  const sampled: LineSeriesOption = {
+    name: 'Sampled',
+    type: 'line',
+    connectNulls: false,
+    symbol: 'circle',
+    symbolSize: 5,
+    itemStyle: { color: theme.series },
+    lineStyle: { color: theme.series, width: 2 },
+    areaStyle: { color: theme.seriesSoft },
+    data: daily.map((point) => point && !point.estimated && point.unknown === 0 ? btc(point) : null),
+  };
+  const estimated: LineSeriesOption = {
+    name: 'Estimated',
+    type: 'line',
+    connectNulls: false,
+    symbol: 'emptyCircle',
+    symbolSize: 5,
+    itemStyle: { color: theme.series },
+    lineStyle: { color: theme.series, width: 1.5, type: 'dashed' },
+    data: daily.map((point) => point && point.estimated && point.unknown === 0 ? btc(point) : null),
+  };
+  const incomplete: LineSeriesOption = {
+    name: 'Incomplete coverage',
+    type: 'line',
+    connectNulls: false,
+    symbolSize: 6,
+    itemStyle: { color: theme.warn },
+    lineStyle: { width: 0 },
+    data: daily.map((point) => point && point.unknown > 0
+      ? { value: btc(point), symbol: point.estimated ? 'emptyCircle' : 'circle' }
+      : null),
+  };
   const option: EChartsOption = {
     animation: false,
     grid: { top: 16, left: 12, right: 15, bottom: 16 },
@@ -29,12 +78,9 @@ export function CustodyChart({ snapshots }: { snapshots: CustodySnapshot[] }) {
       trigger: 'axis',
       confine: true,
       renderMode: 'richText',
-      valueFormatter: (_, index) => {
-        const point = daily[index];
-        if (!point) return 'No snapshot';
-        const available = `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting`;
-        const estimate = point.estimated ? '\nEstimated from peg-ins and peg-outs' : '';
-        return `${formatBitcoinAmount(point.assets)}\n${available}${estimate}`;
+      formatter: (params) => {
+        const index = (Array.isArray(params) ? params[0] : params)?.dataIndex ?? 0;
+        return pointText(periods[index]?.label ?? '', daily[index]);
       },
     },
     xAxis: {
@@ -48,20 +94,24 @@ export function CustodyChart({ snapshots }: { snapshots: CustodySnapshot[] }) {
       type: 'value',
       axisLabel: { ...axes.axisLabel, formatter: (amount: number) => axisNumber.format(amount) },
     },
-    series: [{
-      name: 'Custodied bitcoin',
-      type: 'line',
-      connectNulls: false,
-      showSymbol: true,
-      symbolSize: 5,
-      lineStyle: { color: theme.series, width: 2 },
-      areaStyle: { color: theme.seriesSoft },
-      data: daily.map((point) => point ? {
-        value: point.assets / MSATS_PER_BTC,
-        itemStyle: { color: point.unknown > 0 ? theme.warn : theme.series },
-      } : null),
-    }],
+    series: [sampled, estimated, incomplete],
   };
+
+  return (
+    <>
+      <Chart label="Daily BTC custodied by active public federations" option={option} height={220} />
+      <ul aria-label="Point types" className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-xs text-ink-2">
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Sampled</li>
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Incomplete coverage</li>
+      </ul>
+    </>
+  );
+}
+
+/** Mounted in every state, so a link to the custody history always has a target */
+export function CustodyChart({ snapshots, loading, error, onRetry }: CustodyChartProps) {
+  const headingId = useId();
 
   return (
     <section id={CUSTODY_HISTORY_ID} aria-labelledby={headingId} className="scroll-mt-18 lg:scroll-mt-6">
@@ -69,17 +119,24 @@ export function CustodyChart({ snapshots }: { snapshots: CustodySnapshot[] }) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 id={headingId} className="text-base font-semibold text-ink">BTC Custody over Time</h2>
-            <p className="mt-1 text-xs text-ink-3">All active public federations listed here · Last 90 days (UTC)</p>
+            <p className="mt-1 text-xs text-ink-3">Active public federations listed here · Last 90 days (UTC)</p>
           </div>
           <InfoTip label="About custody history" align="end" icon="info">
-            Each point shows the latest daily balance across this Observer’s active public federations. Days this Observer did not sample are estimated from peg-ins and peg-outs. Amber points indicate incomplete balance coverage.
+            A sampled point is the last successful observation of that UTC day, not a closing balance. Days this Observer did not sample are estimated from its own record of peg-ins and peg-outs. A federation whose balance that record can’t reproduce, such as one using Wallet v2, counts as not reporting on those days. Amber points cover only some active federations. The 7-day change on the overview compares sampled days only.
           </InfoTip>
         </div>
-        {snapshots.length === 0 ? (
-          <p className="mt-4 text-sm text-ink-2">Daily custody snapshots will appear here as they’re recorded.</p>
-        ) : (
-          <Chart label="Daily BTC custodied by active public federations" option={option} height={220} />
-        )}
+        <div className="mt-4">
+          {snapshots ? (
+            snapshots.length ? <CustodyLine snapshots={snapshots} />
+              : <p className="text-sm text-ink-2">Daily custody snapshots will appear here as they’re recorded.</p>
+          ) : loading ? (
+            <div role="status" aria-label="Loading custody history"><Skeleton className="h-55" /></div>
+          ) : error ? (
+            <ErrorState title="Could not load custody history" message={errorMessage(error)} onRetry={onRetry} />
+          ) : (
+            <p className="text-sm text-ink-2">This server does not report custody history.</p>
+          )}
+        </div>
       </Panel>
     </section>
   );

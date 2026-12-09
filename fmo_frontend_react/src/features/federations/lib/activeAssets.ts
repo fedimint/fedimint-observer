@@ -1,6 +1,6 @@
 import type { FedimintTotals } from '../../../types/api';
 
-const SCOPE = 'Bitcoin held by active public federations listed on this Observer';
+const SCOPE = 'The sum of the balances available for the active public federations listed on this Observer. Offline and shut-down federations are left out';
 
 export type ActiveAssetsStat =
   | { kind: 'unavailable'; title: string }
@@ -17,10 +17,11 @@ export function activeAssetsStat(totals: FedimintTotals | null | undefined): Act
         : 'asset data could not be read';
     return { kind: 'unavailable', title: `${SCOPE}. Unavailable because ${reason}.` };
   }
-  if (unknown === 0) {
-    return { kind: 'held', msat: held, title: `${SCOPE}.`, coverage: null };
-  }
   const reporting = totals?.active_assets_reporting;
+  if (unknown === 0) {
+    const coverage = reporting == null ? null : `${reporting} active ${reporting === 1 ? 'federation' : 'federations'}`;
+    return { kind: 'held', msat: held, title: `${SCOPE}.`, coverage };
+  }
   const coverage = reporting == null
     ? `${unknown} missing a balance`
     : `${reporting} of ${reporting + unknown} active public federations counted`;

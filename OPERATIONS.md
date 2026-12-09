@@ -51,16 +51,23 @@ just run
    their latest saved seat observations. The aggregate activity API reports the
    number of selected federations still preparing rollups as `pending_federations`.
    Core v15 also adds a daily custody table. The collector samples the same active
-   federation balances as `/federations/totals` every hour and keeps the latest
-   successful sample for each UTC day. Each snapshot includes the balance
-   coverage and number of listed federations. Collection starts at deployment.
+   federation balances as `/federations/totals` every hour and keeps the last
+   successful observation of each UTC day, not a closing balance. Each snapshot
+   includes the balance coverage and number of listed federations. Collection
+   starts at deployment.
    Every hour the collector also estimates each of the previous 90 UTC days
-   that has no sample: today's balances less the peg-ins and peg-outs dated
-   after that day, counting federations that closed a session that day and had
-   not reached their expiry. Estimates are flagged, never replace a sample, and
-   wait while session times are being repaired. The estimate reads each
-   federation's indexed wallet inputs and outputs, a few hundred milliseconds on
-   current data.
+   that has no sample: each federation's wallet balance in Observer's own ledger
+   less the peg-ins and peg-outs dated after that day, read in one database
+   snapshot, counting federations that closed a session that day and had not
+   reached their expiry. A federation counts as unknown on such a day when its
+   balance includes a module that polls a live balance (Wallet v2, which shares
+   no cutoff with the ledger), when a later peg-in or peg-out has no resolved
+   amount yet, or when the rollback goes below zero; the collector logs a
+   bounded sample of the last case. Estimates use a different eligibility rule
+   than samples, so they are flagged, never replace a sample, stay out of the
+   overview's 7-day change, and wait while session times are being repaired.
+   The estimate reads each federation's indexed wallet inputs and outputs, a few
+   hundred milliseconds on current data.
    On databases that ran the earlier v15, the collector adds the custody schema
    and preserves the activity backfill progress.
 4. Check `/ready`, then start API replicas with the same binary and module set,

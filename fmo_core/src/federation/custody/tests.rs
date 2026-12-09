@@ -14,6 +14,13 @@ fn assets(held: u64, reporting: u64, unknown: u64) -> ActiveAssets {
     }
 }
 
+fn flow(delta: i64) -> DailyFlow {
+    DailyFlow {
+        delta,
+        unresolved: false,
+    }
+}
+
 fn unix(day: NaiveDate, hour: u32) -> u64 {
     let time = NaiveTime::from_hms_opt(hour, 0, 0).expect("valid time");
     u64::try_from(day.and_time(time).and_utc().timestamp()).expect("after 1970")
@@ -23,19 +30,19 @@ fn unix(day: NaiveDate, hour: u32) -> u64 {
 fn rolls_balances_back_by_later_flows_until_expiry() -> anyhow::Result<()> {
     let alpha = CustodySource {
         balance: Some(Amount::from_msats(1_000)),
-        flows: BTreeMap::from([(day(3), 300), (day(5), 100)]),
+        flows: BTreeMap::from([(day(3), flow(300)), (day(5), flow(100))]),
         active_days: (1..=5).map(day).collect(),
         ..Default::default()
     };
     let bravo = CustodySource {
         balance: Some(Amount::from_msats(500)),
         expiry: Some(unix(day(4), 12)),
-        flows: BTreeMap::from([(day(2), -200)]),
+        flows: BTreeMap::from([(day(2), flow(-200))]),
         active_days: (1..=5).map(day).collect(),
     };
 
     assert_eq!(
-        estimate(&[alpha, bravo], day(1)..=day(4))?,
+        estimate(&[alpha, bravo], day(1)..=day(4))?.days,
         [
             (day(1), assets(1_300, 2, 0)),
             (day(2), assets(1_100, 2, 0)),
@@ -59,15 +66,74 @@ fn days_without_a_session_or_a_known_balance_are_not_measured() -> anyhow::Resul
     };
     let inconsistent = CustodySource {
         balance: Some(Amount::from_msats(50)),
-        flows: BTreeMap::from([(day(2), 80)]),
+        flows: BTreeMap::from([(day(2), flow(80))]),
         active_days: [day(1), day(2)].into(),
         ..Default::default()
     };
 
+    let estimates = estimate(&[late, unreported, inconsistent], day(1)..=day(2))?;
+    assert_eq!(estimates.days, [(day(2), assets(150, 2, 1))]);
+    assert_eq!(estimates.inconsistent, 1);
     assert_eq!(
-        estimate(&[late, unreported, inconsistent], day(1)..=day(2))?,
-        [(day(2), assets(150, 2, 1))]
+        estimates.examples,
+        [Inconsistent {
+            source: 2,
+            day: day(1),
+            msats: -30,
+        }]
     );
+    Ok(())
+}
+
+#[test]
+fn an_unresolved_later_amount_leaves_earlier_days_unknown() -> anyhow::Result<()> {
+    let pending_deposit = CustodySource {
+        balance: Some(Amount::from_msats(1_000)),
+        flows: BTreeMap::from([
+            (
+                day(2),
+                DailyFlow {
+                    delta: 0,
+                    unresolved: true,
+                },
+            ),
+            (day(3), flow(100)),
+        ]),
+        active_days: (1..=3).map(day).collect(),
+        ..Default::default()
+    };
+    let settled = CustodySource {
+        balance: Some(Amount::from_msats(50)),
+        active_days: (1..=3).map(day).collect(),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        estimate(&[pending_deposit, settled], day(1)..=day(3))?.days,
+        [
+            (day(1), assets(50, 1, 1)),
+            (day(2), assets(950, 2, 0)),
+            (day(3), assets(1_050, 2, 0)),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn inconsistent_rollbacks_keep_a_bounded_sample() -> anyhow::Result<()> {
+    let sources = (0..MAX_INCONSISTENT_EXAMPLES + 3)
+        .map(|_| CustodySource {
+            balance: Some(Amount::from_msats(10)),
+            flows: BTreeMap::from([(day(2), flow(20))]),
+            active_days: [day(1)].into(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+
+    let estimates = estimate(&sources, day(1)..=day(1))?;
+    assert!(estimates.days.is_empty());
+    assert_eq!(estimates.inconsistent, MAX_INCONSISTENT_EXAMPLES + 3);
+    assert_eq!(estimates.examples.len(), MAX_INCONSISTENT_EXAMPLES);
     Ok(())
 }
 
@@ -128,7 +194,19 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
     let flows = daily_flows(&tx, day(0), &kinds).await?;
     assert_eq!(
         flows,
-        HashMap::from([(alpha_id, BTreeMap::from([(day(0), 300), (day(2), -300)]))])
+        HashMap::from([(
+            alpha_id,
+            BTreeMap::from([
+                (day(0), flow(300)),
+                (
+                    day(2),
+                    DailyFlow {
+                        delta: -300,
+                        unresolved: true
+                    }
+                ),
+            ])
+        )])
     );
     let sessions = session_days(&tx, day(0), day(2)).await?;
     assert_eq!(

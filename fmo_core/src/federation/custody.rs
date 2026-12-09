@@ -14,59 +14,123 @@ use super::observer::federation_id_from_db;
 #[cfg(test)]
 mod tests;
 
+/// Rollbacks below zero kept for the log; the rest are only counted
+const MAX_INCONSISTENT_EXAMPLES: usize = 8;
+
+/// A federation's net wallet flow on one UTC day
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DailyFlow {
+    pub(crate) delta: i64,
+    /// Some amounts are not resolved yet, so `delta` is incomplete
+    pub(crate) unresolved: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct CustodySource {
+    /// Read from the same ledger snapshot as `flows`; `None` when no such
+    /// balance exists, so the federation's past balance is unknown
     pub(crate) balance: Option<Amount>,
     pub(crate) expiry: Option<u64>,
-    pub(crate) flows: BTreeMap<NaiveDate, i64>,
+    pub(crate) flows: BTreeMap<NaiveDate, DailyFlow>,
     pub(crate) active_days: BTreeSet<NaiveDate>,
 }
 
-/// Today's balances less later net flows, over each day's active federations
+/// A rollback that went below zero: that federation counts as unknown
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Inconsistent {
+    pub(crate) source: usize,
+    pub(crate) day: NaiveDate,
+    pub(crate) msats: i128,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Estimates {
+    pub(crate) days: Vec<(NaiveDate, ActiveAssets)>,
+    pub(crate) inconsistent: usize,
+    pub(crate) examples: Vec<Inconsistent>,
+}
+
+/// Later flows not yet subtracted from a source's balance
+#[derive(Debug, Default, Clone, Copy)]
+struct Later {
+    msats: i128,
+    unresolved: bool,
+}
+
+impl Later {
+    fn add(&mut self, flow: DailyFlow) {
+        self.msats += i128::from(flow.delta);
+        self.unresolved |= flow.unresolved;
+    }
+}
+
+/// Ledger balances less later net flows, over each day's active federations.
+/// A federation is unknown on a day when it has no ledger balance or a later
+/// flow has an unresolved amount.
 pub(crate) fn estimate(
     sources: &[CustodySource],
     days: RangeInclusive<NaiveDate>,
-) -> anyhow::Result<Vec<(NaiveDate, ActiveAssets)>> {
+) -> anyhow::Result<Estimates> {
     let (first, last) = (*days.start(), *days.end());
     let mut later = sources
         .iter()
         .map(|source| {
-            source
+            let mut later = Later::default();
+            for flow in source
                 .flows
                 .range((Bound::Excluded(last), Bound::Unbounded))
-                .map(|(_, delta)| i128::from(*delta))
-                .sum::<i128>()
+                .map(|(_, flow)| *flow)
+            {
+                later.add(flow);
+            }
+            later
         })
         .collect::<Vec<_>>();
-    let mut estimates = Vec::new();
+    let mut estimates = Estimates::default();
     let mut day = last;
     while day >= first {
         let end = day_end(day)?;
-        let federations = sources.iter().zip(&later).map(|(source, later)| {
+        let mut federations = Vec::with_capacity(sources.len());
+        for (index, (source, later)) in sources.iter().zip(&later).enumerate() {
             let health = if source.active_days.contains(&day) {
                 FederationHealth::Online
             } else {
                 FederationHealth::Offline
             };
-            let balance = source
-                .balance
-                .and_then(|now| u64::try_from(i128::from(now.msats) - later).ok())
-                .map(Amount::from_msats);
-            (list::group_for(source.expiry, health, end), balance)
-        });
+            let group = list::group_for(source.expiry, health, end);
+            let balance = match source.balance {
+                Some(now) if !later.unresolved => {
+                    let msats = i128::from(now.msats) - later.msats;
+                    let balance = u64::try_from(msats).ok().map(Amount::from_msats);
+                    if balance.is_none() && group == list::FederationGroup::Active {
+                        estimates.inconsistent += 1;
+                        if estimates.examples.len() < MAX_INCONSISTENT_EXAMPLES {
+                            estimates.examples.push(Inconsistent {
+                                source: index,
+                                day,
+                                msats,
+                            });
+                        }
+                    }
+                    balance
+                }
+                _ => None,
+            };
+            federations.push((group, balance));
+        }
         let assets = list::active_assets(federations)?;
         if assets.reporting > 0 {
-            estimates.push((day, assets));
+            estimates.days.push((day, assets));
         }
         for (source, later) in sources.iter().zip(later.iter_mut()) {
-            *later += i128::from(source.flows.get(&day).copied().unwrap_or_default());
+            later.add(source.flows.get(&day).copied().unwrap_or_default());
         }
         let Some(previous) = day.pred_opt() else {
             break;
         };
         day = previous;
     }
-    estimates.reverse();
+    estimates.days.reverse();
     Ok(estimates)
 }
 
@@ -81,19 +145,20 @@ pub(crate) async fn daily_flows(
     client: &impl GenericClient,
     from: NaiveDate,
     kinds: &[String],
-) -> anyhow::Result<HashMap<FederationId, BTreeMap<NaiveDate, i64>>> {
-    let mut flows: HashMap<FederationId, BTreeMap<NaiveDate, i64>> = HashMap::new();
+) -> anyhow::Result<HashMap<FederationId, BTreeMap<NaiveDate, DailyFlow>>> {
+    let mut flows: HashMap<FederationId, BTreeMap<NaiveDate, DailyFlow>> = HashMap::new();
     for row in client
         .query(
-            "SELECT f.federation_id, st.estimated_session_timestamp::date, SUM(flow.delta)::bigint
+            "SELECT f.federation_id, st.estimated_session_timestamp::date,
+                    COALESCE(SUM(flow.delta), 0)::bigint, BOOL_OR(flow.delta IS NULL)
              FROM federations f
              CROSS JOIN LATERAL (
-                 SELECT t.session_index, COALESCE(ti.amount_msat, 0) AS delta
+                 SELECT t.session_index, ti.amount_msat AS delta
                  FROM transaction_inputs ti
                  JOIN transactions t ON t.federation_id = ti.federation_id AND t.txid = ti.txid
                  WHERE ti.federation_id = f.federation_id AND ti.kind = ANY($2)
                  UNION ALL
-                 SELECT t.session_index, -COALESCE(t_o.amount_msat, 0)
+                 SELECT t.session_index, -t_o.amount_msat
                  FROM transaction_outputs t_o
                  JOIN transactions t ON t.federation_id = t_o.federation_id AND t.txid = t_o.txid
                  WHERE t_o.federation_id = f.federation_id AND t_o.kind = ANY($2)
@@ -109,7 +174,13 @@ pub(crate) async fn daily_flows(
         flows
             .entry(federation_id_from_db(&row.get::<_, Vec<u8>>(0))?)
             .or_default()
-            .insert(row.get(1), row.get(2));
+            .insert(
+                row.get(1),
+                DailyFlow {
+                    delta: row.get(2),
+                    unresolved: row.get(3),
+                },
+            );
     }
     Ok(flows)
 }

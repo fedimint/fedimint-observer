@@ -943,6 +943,31 @@ impl FederationObserver {
         .await
     }
 
+    /// Applies the migrations newer than `version`. A database an earlier v15
+    /// build left without the later v15 objects gets v15 again, which skips
+    /// its applied part and keeps the activity repair progress.
+    async fn apply_core_migrations(&self, version: Option<usize>) -> anyhow::Result<()> {
+        let reapply_activity_schema =
+            version == Some(ACTIVITY_SCHEMA_VERSION) && !self.has_activity_schema().await?;
+        for (index, sql) in CORE_MIGRATIONS.iter().enumerate() {
+            if version.is_none_or(|schema_version| index > schema_version)
+                || (reapply_activity_schema && index == ACTIVITY_SCHEMA_VERSION)
+            {
+                let mut conn = self.connection().await?;
+                let transaction = conn.transaction().await?;
+                transaction
+                    .batch_execute(
+                        "SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '30s'",
+                    )
+                    .await?;
+                info!("Applying core schema v{index}");
+                transaction.batch_execute(sql).await?;
+                transaction.commit().await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn setup_schema(&self) -> anyhow::Result<()> {
         self.connection()
             .await?
@@ -1012,24 +1037,7 @@ impl FederationObserver {
             );
         }
 
-        let reapply_activity_schema = maybe_schema_version == Some(ACTIVITY_SCHEMA_VERSION)
-            && !self.has_activity_schema().await?;
-        for (index, sql) in CORE_MIGRATIONS.iter().enumerate() {
-            if maybe_schema_version.is_none_or(|schema_version| index > schema_version)
-                || (reapply_activity_schema && index == ACTIVITY_SCHEMA_VERSION)
-            {
-                let mut conn = self.connection().await?;
-                let transaction = conn.transaction().await?;
-                transaction
-                    .batch_execute(
-                        "SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '30s'",
-                    )
-                    .await?;
-                info!("Applying core schema v{index}");
-                transaction.batch_execute(sql).await?;
-                transaction.commit().await?;
-            }
-        }
+        self.apply_core_migrations(maybe_schema_version).await?;
 
         if query_value::<i64>(
             &self.connection().await?,
@@ -2208,15 +2216,7 @@ impl FederationObserver {
             .context("Custody day out of range")?;
         let federations = self.list_federations().await?;
         let mut metas = self.meta_observations(None).await?;
-        let snapshots = self.asset_snapshots(None).await?;
-        let kinds = std::iter::once("wallet".to_owned())
-            .chain(
-                self.modules
-                    .modules()
-                    .filter(|module| module.reports_assets())
-                    .map(|module| module.kind().to_string()),
-            )
-            .collect::<Vec<_>>();
+        let kinds = ["wallet".to_owned()];
 
         let mut connection = self.connection().await?;
         let transaction = connection
@@ -2245,20 +2245,62 @@ impl FederationObserver {
             .iter()
             .map(|federation| {
                 let id = federation.federation_id;
-                Ok(custody::CustodySource {
-                    balance: self.combined_assets(federation, &legacy, &snapshots)?,
+                custody::CustodySource {
+                    balance: self.ledger_balance(federation, &legacy),
                     expiry: expiry_timestamp(metas.remove(&id).as_ref(), federation),
                     flows: flows.remove(&id).unwrap_or_default(),
                     active_days: active_days.remove(&id).unwrap_or_default(),
-                })
+                }
             })
-            .collect::<anyhow::Result<Vec<_>>>()?;
+            .collect::<Vec<_>>();
         let estimates = custody::estimate(&sources, first..=last)?;
+        if estimates.inconsistent > 0 {
+            let examples = estimates
+                .examples
+                .iter()
+                .map(|example| {
+                    format!(
+                        "{} on {}: {} msat",
+                        federations[example.source].federation_id, example.day, example.msats
+                    )
+                })
+                .collect::<Vec<_>>();
+            warn!(
+                count = estimates.inconsistent,
+                ?examples,
+                "Custody rollback went below zero; those federations count as unknown on those days"
+            );
+        }
         let transaction = connection.transaction().await?;
-        custody::store(&transaction, first..=last, &estimates).await?;
+        custody::store(&transaction, first..=last, &estimates.days).await?;
         transaction.commit().await?;
-        debug!(days = estimates.len(), "Estimated custody history");
+        debug!(days = estimates.days.len(), "Estimated custody history");
         Ok(())
+    }
+
+    /// The wallet balance from Observer's own ledger, which the flows can roll
+    /// back. A module that reports a live balance polls it on its own, with no
+    /// cutoff shared with the ledger, so that federation's past balance is
+    /// unknown.
+    fn ledger_balance(
+        &self,
+        federation: &Federation,
+        legacy: &HashMap<FederationId, Amount>,
+    ) -> Option<Amount> {
+        let live = self
+            .modules
+            .modules()
+            .filter(|module| module.reports_assets())
+            .any(|module| {
+                crate::util::module_instance_id(&federation.config, &module.kind().to_string())
+                    .is_some()
+            });
+        (!live).then(|| {
+            legacy
+                .get(&federation.federation_id)
+                .copied()
+                .unwrap_or(Amount::ZERO)
+        })
     }
 
     /// Asset-only read: the list's grouping without activity, ratings or

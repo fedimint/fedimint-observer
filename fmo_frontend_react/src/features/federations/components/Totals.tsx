@@ -9,7 +9,7 @@ import type { useTotals } from '../hooks/useTotals';
 import { activeAssetsStat } from '../lib/activeAssets';
 import { PUBLIC_FEDERATION_SCOPE } from '../lib/federationList';
 import { CUSTODY_HISTORY_ID } from '../../activity/view';
-import { transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
+import { sampledCustody, transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
 import { CustodyTrend } from './CustodyTrend';
 import { SummaryInfo, SummaryNote, type SummaryDetail, type SummaryDisclosure } from './SummaryInfo';
 import { SummaryTrend } from './SummaryTrend';
@@ -185,7 +185,7 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
   const custodySeries = weeklySnapshots(totals?.custody_history, lastDay);
   const publicTrend = custodySeries.map((snapshot) => snapshot?.observed_federations ?? null);
   const publicChange = weeklyChange(publicTrend, 'count');
-  const custodyChange = weeklyChange(custodySeries.map((snapshot) => snapshot?.unknown === 0 ? snapshot.assets : null));
+  const custodyChange = weeklyChange(custodySeries.map(sampledCustody));
   const hasCustodyHistory = Boolean(totals?.custody_history?.length);
   const estimatedCustody = custodySeries.some((snapshot) => snapshot?.estimated);
   const custodyHistory = `/activity#${CUSTODY_HISTORY_ID}`;
@@ -205,10 +205,10 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
     label: 'About the custodied amount',
     align: 'end',
     content: estimatedCustody
-      ? <>{assets.title} Days this Observer did not sample are estimated from peg-ins and peg-outs.</>
+      ? <>{assets.title} Days this Observer did not sample are estimated from peg-ins and peg-outs and shown as hollow points.</>
       : assets.title,
   };
-  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'The line shows the BTC balance at the end of each of the last seven completed UTC days when all active public federations reported.');
+  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out.');
   const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyCounts), 'The line shows the rolling seven-day count.');
   const lifetimeNote = changeDetail(`${id}-lifetime`, 'Lifetime transactions', weeklyChange(lifetimeCounts), 'The line follows the last seven completed UTC days.');
 

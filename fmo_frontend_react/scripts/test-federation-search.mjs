@@ -78,8 +78,14 @@ test('activeAssetsStat never shows unknown balances as zero', () => {
   assert.equal(activeAssetsStat(base).kind, 'unavailable');
   assert.deepEqual(
     activeAssetsStat({ ...base, active_assets: 0, active_assets_unknown: 0, active_assets_reporting: 1 }),
-    { kind: 'held', msat: 0, title: 'Bitcoin held by active public federations listed on this Observer.', coverage: null },
+    {
+      kind: 'held',
+      msat: 0,
+      title: 'The sum of the balances available for the active public federations listed on this Observer. Offline and shut-down federations are left out.',
+      coverage: '1 active federation',
+    },
   );
+  assert.equal(activeAssetsStat({ ...base, active_assets: 5, active_assets_unknown: 0 }).coverage, null);
 });
 
 test('activeAssetsStat shows partial coverage next to the subtotal', () => {

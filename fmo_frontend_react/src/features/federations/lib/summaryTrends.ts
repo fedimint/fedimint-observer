@@ -61,6 +61,11 @@ export function weeklySnapshots(history: CustodySnapshot[] = [], today = new Dat
   });
 }
 
+/** A sampled day on which every active public federation reported; estimates and partial days give `null` */
+export function sampledCustody(snapshot: CustodySnapshot | undefined) {
+  return snapshot && !snapshot.estimated && snapshot.unknown === 0 ? snapshot.assets : null;
+}
+
 export function weeklyChange(values: (number | null)[], unit: 'count' | 'percent' = 'percent') {
   const before = values[0];
   const after = values.at(-1);

@@ -148,12 +148,12 @@ export function Activity() {
   const { loading, reload } = result;
   const pending = data?.pending_federations ?? 0;
   const location = useLocation();
-  const settled = Boolean(totals.data) && (data !== null || result.failed);
+  const custodySettled = Boolean(totals.data) || totals.failed;
 
   useEffect(() => {
-    if (!settled || location.hash !== `#${CUSTODY_HISTORY_ID}`) return;
+    if (!custodySettled || location.hash !== `#${CUSTODY_HISTORY_ID}`) return;
     document.getElementById(CUSTODY_HISTORY_ID)?.scrollIntoView({ block: 'start' });
-  }, [settled, location.key, location.hash]);
+  }, [custodySettled, location.key, location.hash]);
 
   useEffect(() => {
     if (!pending || loading) return;
@@ -194,7 +194,12 @@ export function Activity() {
             </>
           )}
         </Panel>
-        {totals.data?.custody_history && <CustodyChart snapshots={totals.data.custody_history} />}
+        <CustodyChart
+          snapshots={totals.data?.custody_history}
+          loading={totals.loading}
+          error={totals.failed ? totals.error : null}
+          onRetry={totals.reload}
+        />
       </div>
     </>
   );
