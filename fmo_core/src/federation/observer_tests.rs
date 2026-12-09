@@ -655,8 +655,6 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     assert_eq!(stalled.active_federations, Some(1));
     assert_eq!(stalled.offline_federations, Some(1));
     assert!(stalled.activity_pending);
-    assert_eq!(stalled.today_tx_count, Some(100));
-    assert_eq!(stalled.today_tx_volume, Some(Amount::from_msats(100_000)));
     assert_eq!(stalled.recent_activity.len(), 14);
     assert_eq!(stalled.recent_activity[0].num_transactions, 1);
     assert_eq!(stalled.recent_activity[1].num_transactions, 0);
@@ -964,7 +962,12 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
     let only = Some(alpha_id);
     assert_eq!(observer.federations(only).await?.len(), 1);
     assert_eq!(observer.get_guardian_health_summary(only).await?.len(), 1);
-    assert_eq!(observer.federation_assets(only).await?.len(), 1);
+    assert_eq!(
+        super::wallet_assets(&observer.connection().await?, only)
+            .await?
+            .len(),
+        1
+    );
     assert_eq!(observer.federations_activity(7, only).await?.len(), 1);
     assert_eq!(observer.federation_ratings(only).await?.len(), 1);
 
@@ -1193,7 +1196,7 @@ async fn postgres_a_negative_ledger_balance_is_unknown_without_failing_the_other
     drop(connection);
     let observer = endpoint_test_observer(pool).await?;
 
-    let legacy = observer.federation_assets(None).await?;
+    let legacy = super::wallet_assets(&observer.connection().await?, None).await?;
     assert_eq!(
         legacy,
         std::collections::HashMap::from([

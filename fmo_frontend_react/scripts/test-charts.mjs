@@ -22,8 +22,6 @@ test('header compares rolling weeks of completed UTC days', () => {
   const totals = {
     tx_count: 200,
     tx_volume: 500_000,
-    today_tx_count: 10,
-    today_tx_volume: 13_000,
     activity_today: '2026-12-07',
     recent_activity: Array.from({ length: 14 }, (_, i) => ({ num_transactions: i + 1, amount_transferred: (i + 1) * 1000 })),
   };

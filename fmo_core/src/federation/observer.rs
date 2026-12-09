@@ -1381,14 +1381,6 @@ impl FederationObserver {
             .collect())
     }
 
-    #[cfg(test)]
-    async fn federation_assets(
-        &self,
-        only: Option<FederationId>,
-    ) -> anyhow::Result<HashMap<FederationId, Option<Amount>>> {
-        wallet_assets(&self.connection().await?, only).await
-    }
-
     pub async fn get_federation(
         &self,
         federation_id: FederationId,
@@ -2080,22 +2072,21 @@ impl FederationObserver {
             &[],
         )
         .await?;
-        let mut recent = query::<DailyActivity>(
+        let recent = query::<DailyActivity>(
             &transaction,
             "WITH activity AS (
                 SELECT day, SUM(tx_count)::bigint AS tx_count, SUM(volume_msat)::bigint AS volume_msat
                 FROM federation_daily_activity
-                WHERE day BETWEEN $1::date - $2::integer AND $1::date
+                WHERE day BETWEEN $1::date - $2::integer AND $1::date - 1
                 GROUP BY day
              )
              SELECT COALESCE(tx_count, 0) AS tx_count, COALESCE(volume_msat, 0) AS volume_msat
-             FROM generate_series(0, $2::integer) AS days(ago)
+             FROM generate_series(1, $2::integer) AS days(ago)
              LEFT JOIN activity ON day = $1::date - ago
              ORDER BY ago DESC",
             &[&today, &COMPARISON_DAYS],
         )
         .await?;
-        let today_activity = recent.pop();
         let first_month = today
             .with_day(1)
             .and_then(|month| month.checked_sub_months(Months::new(RECENT_MONTHS.unsigned_abs())))
@@ -2150,8 +2141,6 @@ impl FederationObserver {
             active_assets_unknown: assets.map(|assets| assets.unknown),
             active_assets_reporting: assets.map(|assets| assets.reporting),
             recent_activity: recent.into_iter().map(activity).collect(),
-            today_tx_count: today_activity.as_ref().map(|day| day.tx_count as u64),
-            today_tx_volume: today_activity.map(|day| Amount::from_msats(day.volume_msat as u64)),
             activity_today: Some(today),
             recent_months: months.into_iter().map(activity).collect(),
             activity_pending: totals.activity_pending,

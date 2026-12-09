@@ -7,7 +7,7 @@ const RECENT_MONTHS = 12;
 export interface TransactionSample {
   day: Date;
   count: number;
-  volume: number | null;
+  volume: number;
 }
 
 function sumActivity(days: FederationActivity[]) {

@@ -65,7 +65,6 @@ Monitoring statistics cover only the public federations listed by the current Ob
   describing coverage.
   `recent_activity` covers the 14 completed UTC days before `activity_today`:
   dense, oldest first, with a zero entry for a day without activity.
-  `today_tx_count` and `today_tx_volume` cover that unfinished UTC day.
   `recent_months` covers the 12 completed UTC months before the month of
   `activity_today`: dense, oldest first, with a zero entry for a month without
   activity. Both leave out transactions that have no date yet; the lifetime

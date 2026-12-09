@@ -82,29 +82,29 @@ function changeDetail(id: string, name: string, change: number, description: str
   };
 }
 
+function sampleActivity(sample: TransactionSample) {
+  return `${formatNumber(sample.count)} ${sample.count === 1 ? 'transaction' : 'transactions'} · ${formatBitcoinAmount(sample.volume)} volume`;
+}
+
 function monthSampleDetail(id: string, sample: TransactionSample): SummaryDetail {
   const month = `${formatUtcDate(sample.day, longMonth)} (UTC)`;
-  const count = `${formatNumber(sample.count)} ${sample.count === 1 ? 'transaction' : 'transactions'}`;
-  const volume = sample.volume == null ? null : formatBitcoinAmount(sample.volume);
   return {
     id,
     label: `Monthly transactions, ${month}`,
     trigger: <span aria-hidden="true" className="pointer-events-none size-full rounded-sm bg-ink/5 opacity-0 group-hover/point:opacity-100 group-focus-visible/point:opacity-100 group-aria-expanded/point:opacity-100" />,
     triggerClassName: 'group/point flex size-full cursor-default items-center justify-center rounded-sm focus-visible:outline-offset-[-2px]',
-    content: <><strong className="text-ink">{month}</strong><br />{count}{volume && <> · {volume} volume</>}</>,
+    content: <><strong className="text-ink">{month}</strong><br />{sampleActivity(sample)}</>,
   };
 }
 
-function transactionSampleDetail(id: string, label: string, period: 'Week ending' | 'Through', sample: TransactionSample): SummaryDetail {
-  const date = `${period} ${formatUtcDate(sample.day)} (UTC)`;
-  const count = `${formatNumber(sample.count)} ${sample.count === 1 ? 'transaction' : 'transactions'}`;
-  const volume = sample.volume == null ? null : formatBitcoinAmount(sample.volume);
+function weekSampleDetail(id: string, sample: TransactionSample): SummaryDetail {
+  const date = `Week ending ${formatUtcDate(sample.day)} (UTC)`;
   return {
     id,
-    label: `${label}, ${date}`,
+    label: `Weekly transactions, ${date}`,
     trigger: <span aria-hidden="true" className="pointer-events-none h-full w-px bg-accent opacity-0 group-hover/point:opacity-60 group-focus-visible/point:opacity-60 group-aria-expanded/point:opacity-60" />,
     triggerClassName: 'group/point flex size-full cursor-default items-center justify-center rounded-sm focus-visible:outline-offset-[-2px]',
-    content: <><strong className="text-ink">{date}</strong><br />{count}{volume && <> · {volume} volume</>}</>,
+    content: <><strong className="text-ink">{date}</strong><br />{sampleActivity(sample)}</>,
   };
 }
 
@@ -191,7 +191,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
   const today = new Date();
   const { weekly, weeklyTrend } = transactionSummary(totals, today);
   const weeklyCounts = weeklyTrend.map((sample) => sample.count);
-  const weeklyPoints = weeklyTrend.map((sample, index) => transactionSampleDetail(`${id}-week-${index}`, 'Weekly transactions', 'Week ending', sample));
+  const weeklyPoints = weeklyTrend.map((sample, index) => weekSampleDetail(`${id}-week-${index}`, sample));
   const lastDay = new Date(today);
   lastDay.setUTCDate(today.getUTCDate() - 1);
   const firstDay = new Date(lastDay);

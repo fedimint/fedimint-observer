@@ -12,8 +12,6 @@ export interface FedimintTotals {
   active_assets_reporting?: number | null;
   /** One entry per completed UTC day, oldest first; zero on a day without activity */
   recent_activity?: FederationActivity[];
-  today_tx_count?: number | null;
-  today_tx_volume?: number | null;
   activity_today?: string | null;
   /** The 12 completed UTC months before activity_today's month, oldest first; zero in a month without activity */
   recent_months?: FederationActivity[];

@@ -26,10 +26,6 @@ pub struct FedimintTotals {
     /// entry per day, oldest first, zero on a day without activity.
     #[serde(default)]
     pub recent_activity: Vec<FederationActivity>,
-    /// Transactions dated to the current, unfinished UTC day.
-    pub today_tx_count: Option<u64>,
-    /// Volume dated to that same UTC day.
-    pub today_tx_volume: Option<Amount>,
     /// UTC date of the unfinished day excluded from `recent_activity`.
     pub activity_today: Option<NaiveDate>,
     /// Transaction activity in the 12 completed UTC months before the month
