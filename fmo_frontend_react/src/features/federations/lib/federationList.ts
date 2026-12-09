@@ -1,5 +1,7 @@
 import { formatUtcDateRange, formatUtcDateTime } from '../../../utils/time.ts';
 
+export const PUBLIC_FEDERATION_SCOPE = 'Statistics cover only public federations listed on this Observer.';
+
 /** Trims and strips a fedimint: URL scheme */
 export function normalizeSearchInput(input: string): string {
   return input.trim().replace(/^(fedimint|web\+fedimint):\/\//i, '').replace(/^(fedimint|web\+fedimint):/i, '');
