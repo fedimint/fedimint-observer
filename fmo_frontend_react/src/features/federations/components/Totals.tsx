@@ -9,8 +9,9 @@ import type { useTotals } from '../hooks/useTotals';
 import { activeAssetsStat } from '../lib/activeAssets';
 import { PUBLIC_FEDERATION_SCOPE } from '../lib/federationList';
 import { CUSTODY_HISTORY_ID } from '../../activity/view';
-import { sampledCustody, transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
+import { monthlySummary, sampledCustody, transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
 import { CustodyTrend } from './CustodyTrend';
+import { SummaryBars } from './SummaryBars';
 import { SummaryInfo, SummaryNote, type SummaryDetail, type SummaryDisclosure } from './SummaryInfo';
 import { SummaryTrend } from './SummaryTrend';
 
@@ -18,6 +19,9 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFra
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const valueClass = 'font-semibold leading-tight tracking-tight text-ink tabular';
 const shortDay = { month: 'short', day: 'numeric' } as const;
+const shortMonth = { month: 'short', year: 'numeric' } as const;
+const longMonth = { month: 'long', year: 'numeric' } as const;
+const lastSevenDays = { heading: 'Last 7 days', span: 'over the last seven days' };
 
 export interface FederationGroupCounts {
   active: number | null;
@@ -70,7 +74,7 @@ function FederationRing({ active, offline, total }: NonNullable<ReturnType<typeo
   );
 }
 
-function changeDetail(id: string, name: string, change: number, description: string, unit: 'count' | 'percent' = 'percent'): SummaryDetail | null {
+function changeDetail(id: string, name: string, change: number, description: string, unit: 'count' | 'percent' = 'percent', period = lastSevenDays): SummaryDetail | null {
   if (change === 0) return null;
   const up = change > 0;
   const absolute = Math.abs(change);
@@ -82,10 +86,23 @@ function changeDetail(id: string, name: string, change: number, description: str
   return {
     id,
     align: 'end',
-    label: `${name} ${direction} by ${changeText} over the last seven days`,
+    label: `${name} ${direction} by ${changeText} ${period.span}`,
     trigger: <span aria-hidden="true">{up ? '▲' : '▼'} {tiny ? '<' : ''}{magnitude}</span>,
     triggerClassName: `inline-flex items-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-xs font-medium tabular sm:px-2 ${colors}`,
-    content: <><strong className="text-ink">Last 7 days.</strong> {name} {direction} by {changeText}. {description}</>,
+    content: <><strong className="text-ink">{period.heading}.</strong> {name} {direction} by {changeText}. {description}</>,
+  };
+}
+
+function monthSampleDetail(id: string, sample: TransactionSample): SummaryDetail {
+  const month = `${formatUtcDate(sample.day, longMonth)} (UTC)`;
+  const count = `${formatNumber(sample.count)} ${sample.count === 1 ? 'transaction' : 'transactions'}`;
+  const volume = sample.volume == null ? null : formatBitcoinAmount(sample.volume);
+  return {
+    id,
+    label: `Monthly transactions, ${month}`,
+    trigger: <span aria-hidden="true" className="pointer-events-none size-full rounded-sm bg-ink/5 opacity-0 group-hover/point:opacity-100 group-focus-visible/point:opacity-100 group-aria-expanded/point:opacity-100" />,
+    triggerClassName: 'group/point flex size-full cursor-default items-center justify-center rounded-sm focus-visible:outline-offset-[-2px]',
+    content: <><strong className="text-ink">{month}</strong><br />{count}{volume && <> · {volume} volume</>}</>,
   };
 }
 
@@ -111,17 +128,20 @@ interface TransactionTotalProps {
   days: Date[];
   points: SummaryDetail[];
   detail: SummaryDetail | null;
+  caption?: string;
+  bars?: boolean;
   pending?: boolean;
   disclosure: SummaryDisclosure;
 }
 
-function TransactionTotal({ className, label, activity, loading, trend, days, points, detail, pending, disclosure }: TransactionTotalProps) {
+function TransactionTotal({ className, label, activity, loading, trend, days, points, detail, caption, bars = false, pending, disclosure }: TransactionTotalProps) {
   const last = points.length - 1;
-  const columns = last > 0 ? `1fr repeat(${last - 1}, 2fr) 1fr` : '1fr';
-  const edgeAligned = points.map((point, index) => ({
+  const columns = bars ? `repeat(${points.length}, 1fr)` : last > 0 ? `1fr repeat(${last - 1}, 2fr) 1fr` : '1fr';
+  const targets = bars ? points : points.map((point, index) => ({
     ...point,
     triggerClassName: point.triggerClassName?.replace('justify-center', index === 0 ? 'justify-start' : index === last ? 'justify-end' : 'justify-center'),
   }));
+  const dayFormat = bars ? shortMonth : shortDay;
   return (
     <div className={`relative flex min-w-0 flex-col px-4 pt-3 pb-3 sm:px-6 lg:pt-4 ${className}`}>
       <dt className="text-xs font-medium text-ink-2 sm:text-sm">{label}</dt>
@@ -132,18 +152,25 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
         {activity && <>{formatBitcoinAmount(activity.amount_transferred)} <span className="text-xs text-ink-3">volume</span></>}
       </dd>
       {pending && <dd className="mt-1 text-xs text-warn-ink">Partial data</dd>}
-      {detail && <dd className="mt-0.5 lg:mt-1.5"><SummaryInfo detail={detail} disclosure={disclosure} /></dd>}
+      {detail && (
+        <dd className="mt-0.5 flex items-center gap-1.5 lg:mt-1.5">
+          <SummaryInfo detail={detail} disclosure={disclosure} />
+          {caption && <span className="text-xs text-ink-3">{caption}</span>}
+        </dd>
+      )}
       {trend.some((count) => count > 0) && (
         <dd className="mt-auto pt-1.5">
           <div role="group" aria-label={`${label} trend`} className="relative mx-1 h-12 lg:h-14">
-            <SummaryTrend
-              className="pointer-events-none absolute inset-0 block"
-              values={trend}
-              accent
-              markers={{ values: trend, render: () => <span className="block size-1.5 rounded-full bg-accent ring-2 ring-surface" /> }}
-            />
+            {bars ? <SummaryBars className="pointer-events-none absolute inset-0" values={trend} /> : (
+              <SummaryTrend
+                className="pointer-events-none absolute inset-0 block"
+                values={trend}
+                accent
+                markers={{ values: trend, render: () => <span className="block size-1.5 rounded-full bg-accent ring-2 ring-surface" /> }}
+              />
+            )}
             <div className="absolute inset-0 grid" style={{ gridTemplateColumns: columns }}>
-              {edgeAligned.map((point) => (
+              {targets.map((point) => (
                 <div key={point.id}>
                   <SummaryInfo detail={point} disclosure={disclosure} fillArea />
                 </div>
@@ -152,8 +179,8 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
           </div>
           {days.length > 0 && (
             <span className="flex justify-between gap-2 border-t border-line pt-1 text-xs text-ink-3 tabular">
-              <span>{formatUtcDate(days[0], shortDay)}</span>
-              <span>{formatUtcDate(days[days.length - 1], shortDay)} UTC</span>
+              <span>{formatUtcDate(days[0], dayFormat)}</span>
+              <span>{formatUtcDate(days[days.length - 1], dayFormat)} UTC</span>
             </span>
           )}
         </dd>
@@ -208,6 +235,22 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
   };
   const custodyNote = changeDetail(`${id}-balance`, 'The observed subtotal', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out. The active federations can differ between the two days, so one going offline or returning moves this too.');
   const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyCounts), 'The line shows the rolling seven-day count.');
+  const months = monthlySummary(totals, today);
+  const monthCounts = months.map((sample) => sample.count);
+  const monthPoints = months.map((sample, index) => monthSampleDetail(`${id}-month-${index}`, sample));
+  const [previousMonth, lastMonth] = months.slice(-2).map((sample) => sample.day);
+  const monthNote = lastMonth && changeDetail(
+    `${id}-monthly`,
+    'Monthly transactions',
+    weeklyChange(monthCounts.slice(-2)),
+    'The bars show each of the last 12 completed UTC months.',
+    'percent',
+    {
+      heading: `${formatUtcDate(lastMonth, longMonth)} vs ${formatUtcDate(previousMonth, longMonth)}`,
+      span: `in ${formatUtcDate(lastMonth, longMonth)} compared with ${formatUtcDate(previousMonth, longMonth)}`,
+    },
+  );
+  const monthCaption = lastMonth && `${formatUtcDate(lastMonth, { month: 'short' })} vs ${formatUtcDate(previousMonth, { month: 'short' })}`;
 
   return (
     <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[auto_1.5fr_1fr_1fr]">
@@ -288,13 +331,15 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
         label="Lifetime Transactions"
         activity={totals ? { num_transactions: totals.tx_count, amount_transferred: totals.tx_volume } : null}
         loading={loadingTotals}
-        trend={[]}
-        days={[]}
-        points={[]}
-        detail={null}
+        trend={monthCounts}
+        days={months.map((sample) => sample.day)}
+        points={monthPoints}
+        detail={monthNote}
+        caption={monthCaption}
+        bars
         disclosure={disclosure}
       />
-      <SummaryNote label="Transaction details" details={[weeklyNote, ...weeklyPoints]} disclosure={disclosure} />
+      <SummaryNote label="Transaction details" details={[weeklyNote, monthNote, ...weeklyPoints, ...monthPoints]} disclosure={disclosure} />
     </dl>
   );
 }

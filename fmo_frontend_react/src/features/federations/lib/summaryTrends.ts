@@ -2,6 +2,7 @@ import type { CustodySnapshot, FederationActivity, FedimintTotals } from '../../
 
 export const WEEK_DAYS = 7;
 const COMPARISON_DAYS = 2 * WEEK_DAYS;
+const RECENT_MONTHS = 12;
 
 export interface TransactionSample {
   day: Date;
@@ -16,6 +17,23 @@ function sumActivity(days: FederationActivity[]) {
   }), { num_transactions: 0, amount_transferred: 0 });
 }
 
+function unfinishedDay(totals: FedimintTotals, today: Date) {
+  const reportedDay = totals.activity_today ? new Date(totals.activity_today) : today;
+  return Number.isNaN(reportedDay.getTime()) ? today : reportedDay;
+}
+
+/** Each completed UTC month before the unfinished day's month, dated to its first day */
+export function monthlySummary(totals: FedimintTotals | null, today = new Date()): TransactionSample[] {
+  if (totals?.recent_months?.length !== RECENT_MONTHS || totals.activity_pending) return [];
+
+  const current = unfinishedDay(totals, today);
+  return totals.recent_months.map((activity, index) => ({
+    day: new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - RECENT_MONTHS + index, 1)),
+    count: activity.num_transactions,
+    volume: activity.amount_transferred,
+  }));
+}
+
 export function transactionSummary(totals: FedimintTotals | null, today = new Date()) {
   if (totals?.recent_activity?.length !== COMPARISON_DAYS) return { weekly: null, weeklyTrend: [] };
 
@@ -24,10 +42,9 @@ export function transactionSummary(totals: FedimintTotals | null, today = new Da
   const weekly = sumActivity(lastWeek);
   if (totals.activity_pending) return { weekly, weeklyTrend: [] };
 
-  const reportedDay = totals.activity_today ? new Date(totals.activity_today) : today;
-  const unfinishedDay = Number.isNaN(reportedDay.getTime()) ? today : reportedDay;
+  const current = unfinishedDay(totals, today);
   const sampleDay = (index: number) => {
-    const day = new Date(unfinishedDay);
+    const day = new Date(current);
     day.setUTCDate(day.getUTCDate() - WEEK_DAYS - 1 + index);
     return day;
   };

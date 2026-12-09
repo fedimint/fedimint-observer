@@ -28,6 +28,12 @@ pub struct FedimintTotals {
     pub today_tx_volume: Option<Amount>,
     /// UTC date of the unfinished day excluded from `recent_activity`.
     pub activity_today: Option<NaiveDate>,
+    /// Transaction activity in the 12 completed UTC months before the month
+    /// of `activity_today`: one entry per month, oldest first, zero in a
+    /// month without activity. Like `recent_activity`, it leaves out
+    /// transactions without a date yet.
+    #[serde(default)]
+    pub recent_months: Vec<FederationActivity>,
     /// Some daily activity is being rebuilt.
     #[serde(default)]
     pub activity_pending: bool,

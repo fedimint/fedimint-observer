@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use deadpool_postgres::{GenericClient, Transaction};
 use fedimint_connectors::ConnectorRegistry;
 use fedimint_core::config::{ClientConfig, FederationId};
@@ -53,6 +53,7 @@ const POLLED_CUSTODY_KINDS: &[&str] = &["walletv2"];
 /// Federations with a negative ledger balance named in one warning
 const MAX_INVALID_LEDGER_EXAMPLES: usize = 8;
 const COMPARISON_DAYS: i32 = 14;
+const RECENT_MONTHS: i32 = 12;
 const ACTIVITY_SCHEMA_VERSION: usize = 15;
 const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v0.sql"),
@@ -2079,7 +2080,7 @@ impl FederationObserver {
 
         let today = Utc::now().date_naive();
         let mut connection = self.connection().await?;
-        // The frontend subtracts daily activity from the lifetime counters.
+        // One snapshot, so the counters and the daily and monthly buckets agree.
         let transaction = connection
             .build_transaction()
             .isolation_level(IsolationLevel::RepeatableRead)
@@ -2115,6 +2116,26 @@ impl FederationObserver {
         )
         .await?;
         let today_activity = recent.pop();
+        let first_month = today
+            .with_day(1)
+            .and_then(|month| month.checked_sub_months(Months::new(RECENT_MONTHS.unsigned_abs())))
+            .context("Twelve months before the current one are a valid date")?;
+        let months = query::<DailyActivity>(
+            &transaction,
+            "WITH activity AS (
+                SELECT date_trunc('month', day::timestamp)::date AS month,
+                       SUM(tx_count)::bigint AS tx_count, SUM(volume_msat)::bigint AS volume_msat
+                FROM federation_daily_activity
+                WHERE day >= $1::date AND day < ($1::date + make_interval(months => $2::integer))::date
+                GROUP BY 1
+             )
+             SELECT COALESCE(tx_count, 0) AS tx_count, COALESCE(volume_msat, 0) AS volume_msat
+             FROM generate_series(0, $2::integer - 1) AS months(n)
+             LEFT JOIN activity ON month = ($1::date + make_interval(months => n))::date
+             ORDER BY n",
+            &[&first_month, &RECENT_MONTHS],
+        )
+        .await?;
         let custody = query::<DailyCustody>(
             &transaction,
             "SELECT day, assets_msat, reporting, unknown, observed_federations, estimated FROM observer_daily_custody
@@ -2133,6 +2154,10 @@ impl FederationObserver {
                     ))
                 },
             ));
+        let activity = |row: DailyActivity| FederationActivity {
+            num_transactions: row.tx_count as u64,
+            amount_transferred: Amount::from_msats(row.volume_msat as u64),
+        };
 
         Ok(FedimintTotals {
             federations: (totals.federations as u64) - offline_federations,
@@ -2142,16 +2167,11 @@ impl FederationObserver {
             active_assets: assets.and_then(|assets| assets.known_held()),
             active_assets_unknown: assets.map(|assets| assets.unknown),
             active_assets_reporting: assets.map(|assets| assets.reporting),
-            recent_activity: recent
-                .into_iter()
-                .map(|row| FederationActivity {
-                    num_transactions: row.tx_count as u64,
-                    amount_transferred: Amount::from_msats(row.volume_msat as u64),
-                })
-                .collect(),
+            recent_activity: recent.into_iter().map(activity).collect(),
             today_tx_count: today_activity.as_ref().map(|day| day.tx_count as u64),
             today_tx_volume: today_activity.map(|day| Amount::from_msats(day.volume_msat as u64)),
             activity_today: Some(today),
+            recent_months: months.into_iter().map(activity).collect(),
             activity_pending: totals.activity_pending,
             custody_history: custody
                 .into_iter()

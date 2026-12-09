@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chartSegments } from '../src/utils/chartSegments.ts';
-import { sampledCustody, transactionSummary, weeklyChange, weeklySnapshots } from '../src/features/federations/lib/summaryTrends.ts';
+import { monthlySummary, sampledCustody, transactionSummary, weeklyChange, weeklySnapshots } from '../src/features/federations/lib/summaryTrends.ts';
 
 test('availability lines preserve gaps and isolated observations', () => {
   assert.deepEqual(chartSegments([null, 100, 50, null, 0, null, 75]), [
@@ -39,6 +39,23 @@ test('header compares rolling weeks of completed UTC days', () => {
   const older = transactionSummary({ ...totals, activity_today: undefined }, nextDay);
   assert.equal(older.weeklyTrend.at(-1).day.toISOString().slice(0, 10), '2026-12-07');
   assert.deepEqual(transactionSummary({ ...totals, activity_pending: true }), { weekly, weeklyTrend: [] });
+});
+
+test('lifetime bars date each completed UTC month before the reported day', () => {
+  const recent_months = Array.from({ length: 12 }, (_, i) => ({ num_transactions: (i + 1) * 10, amount_transferred: (i + 1) * 1000 }));
+  const totals = { tx_count: 1_000, tx_volume: 90_000, activity_today: '2027-01-01', recent_months };
+  const months = monthlySummary(totals, new Date('2026-12-31T23:59:00Z'));
+  assert.deepEqual(months.map((sample) => sample.day.toISOString().slice(0, 10)), [
+    '2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01',
+    '2026-07-01', '2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01', '2026-12-01',
+  ]);
+  assert.deepEqual(months.at(-1), { day: new Date('2026-12-01T00:00:00Z'), count: 120, volume: 12_000 });
+  assert.equal(weeklyChange(months.slice(-2).map((sample) => sample.count)), 1 / 11);
+  const older = monthlySummary({ ...totals, activity_today: undefined }, new Date('2026-12-09T08:00:00Z'));
+  assert.equal(older[0].day.toISOString().slice(0, 10), '2025-12-01');
+  assert.deepEqual(monthlySummary({ ...totals, activity_pending: true }), []);
+  assert.deepEqual(monthlySummary({ ...totals, recent_months: recent_months.slice(1) }), []);
+  assert.deepEqual(monthlySummary({ tx_count: 1_000, tx_volume: 90_000 }), []);
 });
 
 test('snapshot changes need both days exactly a week apart', () => {

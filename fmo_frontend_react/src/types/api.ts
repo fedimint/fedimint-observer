@@ -13,6 +13,8 @@ export interface FedimintTotals {
   today_tx_count?: number | null;
   today_tx_volume?: number | null;
   activity_today?: string | null;
+  /** The 12 completed UTC months before activity_today's month, oldest first; zero in a month without activity */
+  recent_months?: FederationActivity[];
   activity_pending?: boolean;
   /** Oldest first; sparse: a day without a reportable balance has no entry */
   custody_history?: CustodySnapshot[];

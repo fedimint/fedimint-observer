@@ -678,6 +678,55 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_totals_report_each_of_the_last_twelve_completed_months() -> anyhow::Result<()> {
+    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let pool = crate::runtime::pool(&database, 1, false)?;
+    pool.get()
+        .await?
+        .batch_execute(
+            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_totals(tx_count BIGINT NOT NULL, tx_volume_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
+             CREATE TEMP TABLE federation_daily_activity(day DATE, tx_count BIGINT, volume_msat BIGINT);
+             CREATE TEMP TABLE observer_daily_custody(
+                 day DATE, assets_msat BIGINT, reporting BIGINT, unknown BIGINT, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false
+             );
+             INSERT INTO federation_daily_activity
+             SELECT month::date + offset_days, tx_count, volume_msat
+             FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC') AS current) AS bounds,
+             LATERAL (VALUES
+                 (current, 0, 1000, 100000),
+                 (current - interval '1 month', 0, 2, 200),
+                 (current, -1, 5, 500),
+                 (current - interval '12 months', 0, 3, 300),
+                 (current - interval '12 months', -1, 1000, 100000)
+             ) AS rows(month, offset_days, tx_count, volume_msat);",
+        )
+        .await?;
+    let observer = endpoint_test_observer(pool).await?;
+
+    let totals = observer
+        .totals_with(
+            &BTreeMap::new(),
+            async { Err(anyhow::anyhow!("No assets in this test")) },
+            Duration::from_millis(50),
+        )
+        .await?;
+    let months: Vec<_> = totals
+        .recent_months
+        .iter()
+        .map(|month| (month.num_transactions, month.amount_transferred.msats))
+        .collect();
+    let mut expected = vec![(0, 0); 12];
+    expected[0] = (3, 300);
+    expected[11] = (7, 700);
+    assert_eq!(months, expected);
+    Ok(())
+}
+
 fn summary_test_config(guardian_url: &str, name: Option<&str>) -> ClientConfig {
     let (_, mut config, peer_id, ..) = endpoint_test_config();
     config

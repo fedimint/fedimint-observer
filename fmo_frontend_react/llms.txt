@@ -64,6 +64,10 @@ Monitoring statistics cover only the public federations listed by the current Ob
   `recent_activity` covers the 14 completed UTC days before `activity_today`:
   dense, oldest first, with a zero entry for a day without activity.
   `today_tx_count` and `today_tx_volume` cover that unfinished UTC day.
+  `recent_months` covers the 12 completed UTC months before the month of
+  `activity_today`: dense, oldest first, with a zero entry for a month without
+  activity. Both leave out transactions that have no date yet; the lifetime
+  counters include them.
   `custody_history` contains daily snapshots for the current UTC day and the 90
   days before it, oldest first. It is sparse: a day without a reportable
   balance is omitted, not returned as zero or as an unknown entry. A sample is
