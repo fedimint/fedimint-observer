@@ -34,7 +34,7 @@ async fn store_source(
     id: &[u8],
     config: &ClientConfig,
 ) -> anyhow::Result<()> {
-    let name = config.global.meta.get("federation_name");
+    let name = storable_name(id, config);
     let guardians = i32::try_from(config.global.api_endpoints.len())?;
     connection
         .execute(
@@ -44,6 +44,21 @@ async fn store_source(
         )
         .await?;
     Ok(())
+}
+
+/// The config's name, unless PostgreSQL `TEXT` cannot hold it (a NUL byte):
+/// an optional label must not block the backfill that replicas wait for
+fn storable_name<'a>(id: &[u8], config: &'a ClientConfig) -> Option<&'a str> {
+    let name = config.global.meta.get("federation_name")?;
+    if name.contains('\0') {
+        tracing::warn!(
+            federation_id = %hex::encode(id),
+            name_bytes = name.len(),
+            "Federation name in the config contains a NUL byte; storing its Activity source without a name"
+        );
+        return None;
+    }
+    Some(name)
 }
 
 /// The migration creates the table before the worker fills it. Replicas may

@@ -6,7 +6,7 @@ import { useTheme } from '../../hooks/useTheme';
 import type { ActivityModule, ActivitySeries } from '../../types/api';
 import { formatNumber, MSATS_PER_BTC } from '../../utils/format';
 import { axisStyle, chartTheme, tooltipStyle } from '../reliability/lib/chartTheme';
-import { activityPeriods, bucketValue, type ActivityView } from './view';
+import { activityGrid, type ActivityView } from './view';
 
 const MODULES: Record<ActivityModule, { label: string; color: string }> = {
   mint: { label: 'Mint', color: '#2877CE' },
@@ -33,14 +33,7 @@ export function ActivityChart({ data, view }: { data: ActivitySeries; view: Acti
   const isVolume = view.measure === 'volume';
   const scale = isVolume ? MSATS_PER_BTC : 1;
   const format = isVolume ? formatVolume : formatNumber;
-  const periods = activityPeriods(data);
-  const values = new Map<string, number>();
-  const totals = new Map<ActivityModule, number>();
-  for (const bucket of data.buckets) {
-    const value = bucketValue(bucket, view);
-    values.set(`${bucket.bucket}/${bucket.module}`, value);
-    totals.set(bucket.module, (totals.get(bucket.module) ?? 0) + value);
-  }
+  const { periods, totals, series: moduleSeries } = activityGrid(data, view);
   const visible = (Object.keys(MODULES) as ActivityModule[]).filter((module) => (totals.get(module) ?? 0) > 0);
   const grandTotal = visible.reduce((sum, module) => sum + (totals.get(module) ?? 0), 0);
   if (grandTotal === 0) {
@@ -55,7 +48,7 @@ export function ActivityChart({ data, view }: { data: ActivitySeries; view: Acti
     stack: 'total',
     barMaxWidth: 76,
     itemStyle: { color: MODULES[module].color },
-    data: periods.map(({ key }) => (values.get(`${key}/${module}`) ?? 0) / scale),
+    data: moduleSeries(module).map((value) => value / scale),
     emphasis: { focus: 'series' },
   }));
   const option: EChartsOption = {

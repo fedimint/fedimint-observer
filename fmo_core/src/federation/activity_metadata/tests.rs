@@ -114,3 +114,74 @@ async fn postgres_activity_source_metadata_upgrades_and_registers() -> anyhow::R
     tx.rollback().await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_activity_source_backfill_omits_names_text_cannot_hold() -> anyhow::Result<()> {
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let mut connection = pool.get().await?;
+    let tx = connection.transaction().await?;
+    tx.batch_execute(
+        "CREATE SCHEMA activity_source_name_test;
+         SET LOCAL search_path TO activity_source_name_test;
+         CREATE TABLE federations(federation_id BYTEA PRIMARY KEY, config BYTEA NOT NULL);
+         CREATE TABLE federation_activity_sources(
+             federation_id BYTEA PRIMARY KEY REFERENCES federations,
+             config_name TEXT,
+             guardians INTEGER NOT NULL
+         );
+         CREATE TABLE federation_observations(
+             federation_id BYTEA NOT NULL REFERENCES federations,
+             kind TEXT NOT NULL,
+             data JSONB NOT NULL,
+             observed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+             PRIMARY KEY (federation_id, kind)
+         );",
+    )
+    .await?;
+    let (mut config, _) = signed_directory_with_name("Legacy mint");
+    config
+        .global
+        .meta
+        .insert("federation_name".to_owned(), "Nul\0mint".to_owned());
+    config
+        .global
+        .meta
+        .insert("welcome_message".to_owned(), "Hello".to_owned());
+    let stored = config.consensus_encode_to_vec();
+    let existing = vec![4_u8; 32];
+    tx.execute(
+        "INSERT INTO federations VALUES ($1, $2)",
+        &[&existing, &stored],
+    )
+    .await?;
+
+    assert!(backfill_batch(&tx, None, BACKFILL_BATCH_SIZE)
+        .await?
+        .is_some());
+    check_backfilled(&tx).await?;
+    let row = tx
+        .query_one(
+            "SELECT s.config_name, s.guardians, f.config
+             FROM federation_activity_sources s JOIN federations f USING (federation_id)
+             WHERE federation_id = $1",
+            &[&existing],
+        )
+        .await?;
+    assert_eq!(row.get::<_, Option<&str>>("config_name"), None);
+    assert_eq!(row.get::<_, i32>("guardians"), 4);
+    assert_eq!(row.get::<_, Vec<u8>>("config"), stored);
+
+    let new: FederationId = "cd".repeat(32).parse()?;
+    register(&tx, new, &config).await?;
+    let name: Option<String> = tx
+        .query_one(
+            "SELECT config_name FROM federation_activity_sources WHERE federation_id = $1",
+            &[&new.consensus_encode_to_vec()],
+        )
+        .await?
+        .get(0);
+    assert_eq!(name, None);
+    tx.rollback().await?;
+    Ok(())
+}

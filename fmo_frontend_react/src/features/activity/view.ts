@@ -1,4 +1,4 @@
-import type { ActivityBucket, ActivityInterval, ActivityScope, ActivitySeries } from '../../types/api';
+import type { ActivityBucket, ActivityInterval, ActivityModule, ActivityScope, ActivitySeries } from '../../types/api';
 
 const DAY_MS = 86_400_000;
 const DEFAULT_ACTIVITY_DAYS = 90;
@@ -126,4 +126,18 @@ export function activityPeriods({ from, to, interval }: Pick<ActivitySeries, 'fr
 export function bucketValue(bucket: ActivityBucket, { grain, measure }: Pick<ActivityView, 'grain' | 'measure'>) {
   if (grain === 'user') return measure === 'volume' ? bucket.user_volume_msat : bucket.user_count;
   return measure === 'volume' ? bucket.federation_volume_msat : bucket.federation_count;
+}
+
+/** Every UTC period of the range with each module's value, zero where the sparse response has no bucket */
+export function activityGrid(data: ActivitySeries, view: Pick<ActivityView, 'grain' | 'measure'>) {
+  const periods = activityPeriods(data);
+  const values = new Map<string, number>();
+  const totals = new Map<ActivityModule, number>();
+  for (const bucket of data.buckets) {
+    const value = bucketValue(bucket, view);
+    values.set(`${bucket.bucket}/${bucket.module}`, value);
+    totals.set(bucket.module, (totals.get(bucket.module) ?? 0) + value);
+  }
+  const series = (module: ActivityModule) => periods.map(({ key }) => values.get(`${key}/${module}`) ?? 0);
+  return { periods, totals, series };
 }
