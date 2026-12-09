@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use bitcoin::address::NetworkUnchecked;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use fedimint_core::config::FederationId;
 use fedimint_core::Amount;
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,52 @@ pub struct FederationRating {
 pub struct FederationActivity {
     pub num_transactions: u64,
     pub amount_transferred: Amount,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityInterval {
+    #[default]
+    Day,
+    Week,
+    Month,
+    Weekday,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityBucket {
+    /// UTC period start (YYYY-MM-DD), or ISO weekday (1–7) for `weekday`.
+    pub bucket: String,
+    pub module: String,
+    pub federation_count: u64,
+    pub federation_volume_msat: u64,
+    pub user_count: u64,
+    pub user_volume_msat: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FederationActivitySeries {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub interval: ActivityInterval,
+    pub federations: u64,
+    pub pending_federations: u64,
+    pub selected: Vec<ActivityFederation>,
+    pub buckets: Vec<ActivityBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityFederation {
+    pub id: FederationId,
+    pub name: Option<String>,
+    pub guardians: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityFederationPage {
+    pub federations: Vec<ActivityFederation>,
+    #[serde(flatten)]
+    pub page: ListPage,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

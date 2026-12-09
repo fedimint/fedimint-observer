@@ -66,6 +66,9 @@ migrate "$db" 13 13
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/seed_unix_time_upgrade.sql" >/dev/null
 migrate "$db" 14 14
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/unix_time_clock.sql" >/dev/null
+psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/seed_module_activity_upgrade.sql" >/dev/null
+migrate "$db" 15 15
+psql -X -q -v ON_ERROR_STOP=1 -1 -d "$db" -f "$root/fmo_core/tests/module_activity.sql" >/dev/null
 createdb "$fresh_db"
 migrate "$fresh_db" 0
 psql -X -q -v ON_ERROR_STOP=1 -1 -d "$fresh_db" -f "$root/fmo_core/tests/session_time_repair.sql" >/dev/null

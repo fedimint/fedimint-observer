@@ -33,7 +33,7 @@ just run
 
 1. Take a database backup and verify a restore in an isolated database.
 2. Stop the existing collector and start the updated one. It applies the core
-   schema (currently v13) and the module migrations. Populated databases upgrade
+   schema (currently v15) and the module migrations. Populated databases upgrade
    from core v11 or newer; older ones need the previous release's migrations
    first. Each collector that takes the worker lease claims a new guardian-route
    write epoch, and PostgreSQL rejects route writes from the previous collector
@@ -43,7 +43,13 @@ just run
    regular builds: plan a maintenance window on a large database. Some module
    migrations reset only their own projector cursor to backfill from stored
    sessions (Wallet v2 deposits, Lightning v2 contract activity); the gateway
-   API reports `activity_caught_up` once that replay has finished.
+   API reports `activity_caught_up` once that replay has finished. Core v15
+   builds the Lightning funding index and queues historical module activity in
+   the existing session-time repair worker. The collector also fills the Activity
+   source directory and verifies saved Manifold seat observations before serving
+   requests, in batches of 64 federations. This reads federation configs and
+   their latest saved seat observations. The aggregate activity API reports the
+   number of selected federations still preparing rollups as `pending_federations`.
 4. Check `/ready`, then start API replicas with the same binary and module set,
    and deploy the matching frontend.
 5. Downgrading the binary after migration is refused. Roll back by restoring a
@@ -67,6 +73,41 @@ across all replicas below PostgreSQL's connection limit, leaving room for
 maintenance. Use `sslmode=require` for remote databases with a trusted system
 CA; the driver accepts `disable`, `prefer`, and `require`, not libpq's
 `verify-full` spelling.
+
+### Aggregate activity
+
+`GET /federations/activity` reads the daily module rollup. It accepts inclusive
+UTC dates `from` and `to` (up to 366 days, default 90 ending today),
+`interval=day|week|month|weekday`, and `scope=all|manifold|selected`.
+The Manifold scope uses observed federation seat bindings that passed
+verification. For `selected`, pass up to 64 comma-separated federation IDs in
+`ids`. The optional `min_guardians` and `max_guardians` apply to every scope.
+The default daily view across all observed federations is shared for 30 seconds
+per API process.
+
+Each sparse bucket returns `module`, `federation_count`, `federation_volume_msat`,
+`user_count`, and `user_volume_msat`. The `bucket` key is a UTC period start
+(weeks start Monday) or an ISO weekday string from `1` through `7`.
+`federations` includes every match. While a federation is rebuilding, it counts
+toward `pending_federations` and its activity is omitted from the buckets.
+
+Each transaction counts once, under its primary module: the first of `lnv2`,
+`ln`, `walletv2`, `wallet`, `stability_pool`, `mintv2` and `mint` among its
+inputs and outputs, else `other`. `federation_count` counts those transactions
+and `federation_volume_msat` sums their input amounts. `user_count` and
+`user_volume_msat` count operations users start: a funded transaction whose
+primary module is not Lightning (for wallet modules, the wallet side's
+amount), each first funding of a Lightning contract, and each Lightning v2
+output with a known amount. These are module operations, not distinct users or
+payments.
+
+Every source is a public federation's ledger, but a bucket with one federation
+and a handful of operations, such as a single day under the Custom scope, can
+reveal individual amounts to anyone who already knows one of those payments.
+
+`GET /federations/activity/sources` returns federation IDs, names, and
+configured guardian counts. It accepts `search` by name or ID prefix plus the
+standard `limit` and `after` cursor.
 
 Application requests have a 30 second deadline. Overload returns `503` with
 `Retry-After`; a request deadline returns `504`. Inside it,

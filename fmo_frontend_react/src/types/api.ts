@@ -16,6 +16,42 @@ export interface FederationOverview {
   module_sessions: Record<string, number>;
 }
 
+export type ActivityInterval = 'day' | 'week' | 'month' | 'weekday';
+export type ActivityScope = 'all' | 'manifold' | 'selected';
+export type ActivityModule = 'mint' | 'mintv2' | 'ln' | 'lnv2' | 'wallet' | 'walletv2' | 'stability_pool' | 'other';
+
+export interface ActivityFederation {
+  id: string;
+  name: string | null;
+  guardians: number;
+}
+
+export interface ActivitySourcePage {
+  federations: ActivityFederation[];
+  next_after: string | null;
+  total: number;
+}
+
+export interface ActivityBucket {
+  /** UTC period start (YYYY-MM-DD) or ISO weekday ('1' through '7'). */
+  bucket: string;
+  module: ActivityModule;
+  federation_count: number;
+  federation_volume_msat: number;
+  user_count: number;
+  user_volume_msat: number;
+}
+
+export interface ActivitySeries {
+  from: string;
+  to: string;
+  interval: ActivityInterval;
+  federations: number;
+  pending_federations: number;
+  selected: ActivityFederation[];
+  buckets: ActivityBucket[];
+}
+
 export interface WalletV2OnChainTransaction {
   index: number;
   txid: string;

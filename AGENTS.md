@@ -76,9 +76,11 @@ export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
   `fmo_module_stability_pool` (Fedi's stability pool v1, module kind
   `stability_pool`) is kept outside the workspace for reference and no build
   registers it: its `stability-pool-common` source is gone, and Fedi's
-  current crates build against Fedi's own Fedimint fork. Federations running
-  `stability_pool` or Fedi's newer `multi_sig_stability_pool` are stored
-  without amounts or details for those items.
+  current crates build against Fedi's own Fedimint fork. For kinds with no
+  registered module, such as `stability_pool` and Fedi's newer
+  `multi_sig_stability_pool`, the raw session is kept, their transaction
+  inputs and outputs are stored without decoded amounts or details, and their
+  consensus items get no decoded row.
 - `fmo_server/`: the default build, `FedimintObserver::builder().with_module(...)`
   with the v1 and v2 mint, wallet and ln modules.
 - `fmo_frontend_react/`: React + TypeScript frontend.

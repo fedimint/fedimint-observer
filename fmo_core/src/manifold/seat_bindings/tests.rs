@@ -75,7 +75,7 @@ fn valid_bindings(seats: &FederationSeats) -> Vec<Value> {
         .collect()
 }
 
-pub(in crate::manifold) fn signed_directory_with_name(name: &str) -> (ClientConfig, String) {
+pub(crate) fn signed_directory_with_name(name: &str) -> (ClientConfig, String) {
     let config = config(&[("federation_name", name)]);
     let seats = FederationSeats::from_config(&config).unwrap();
     (config, directory(valid_bindings(&seats)))

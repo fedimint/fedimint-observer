@@ -1,4 +1,6 @@
 import type {
+  ActivitySeries,
+  ActivitySourcePage,
   ClientConfig,
   FedimintTotals,
   FederationHistogram,
@@ -76,6 +78,16 @@ export function prefetchFederationRoute(pathname: string, search = '') {
 }
 
 export const api = {
+  getActivity: (query: string, signal?: AbortSignal) =>
+    request<ActivitySeries>(`${path`/federations/activity`}?${query}`, { signal }),
+
+  getActivitySources(search: string, after: string | undefined, signal?: AbortSignal) {
+    const params = new URLSearchParams({ limit: '12' });
+    if (search.trim()) params.set('search', search.trim());
+    if (after) params.set('after', after);
+    return request<ActivitySourcePage>(`${path`/federations/activity/sources`}?${params}`, { signal });
+  },
+
   getTotals: (signal?: AbortSignal) =>
     request<FedimintTotals>(path`/federations/totals`, { signal }),
 
