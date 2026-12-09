@@ -388,20 +388,19 @@ Keep `/api/` proxy routing and its cache policy separate, and validate with
 ## Tests
 
 ```sh
-nix develop -c cargo test --workspace --locked
-cd fmo_frontend_react && npm ci && npm run lint && npm run build
+nix develop -c just final-check
+cd fmo_frontend_react && npm ci && npm run lint && npm run build && npm test
 ```
 
 The database regressions are ignored by default and run in CI. Each needs an
-empty, isolated database, rolls back its fixtures, and does not use
-`FO_DATABASE`:
+empty, isolated database (`FMO_TEST_DATABASE`), rolls back its fixtures, and
+does not use `FO_DATABASE`. Locally, after `just pg_start`, run `just test-postgres`
+inside `nix develop` (which creates and drops a temporary database automatically),
+or target an explicit database:
 
-| Variable | Command |
-| --- | --- |
-| `FMO_WORK_TEST_DATABASE` | `cargo test -p fmo_core postgres_ -- --ignored --test-threads=1` |
-| `FMO_MANIFOLD_TEST_DATABASE` | `cargo test -p fmo_core -- --ignored --test-threads=1 manifold::collector::tests::postgres_ manifold::seat_movements::tests::postgres_` |
-| `FMO_WALLETV2_TEST_DATABASE` | `cargo test -p fmo_module_walletv2 postgres_ -- --ignored` |
-| `FMO_LNV2_TEST_DATABASE` | `cargo test -p fmo_module_lnv2 postgres_ -- --ignored` |
+```sh
+FMO_TEST_DATABASE=postgresql://... cargo test --workspace postgres_ -- --ignored --test-threads=1
+```
 
 `fmo_core/tests/run-session-time-repair.sh` creates and drops its own database
 to check upgrades from v11; set `PGHOST`, `PGPORT`, and `PGUSER` to a disposable

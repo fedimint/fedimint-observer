@@ -26,9 +26,9 @@ Run these locally so CI isn't the first to find easy problems:
 - `just final-check` (pre-commit lint, clippy, doc tests and workspace tests),
   inside `nix develop`.
 - For changes under `fmo_frontend_react/`: `npm run lint`, `npm run build`,
-  and the `npm run test:*` scripts that `react-frontend-ci.yml` runs.
-- For changes to SQL, migrations, projectors or read models: the ignored
-  PostgreSQL regressions listed under "Tests" in `OPERATIONS.md`.
+  and `npm test`.
+- For changes to SQL, migrations, projectors or read models: `just test-postgres`
+  (inside `nix develop` after `just pg_start`; see "Tests" in `OPERATIONS.md`).
 
 ## Screenshots (required for frontend changes)
 
