@@ -58,9 +58,10 @@ async fn concurrent_downloads_of_an_invite_share_a_slot() {
 }
 
 #[tokio::test]
-async fn unavailable_announced_route_falls_back_to_literal_invite_route() {
+async fn prefer_announced_route_falls_back_lazily_on_failure() {
     let federation_id = endpoints_config(BTreeMap::new()).calculate_federation_id();
-    let result = prefer_announced_route(
+
+    let unavailable = prefer_announced_route(
         federation_id,
         "test invite lookup",
         || Ok(async { Err::<&str, _>(anyhow!("announced route unavailable")) }),
@@ -68,14 +69,9 @@ async fn unavailable_announced_route_falls_back_to_literal_invite_route() {
     )
     .await
     .expect("the literal route remains a bounded fallback");
+    assert_eq!(unavailable, "literal invite route");
 
-    assert_eq!(result, "literal invite route");
-}
-
-#[tokio::test]
-async fn literal_invite_route_is_constructed_after_announced_client_failure() {
-    let federation_id = endpoints_config(BTreeMap::new()).calculate_federation_id();
-    let result = prefer_announced_route(
+    let build_failed = prefer_announced_route(
         federation_id,
         "test invite lookup",
         || {
@@ -91,14 +87,9 @@ async fn literal_invite_route_is_constructed_after_announced_client_failure() {
     )
     .await
     .expect("literal client construction must be independent");
+    assert_eq!(build_failed, "independently constructed literal route");
 
-    assert_eq!(result, "independently constructed literal route");
-}
-
-#[tokio::test]
-async fn working_announced_route_does_not_construct_broken_literal_client() {
-    let federation_id = endpoints_config(BTreeMap::new()).calculate_federation_id();
-    let result = prefer_announced_route(
+    let succeeded = prefer_announced_route(
         federation_id,
         "test invite lookup",
         || Ok(std::future::ready(Ok("working announced route"))),
@@ -108,6 +99,5 @@ async fn working_announced_route_does_not_construct_broken_literal_client() {
     )
     .await
     .expect("the announced route succeeds independently");
-
-    assert_eq!(result, "working announced route");
+    assert_eq!(succeeded, "working announced route");
 }

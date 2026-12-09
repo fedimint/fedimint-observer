@@ -54,9 +54,9 @@ fn bad_submitted_events_are_client_errors() {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_NOSTR_TEST_DATABASE"]
-async fn edited_ratings_count_once() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_NOSTR_TEST_DATABASE")?;
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
+async fn postgres_edited_ratings_count_once() -> anyhow::Result<()> {
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let (client, driver) = tokio_postgres::connect(&database, tokio_postgres::NoTls).await?;
     let driver = tokio::spawn(driver);
     let schema = format!("fmo_nostr_test_{}", std::process::id());

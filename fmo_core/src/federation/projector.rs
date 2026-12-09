@@ -692,9 +692,9 @@ async fn process_module_items(
 #[cfg(test)]
 mod tests {
     #[tokio::test]
-    #[ignore = "requires an empty isolated FMO_WORK_TEST_DATABASE"]
+    #[ignore = "requires an empty isolated FMO_TEST_DATABASE"]
     async fn postgres_lock_timeouts_are_recognized() -> anyhow::Result<()> {
-        let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+        let database = std::env::var("FMO_TEST_DATABASE")?;
         let connect = || async {
             let (client, driver) =
                 tokio_postgres::connect(&database, tokio_postgres::NoTls).await?;

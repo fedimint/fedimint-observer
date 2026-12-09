@@ -348,9 +348,10 @@ fn a_revoked_credential_fails_and_an_unclear_revocation_does_not_verify() {
 }
 
 #[test]
-fn without_current_revocation_state_nothing_verifies() {
+fn incomplete_stale_or_other_issuer_revocation_checks_leave_credentials_unverified() {
     let (ad, _) = real_credentials().remove(0);
     let now = ad.issued_at;
+    let issuer = credential_issuer(&ad);
 
     let mut never_read = trust_at(now, default_issuers());
     never_read.revocations.checks.clear();
@@ -372,14 +373,6 @@ fn without_current_revocation_state_nothing_verifies() {
         credential(&ad.payload, &ad.author, now, &recent).state,
         CredentialState::Verified
     );
-}
-
-/// Completeness is per issuer.
-#[test]
-fn another_issuers_revocation_read_does_not_vouch_for_this_one() {
-    let (ad, _) = real_credentials().remove(0);
-    let now = ad.issued_at;
-    let issuer = credential_issuer(&ad);
 
     let mut subset = trust_at(now, default_issuers());
     subset.revocations.checks.remove(&issuer);

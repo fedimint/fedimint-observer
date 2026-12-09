@@ -3,7 +3,7 @@ use fmo_api_types::{
     MgSoftware, TrustCredential,
 };
 
-use super::{facets, matches, minor_version, sort_key, DirectoryQuery, DirectorySort};
+use super::{facets, matches, sort_key, DirectoryQuery, DirectorySort};
 use crate::pagination::keyset_page;
 
 fn guardian(
@@ -84,13 +84,6 @@ fn page(query: &DirectoryQuery, limit: i64) -> Vec<String> {
     .into_iter()
     .map(|g| g.display_name)
     .collect()
-}
-
-#[test]
-fn minor_versions_group_like_manifold() {
-    assert_eq!(minor_version("0.12.0+fedi"), "0.12");
-    assert_eq!(minor_version("0.9.3"), "0.9");
-    assert_eq!(minor_version("weird"), "weird");
 }
 
 #[test]

@@ -109,18 +109,9 @@ async fn selection_limit_bounds_federations_sharing_urls() -> anyhow::Result<()>
     assert!(clients.selected(federation(3), &shared, &rotated).is_err());
     assert!(clients.canonical(federation(3), &shared).is_err());
     assert_eq!(clients.selections.len(), 2);
+    assert_eq!(clients.selections[&federation(1)].peers, shared);
     assert!(clients.announced_urls.is_empty());
     assert!(clients.guardian_urls.is_empty());
-    Ok(())
-}
-
-#[tokio::test]
-async fn canonical_client_initializes_its_selection() -> anyhow::Result<()> {
-    let mut clients = clients(small_limits()).await?;
-    let canonical = peers(&["ws://g0/", "ws://g1/"]);
-    clients.canonical(federation(1), &canonical)?;
-    assert_eq!(clients.selections[&federation(1)].peers, canonical);
-    assert!(clients.announced_urls.is_empty());
     Ok(())
 }
 

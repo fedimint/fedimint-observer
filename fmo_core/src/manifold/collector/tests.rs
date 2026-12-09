@@ -59,7 +59,7 @@ async fn test_schema_at(
     name: &str,
     migrations: usize,
 ) -> anyhow::Result<(tokio_postgres::Client, Driver, String)> {
-    let database = std::env::var("FMO_MANIFOLD_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let (client, connection) = tokio_postgres::connect(&database, tokio_postgres::NoTls).await?;
     let driver = tokio::spawn(connection);
     let schema = format!("fmo_manifold_test_{name}_{}", std::process::id());
@@ -91,7 +91,7 @@ async fn drop_schema(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_operated_seats_prefer_observed_federation_names() -> anyhow::Result<()> {
     let (client, driver, schema) = test_schema("seat_names").await?;
     client
@@ -215,7 +215,7 @@ async fn column(client: &tokio_postgres::Client, sql: &str) -> anyhow::Result<Ve
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_poison_advertisements_cannot_block_a_sync() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema("poison").await?;
     let now = unix_now();
@@ -268,7 +268,7 @@ async fn postgres_poison_advertisements_cannot_block_a_sync() -> anyhow::Result<
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_retention_ignores_claimed_expiry_and_bounds_storage() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema("retention").await?;
     let retention = Retention {
@@ -360,7 +360,7 @@ async fn checked(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_revocation_checks_are_per_issuer() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema("revocations").await?;
     let (a, b) = ("aa".repeat(32), "bb".repeat(32));
@@ -548,7 +548,7 @@ fn ids(events: &[Event]) -> std::collections::BTreeSet<EventId> {
 }
 
 #[tokio::test]
-async fn revocation_reads_page_past_relay_caps() -> anyhow::Result<()> {
+async fn revocation_reads_paginate_small_and_multi_page_relays() -> anyhow::Result<()> {
     for times in [
         (1000..2200).collect::<Vec<u64>>(),
         (0..1200).map(|n| 1000 + n / 3).collect(),
@@ -560,16 +560,12 @@ async fn revocation_reads_page_past_relay_caps() -> anyhow::Result<()> {
         assert_eq!(relay.page(None).len(), 500);
         assert_eq!(ids(&relay.read().await?), ids(&relay.events));
     }
-    let relay = SimulatedRelay {
+    let low_cap = SimulatedRelay {
         events: revocations_at(1000..1300),
         cap: 70,
     };
-    assert_eq!(ids(&relay.read().await?), ids(&relay.events));
-    Ok(())
-}
+    assert_eq!(ids(&low_cap.read().await?), ids(&low_cap.events));
 
-#[tokio::test]
-async fn small_revocation_reads_complete() -> anyhow::Result<()> {
     for events in [
         Vec::new(),
         revocations_at([1000]),
@@ -583,7 +579,7 @@ async fn small_revocation_reads_complete() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn a_second_fuller_than_a_page_leaves_the_read_incomplete() {
+async fn crowded_seconds_and_failing_or_excessive_pages_fail_the_read() {
     let crowded = SimulatedRelay {
         events: revocations_at([1000; 600]),
         cap: 500,
@@ -600,15 +596,12 @@ async fn a_second_fuller_than_a_page_leaves_the_read_incomplete() {
 
     let mut times: Vec<u64> = (2000..2250).collect();
     times.extend([1000; 50]);
-    let relay = SimulatedRelay {
+    let ok = SimulatedRelay {
         events: revocations_at(times),
         cap: 100,
     };
-    assert_eq!(relay.read().await.unwrap().len(), 300);
-}
+    assert_eq!(ok.read().await.unwrap().len(), 300);
 
-#[tokio::test]
-async fn revocation_reads_are_bounded_and_fail_with_any_page() {
     let endless = SimulatedRelay {
         events: revocations_at(0..1000),
         cap: 10,
@@ -643,7 +636,7 @@ fn protection(seat_bound: &[&str]) -> Protection {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_protected_guardians_survive_a_flood() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema("flood").await?;
     let retention = Retention {
@@ -722,7 +715,7 @@ async fn postgres_protected_guardians_survive_a_flood() -> anyhow::Result<()> {
 
 /// Presence rows go with a key's last advertisement unless it holds a seat.
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_presence_goes_with_the_last_advertisement() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema("presence").await?;
     let retention = Retention {
@@ -754,7 +747,7 @@ async fn postgres_presence_goes_with_the_last_advertisement() -> anyhow::Result<
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_existing_advertisements_are_derived_after_migration() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema_at("upgrade", 3).await?;
     let ad = credentialed_advertisement();
@@ -798,7 +791,7 @@ async fn postgres_existing_advertisements_are_derived_after_migration() -> anyho
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_credential_evidence_is_reused() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema("reuse").await?;
     let ad = credentialed_advertisement();
@@ -831,7 +824,7 @@ async fn postgres_credential_evidence_is_reused() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_api_replicas_need_every_manifold_migration() -> anyhow::Result<()> {
     let (client, driver, schema) = test_schema("replica").await?;
     client
