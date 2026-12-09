@@ -73,10 +73,12 @@ export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
 - `fmo_modules/`: one crate per Fedimint module (`fmo_module_mint`, `_wallet`,
   `_ln` and their `_mintv2`, `_walletv2`, `_lnv2` counterparts), decoding and
   processing its inputs, outputs and consensus items.
-  `fmo_module_stability_pool` (Fedi's stability pool v1) is outside the
-  workspace: `fmo_server --features stability_pool_v1` registers it, and it
-  won't build until Fedi's `stability-pool-common` supports this Fedimint
-  version.
+  `fmo_module_stability_pool` (Fedi's stability pool v1, module kind
+  `stability_pool`) is kept outside the workspace for reference and no build
+  registers it: its `stability-pool-common` source is gone, and Fedi's
+  current crates build against Fedi's own Fedimint fork. Federations running
+  `stability_pool` or Fedi's newer `multi_sig_stability_pool` are stored
+  without amounts or details for those items.
 - `fmo_server/`: the default build, `FedimintObserver::builder().with_module(...)`
   with the v1 and v2 mint, wallet and ln modules.
 - `fmo_frontend_react/`: React + TypeScript frontend.
