@@ -54,7 +54,6 @@ const POLLED_CUSTODY_KINDS: &[&str] = &["walletv2"];
 const MAX_INVALID_LEDGER_EXAMPLES: usize = 8;
 const COMPARISON_DAYS: i32 = 14;
 const RECENT_MONTHS: i32 = 12;
-const ACTIVITY_SCHEMA_VERSION: usize = 15;
 const LIVE_GUARDIAN_LOOKBACK_MINUTES: i32 = 5;
 const OFFLINE_GUARDIAN_LOOKBACK_MINUTES: i32 = 24 * 60;
 const CORE_MIGRATIONS: &[&str] = &[
@@ -246,8 +245,7 @@ impl FederationObserver {
             .await?;
             ensure!(
                 version == CORE_MIGRATIONS.len() as i32 - 1
-                    && slf.has_unix_time_clock_schema().await?
-                    && slf.has_activity_schema().await?,
+                    && slf.has_unix_time_clock_schema().await?,
                 "Start the worker to migrate the database before API replicas"
             );
             let connection = slf.connection().await?;
@@ -934,50 +932,6 @@ impl FederationObserver {
         .await
     }
 
-    async fn has_activity_schema(&self) -> anyhow::Result<bool> {
-        query_value(
-            &self.connection().await?,
-            "SELECT to_regclass('federation_activity_sources') IS NOT NULL
-                AND to_regclass('federation_activity_sources_guardians') IS NOT NULL
-                AND to_regclass('session_time_repairs_activity_pending') IS NOT NULL
-                AND to_regclass('transaction_inputs_unresolved_wallet') IS NOT NULL
-                AND to_regclass('transaction_outputs_unresolved_wallet') IS NOT NULL
-                AND EXISTS (SELECT 1 FROM pg_attribute
-                    WHERE attrelid = to_regclass('observer_daily_custody')
-                      AND attname = 'observed_federations' AND NOT attisdropped)
-                AND EXISTS (SELECT 1 FROM pg_attribute
-                    WHERE attrelid = to_regclass('observer_daily_custody')
-                      AND attname = 'estimated' AND NOT attisdropped)",
-            &[],
-        )
-        .await
-    }
-
-    /// Applies the migrations newer than `version`. A database an earlier v15
-    /// build left without the later v15 objects gets v15 again, which skips
-    /// its applied part and keeps the activity repair progress.
-    async fn apply_core_migrations(&self, version: Option<usize>) -> anyhow::Result<()> {
-        let reapply_activity_schema =
-            version == Some(ACTIVITY_SCHEMA_VERSION) && !self.has_activity_schema().await?;
-        for (index, sql) in CORE_MIGRATIONS.iter().enumerate() {
-            if version.is_none_or(|schema_version| index > schema_version)
-                || (reapply_activity_schema && index == ACTIVITY_SCHEMA_VERSION)
-            {
-                let mut conn = self.connection().await?;
-                let transaction = conn.transaction().await?;
-                transaction
-                    .batch_execute(
-                        "SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '30s'",
-                    )
-                    .await?;
-                info!("Applying core schema v{index}");
-                transaction.batch_execute(sql).await?;
-                transaction.commit().await?;
-            }
-        }
-        Ok(())
-    }
-
     async fn setup_schema(&self) -> anyhow::Result<()> {
         self.connection()
             .await?
@@ -1047,7 +1001,20 @@ impl FederationObserver {
             );
         }
 
-        self.apply_core_migrations(maybe_schema_version).await?;
+        for (index, sql) in CORE_MIGRATIONS.iter().enumerate() {
+            if maybe_schema_version.is_none_or(|schema_version| index > schema_version) {
+                let mut conn = self.connection().await?;
+                let transaction = conn.transaction().await?;
+                transaction
+                    .batch_execute(
+                        "SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '30s'",
+                    )
+                    .await?;
+                info!("Applying core schema v{index}");
+                transaction.batch_execute(sql).await?;
+                transaction.commit().await?;
+            }
+        }
 
         if query_value::<i64>(
             &self.connection().await?,

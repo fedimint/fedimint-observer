@@ -82,8 +82,6 @@ just run
    and wait while session times are being repaired. The estimate reads each
    federation's indexed wallet inputs and outputs in the window, a few hundred
    milliseconds on current data.
-   On databases that ran the earlier v15, the collector adds the custody schema
-   and preserves the activity backfill progress.
 4. Check `/ready`, then start API replicas with the same binary and module set,
    and deploy the matching frontend.
 5. Downgrading the binary after migration is refused. Roll back by restoring a
