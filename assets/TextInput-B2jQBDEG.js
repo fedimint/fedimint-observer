@@ -1,1 +1,0 @@
-import{r as n,j as e,F as o,l as p}from"./index-V9__iz7n.js";const u=n.forwardRef(function({size:t="sm",className:s="",...r},a){return e.jsx("input",{ref:a,className:`${o} ${p[t]} min-w-0 ${s}`,...r})});export{u as T};
