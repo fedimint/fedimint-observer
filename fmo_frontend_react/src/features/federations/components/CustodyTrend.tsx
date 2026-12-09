@@ -36,7 +36,6 @@ export function CustodyTrend({ snapshots, className }: CustodyTrendProps) {
       <SummaryTrend
         className="pointer-events-none absolute inset-0 block"
         values={snapshots.map(sampledCustody)}
-        accent
         markers={{
           values: snapshots.map((snapshot) => snapshot?.assets ?? null),
           render: (index) => (

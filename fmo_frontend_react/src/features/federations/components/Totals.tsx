@@ -154,7 +154,6 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
               <SummaryTrend
                 className="pointer-events-none absolute inset-0 block"
                 values={trend}
-                accent
                 markers={{ values: trend, render: () => <span className="block size-1.5 rounded-full bg-accent ring-2 ring-surface" /> }}
               />
             )}
