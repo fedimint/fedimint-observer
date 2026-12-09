@@ -29,13 +29,13 @@ export function FederationPicker({ ids, onChange }: FederationPickerProps) {
   return (
     <div className="space-y-2.5">
       <SearchInput
-        label="Search federations"
+        label="Search public federations"
         placeholder="Search by name or ID"
         value={search}
         onChange={setSearch}
         onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }}
       />
-      {list.error && <ErrorState title="Could not load federations" message={errorMessage(list.error.cause)} onRetry={list.restart} />}
+      {list.error && <ErrorState title="Could not load public federations" message={errorMessage(list.error.cause)} onRetry={list.restart} />}
       {list.page ? (
         <>
           {list.page.federations.length ? (
