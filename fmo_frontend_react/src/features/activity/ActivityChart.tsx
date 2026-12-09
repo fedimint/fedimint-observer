@@ -37,7 +37,7 @@ export function ActivityChart({ data, view }: { data: ActivitySeries; view: Acti
   }
   const visible = (Object.keys(MODULES) as ActivityModule[]).filter((module) => (totals.get(module) ?? 0) > 0);
 
-  const metric = `${view.grain === 'user' ? 'User' : 'Federation'} transaction ${view.measure}`;
+  const metric = `${view.grain === 'user' ? 'User operation' : 'Federation transaction'} ${view.measure}`;
   const axes = axisStyle(theme);
   const series: BarSeriesOption[] = visible.map((module) => ({
     name: MODULES[module].label,
@@ -81,16 +81,16 @@ export function ActivityChart({ data, view }: { data: ActivitySeries; view: Acti
     <>
       <div className="flex flex-wrap gap-x-8 gap-y-3">
         <div>
-          <h2 className="text-sm font-medium text-ink-3">{view.grain === 'user' ? 'User' : 'Federation'} Transactions</h2>
+          <h2 className="text-sm font-medium text-ink-3">{view.grain === 'user' ? 'User Operations' : 'Federation Transactions'}</h2>
           <p className="mt-1 text-2xl font-semibold tracking-tight text-ink tabular">{formatNumber(count)}</p>
         </div>
         <div>
-          <h2 className="text-sm font-medium text-ink-3">Transaction Volume</h2>
+          <h2 className="text-sm font-medium text-ink-3">{view.grain === 'user' ? 'Operation Volume' : 'Transaction Volume'}</h2>
           <p className="mt-1 text-2xl font-semibold tracking-tight text-ink tabular">{formatBitcoinAmount(volume)}</p>
         </div>
       </div>
       {visible.length === 0 ? (
-        <EmptyState icon="signal" title={isVolume ? 'No recorded volume in this view' : 'No transactions in this view'} />
+        <EmptyState icon="signal" title={isVolume ? 'No recorded volume in this view' : view.grain === 'user' ? 'No user operations in this view' : 'No transactions in this view'} />
       ) : (
         <>
           <Chart label={`${metric} by module as stacked bars`} option={option} height={344} features={['bar']} />
