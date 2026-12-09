@@ -1005,8 +1005,8 @@ async fn custody_rolls_back_only_balances_from_its_own_ledger() -> anyhow::Resul
         config: live,
     };
     let legacy = std::collections::HashMap::from([
-        (ledger_only.federation_id, Amount::from_msats(700)),
-        (polled.federation_id, Amount::from_msats(300)),
+        (ledger_only.federation_id, Some(Amount::from_msats(700))),
+        (polled.federation_id, Some(Amount::from_msats(300))),
     ]);
 
     assert_eq!(
@@ -1017,6 +1017,88 @@ async fn custody_rolls_back_only_balances_from_its_own_ledger() -> anyhow::Resul
         observer.ledger_balance(&polled, &legacy),
         None,
         "a live-polled balance shares no cutoff with the ledger flows"
+    );
+
+    observer.modules = crate::module::ModuleRegistry::new(Vec::new())?;
+    assert_eq!(
+        observer.ledger_balance(&polled, &legacy),
+        None,
+        "a configured Wallet v2 without its module in this build is still unknown"
+    );
+    assert_eq!(
+        observer.combined_assets(&polled, &legacy, &std::collections::HashMap::new())?,
+        None,
+        "the live sample must not report the ledger subtotal as the whole balance"
+    );
+    assert_eq!(
+        observer.ledger_balance(&ledger_only, &legacy),
+        Some(Amount::from_msats(700))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_a_negative_ledger_balance_is_unknown_without_failing_the_others(
+) -> anyhow::Result<()> {
+    use fedimint_core::Amount;
+
+    use crate::federation::list;
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let connection = pool.get().await?;
+    connection
+        .batch_execute(
+            "CREATE TEMP TABLE federation_totals(
+                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);",
+        )
+        .await?;
+    let (_, config, _, _, _) = endpoint_test_config();
+    let healthy = super::Federation {
+        federation_id: format!("{:064x}", 1).parse()?,
+        config: config.clone(),
+    };
+    let invalid = super::Federation {
+        federation_id: format!("{:064x}", 2).parse()?,
+        config,
+    };
+    connection
+        .execute(
+            "INSERT INTO federation_totals VALUES ($1, 900, 200), ($2, 100, 400)",
+            &[
+                &healthy.federation_id.consensus_encode_to_vec(),
+                &invalid.federation_id.consensus_encode_to_vec(),
+            ],
+        )
+        .await?;
+    drop(connection);
+    let observer = endpoint_test_observer(pool).await?;
+
+    let legacy = observer.federation_assets(None).await?;
+    assert_eq!(
+        legacy,
+        std::collections::HashMap::from([
+            (healthy.federation_id, Some(Amount::from_msats(700))),
+            (invalid.federation_id, None),
+        ])
+    );
+    let snapshots = std::collections::HashMap::new();
+    let rows = [&healthy, &invalid]
+        .into_iter()
+        .map(|federation| {
+            Ok((
+                list::FederationGroup::Active,
+                observer.combined_assets(federation, &legacy, &snapshots)?,
+            ))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert_eq!(
+        list::active_assets(rows)?,
+        list::ActiveAssets {
+            held: Amount::from_msats(700),
+            reporting: 1,
+            unknown: 1,
+        }
     );
     Ok(())
 }

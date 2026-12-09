@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,6 +47,11 @@ const SESSION_FETCH_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(90);
 const ACTIVE_ASSETS_DEADLINE: Duration = Duration::from_secs(5);
 const CUSTODY_SAMPLE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const CUSTODY_HISTORY_DAYS: i32 = 90;
+/// Custody modules polled live rather than kept in the ledger, listed so a
+/// build without their module still counts their balance as unknown
+const POLLED_CUSTODY_KINDS: &[&str] = &["walletv2"];
+/// Federations with a negative ledger balance named in one warning
+const MAX_INVALID_LEDGER_EXAMPLES: usize = 8;
 const COMPARISON_DAYS: i32 = 14;
 const ACTIVITY_SCHEMA_VERSION: usize = 15;
 const CORE_MIGRATIONS: &[&str] = &[
@@ -1384,7 +1389,7 @@ impl FederationObserver {
     async fn federation_assets(
         &self,
         only: Option<FederationId>,
-    ) -> anyhow::Result<HashMap<FederationId, Amount>> {
+    ) -> anyhow::Result<HashMap<FederationId, Option<Amount>>> {
         wallet_assets(&self.connection().await?, only).await
     }
 
@@ -1937,43 +1942,29 @@ impl FederationObserver {
     ) -> anyhow::Result<Option<Amount>> {
         let federation = self.observed_federation(federation_id).await?;
         let services = Services::new(self.clone());
-        let total_assets_msat = query_value::<i64>(
-            &self.connection().await?,
-            "SELECT COALESCE(
-                 (SELECT wallet_in_msat - wallet_out_msat FROM federation_totals WHERE federation_id = $1),
-                 0
-             )",
-            &[&federation_id.consensus_encode_to_vec()],
-        )
-        .await?;
-
-        let mut amount = Amount::from_msats(
-            u64::try_from(total_assets_msat).context("Negative wallet balance")?,
-        );
-        for module in self
-            .modules
-            .modules()
-            .filter(|module| module.reports_assets())
-        {
-            let kind = module.kind().to_string();
-            if crate::util::module_instance_id(&federation.config, &kind).is_some() {
-                let Some((value, observed_at)) = services
-                    .observation(federation_id, &format!("assets:{kind}"))
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                if chrono::Utc::now().signed_duration_since(observed_at)
-                    > chrono::Duration::minutes(5)
-                {
-                    return Ok(None);
-                }
-                amount = amount
-                    .checked_add(Amount::from_msats(
-                        value.as_u64().context("Invalid asset snapshot")?,
-                    ))
-                    .context("Federation asset total overflow")?;
+        let Some(mut amount) = wallet_assets(&self.connection().await?, Some(federation_id))
+            .await?
+            .remove(&federation_id)
+            .unwrap_or(Some(Amount::ZERO))
+        else {
+            return Ok(None);
+        };
+        for kind in self.polled_custody_kinds(&federation) {
+            let Some((value, observed_at)) = services
+                .observation(federation_id, &format!("assets:{kind}"))
+                .await?
+            else {
+                return Ok(None);
+            };
+            if chrono::Utc::now().signed_duration_since(observed_at) > chrono::Duration::minutes(5)
+            {
+                return Ok(None);
             }
+            amount = amount
+                .checked_add(Amount::from_msats(
+                    value.as_u64().context("Invalid asset snapshot")?,
+                ))
+                .context("Federation asset total overflow")?;
         }
         Ok(Some(amount))
     }
@@ -2008,31 +1999,38 @@ impl FederationObserver {
     fn combined_assets(
         &self,
         federation: &Federation,
-        legacy: &HashMap<FederationId, Amount>,
+        legacy: &HashMap<FederationId, Option<Amount>>,
         snapshots: &HashMap<(FederationId, String), Amount>,
     ) -> anyhow::Result<Option<Amount>> {
-        let mut total = legacy
+        let Some(mut total) = legacy
             .get(&federation.federation_id)
             .copied()
-            .unwrap_or(Amount::ZERO);
-        for module in self
-            .modules
-            .modules()
-            .filter(|module| module.reports_assets())
-        {
-            let kind = module.kind().to_string();
-            if crate::util::module_instance_id(&federation.config, &kind).is_some() {
-                let Some(amount) =
-                    snapshots.get(&(federation.federation_id, format!("assets:{kind}")))
-                else {
-                    return Ok(None);
-                };
-                total = total
-                    .checked_add(*amount)
-                    .context("Federation asset total overflow")?;
-            }
+            .unwrap_or(Some(Amount::ZERO))
+        else {
+            return Ok(None);
+        };
+        for kind in self.polled_custody_kinds(federation) {
+            let Some(amount) = snapshots.get(&(federation.federation_id, format!("assets:{kind}")))
+            else {
+                return Ok(None);
+            };
+            total = total
+                .checked_add(*amount)
+                .context("Federation asset total overflow")?;
         }
         Ok(Some(total))
+    }
+
+    /// The federation's configured custody modules whose balance is polled
+    /// live, whether or not this build registers them
+    fn polled_custody_kinds(&self, federation: &Federation) -> BTreeSet<String> {
+        self.modules
+            .modules()
+            .filter(|module| module.reports_assets())
+            .map(|module| module.kind().to_string())
+            .chain(POLLED_CUSTODY_KINDS.iter().map(|kind| (*kind).to_owned()))
+            .filter(|kind| crate::util::module_instance_id(&federation.config, kind).is_some())
+            .collect()
     }
 
     pub async fn totals(&self) -> anyhow::Result<FedimintTotals> {
@@ -2237,6 +2235,7 @@ impl FederationObserver {
             return Ok(());
         }
         let legacy = wallet_assets(&transaction, None).await?;
+        let unresolved = custody::unresolved_ledgers(&transaction, &kinds).await?;
         let mut flows = custody::daily_flows(&transaction, first, &kinds).await?;
         let mut active_days = custody::session_days(&transaction, first, last).await?;
         transaction.commit().await?;
@@ -2246,7 +2245,9 @@ impl FederationObserver {
             .map(|federation| {
                 let id = federation.federation_id;
                 custody::CustodySource {
-                    balance: self.ledger_balance(federation, &legacy),
+                    balance: (!unresolved.contains(&id))
+                        .then(|| self.ledger_balance(federation, &legacy))
+                        .flatten(),
                     expiry: expiry_timestamp(metas.remove(&id).as_ref(), federation),
                     flows: flows.remove(&id).unwrap_or_default(),
                     active_days: active_days.remove(&id).unwrap_or_default(),
@@ -2279,28 +2280,21 @@ impl FederationObserver {
     }
 
     /// The wallet balance from Observer's own ledger, which the flows can roll
-    /// back. A module that reports a live balance polls it on its own, with no
-    /// cutoff shared with the ledger, so that federation's past balance is
-    /// unknown.
+    /// back. A configured module whose balance is polled live has no cutoff
+    /// shared with the ledger, so that federation's past balance is unknown,
+    /// as is a negative ledger balance.
     fn ledger_balance(
         &self,
         federation: &Federation,
-        legacy: &HashMap<FederationId, Amount>,
+        legacy: &HashMap<FederationId, Option<Amount>>,
     ) -> Option<Amount> {
-        let live = self
-            .modules
-            .modules()
-            .filter(|module| module.reports_assets())
-            .any(|module| {
-                crate::util::module_instance_id(&federation.config, &module.kind().to_string())
-                    .is_some()
-            });
-        (!live).then(|| {
-            legacy
-                .get(&federation.federation_id)
-                .copied()
-                .unwrap_or(Amount::ZERO)
-        })
+        if !self.polled_custody_kinds(federation).is_empty() {
+            return None;
+        }
+        legacy
+            .get(&federation.federation_id)
+            .copied()
+            .unwrap_or(Some(Amount::ZERO))
     }
 
     /// Asset-only read: the list's grouping without activity, ratings or
@@ -2704,28 +2698,43 @@ fn expiry_timestamp(meta: Option<&MetaFields>, federation: &Federation) -> Optio
         })
 }
 
-/// What each federation's wallet holds: all peg-ins minus all peg-outs
+/// What each federation's wallet holds: all peg-ins minus all peg-outs. A
+/// negative net is invalid, so that federation's balance is unknown (`None`)
+/// and the others are unaffected.
 async fn wallet_assets(
     client: &impl GenericClient,
     only: Option<FederationId>,
-) -> anyhow::Result<HashMap<FederationId, Amount>> {
-    client
+) -> anyhow::Result<HashMap<FederationId, Option<Amount>>> {
+    let mut assets = HashMap::new();
+    let mut invalid = 0_usize;
+    let mut examples = Vec::new();
+    for row in client
         .query(
             "SELECT federation_id, wallet_in_msat - wallet_out_msat FROM federation_totals
              WHERE $1::bytea IS NULL OR federation_id = $1",
             &[&federation_filter(only)],
         )
         .await?
-        .iter()
-        .map(|row| {
-            Ok((
-                federation_id_from_db(&row.get::<_, Vec<u8>>(0))?,
-                Amount::from_msats(
-                    u64::try_from(row.get::<_, i64>(1)).context("Negative wallet balance")?,
-                ),
-            ))
-        })
-        .collect()
+    {
+        let federation_id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
+        let net = row.get::<_, i64>(1);
+        let amount = u64::try_from(net).ok().map(Amount::from_msats);
+        if amount.is_none() {
+            invalid += 1;
+            if examples.len() < MAX_INVALID_LEDGER_EXAMPLES {
+                examples.push(format!("{federation_id}: {net} msat"));
+            }
+        }
+        assets.insert(federation_id, amount);
+    }
+    if invalid > 0 {
+        warn!(
+            count = invalid,
+            ?examples,
+            "Negative wallet ledger balance; those federations count as unknown"
+        );
+    }
+    Ok(assets)
 }
 
 /// Latest observed meta field, else the config's

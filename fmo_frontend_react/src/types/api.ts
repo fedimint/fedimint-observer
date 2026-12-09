@@ -8,11 +8,13 @@ export interface FedimintTotals {
   /** Active federations with no known balance yet, left out of active_assets */
   active_assets_unknown?: number | null;
   active_assets_reporting?: number | null;
+  /** One entry per completed UTC day, oldest first; zero on a day without activity */
   recent_activity?: FederationActivity[];
   today_tx_count?: number | null;
   today_tx_volume?: number | null;
   activity_today?: string | null;
   activity_pending?: boolean;
+  /** Oldest first; sparse: a day without a reportable balance has no entry */
   custody_history?: CustodySnapshot[];
 }
 

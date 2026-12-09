@@ -173,11 +173,9 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
 
   const assets = activeAssetsStat(totals);
   const today = new Date();
-  const { weekly, weeklyTrend, lifetimeTrend } = transactionSummary(totals, today);
+  const { weekly, weeklyTrend } = transactionSummary(totals, today);
   const weeklyCounts = weeklyTrend.map((sample) => sample.count);
-  const lifetimeCounts = lifetimeTrend.map((sample) => sample.count);
   const weeklyPoints = weeklyTrend.map((sample, index) => transactionSampleDetail(`${id}-week-${index}`, 'Weekly transactions', 'Week ending', sample));
-  const lifetimePoints = lifetimeTrend.map((sample, index) => transactionSampleDetail(`${id}-lifetime-${index}`, 'Lifetime transactions', 'Through', sample));
   const lastDay = new Date(today);
   lastDay.setUTCDate(today.getUTCDate() - 1);
   const firstDay = new Date(lastDay);
@@ -208,9 +206,8 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
       ? <>{assets.title} Days this Observer did not sample are estimated from peg-ins and peg-outs and shown as hollow points.</>
       : assets.title,
   };
-  const custodyNote = changeDetail(`${id}-balance`, 'Bitcoin held', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out.');
+  const custodyNote = changeDetail(`${id}-balance`, 'The observed subtotal', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out. The active federations can differ between the two days, so one going offline or returning moves this too.');
   const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyCounts), 'The line shows the rolling seven-day count.');
-  const lifetimeNote = changeDetail(`${id}-lifetime`, 'Lifetime transactions', weeklyChange(lifetimeCounts), 'The line follows the last seven completed UTC days.');
 
   return (
     <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[auto_1.5fr_1fr_1fr]">
@@ -291,13 +288,13 @@ export function Totals({ data: totals, loading, failed, groups }: ReturnType<typ
         label="Lifetime Transactions"
         activity={totals ? { num_transactions: totals.tx_count, amount_transferred: totals.tx_volume } : null}
         loading={loadingTotals}
-        trend={lifetimeCounts}
-        days={lifetimeTrend.map((sample) => sample.day)}
-        points={lifetimePoints}
-        detail={lifetimeNote}
+        trend={[]}
+        days={[]}
+        points={[]}
+        detail={null}
         disclosure={disclosure}
       />
-      <SummaryNote label="Transaction details" details={[weeklyNote, lifetimeNote, ...weeklyPoints, ...lifetimePoints]} disclosure={disclosure} />
+      <SummaryNote label="Transaction details" details={[weeklyNote, ...weeklyPoints]} disclosure={disclosure} />
     </dl>
   );
 }

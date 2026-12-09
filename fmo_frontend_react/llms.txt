@@ -61,15 +61,23 @@ Monitoring statistics cover only the public federations listed by the current Ob
   `active_assets` sums active public federations with available balances, not all
   public holdings, with `active_assets_reporting` and `active_assets_unknown`
   describing coverage.
-  `recent_activity` covers the 14 completed UTC days before `activity_today`.
+  `recent_activity` covers the 14 completed UTC days before `activity_today`:
+  dense, oldest first, with a zero entry for a day without activity.
   `today_tx_count` and `today_tx_volume` cover that unfinished UTC day.
   `custody_history` contains daily snapshots for the current UTC day and the 90
-  days before it. A sample is the day's last successful observation, not a
-  closing balance. Days the Observer did not sample are estimated from stored
-  peg-ins and peg-outs and have `estimated: true`; federations whose balance
-  cannot be rolled back, such as Wallet v2 ones, count in `unknown` there.
-  Compare like with like: estimates select federations differently from
-  samples.
+  days before it, oldest first. It is sparse: a day without a reportable
+  balance is omitted, not returned as zero or as an unknown entry. A sample is
+  the day's last successful observation, not a closing balance, over the
+  federations active by guardian health at that time. Days the Observer did
+  not sample are estimated from stored peg-ins and peg-outs and have
+  `estimated: true`; there a federation counts as active if it closed a
+  session that day and its latest known expiry had not passed. Wallet v2
+  balances are not reconstructed: federations using Wallet v2, or whose
+  stored amounts are not all resolved, count in `unknown` on estimated days.
+  `assets` sums the reporting federations only, and the active set can differ
+  from day to day, so a change between days is a change in that observed
+  subtotal. Compare like with like: estimates select federations differently
+  from samples.
 - `GET /federations/{id}` returns `session_count`, `total_assets_msat`, and
   `module_sessions` with the processing position of each observer module.
 - `GET /federations/{id}/summary` returns one federation summary, including

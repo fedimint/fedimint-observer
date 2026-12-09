@@ -18,7 +18,7 @@ test('unknown coverage does not become zero uptime or a connecting line', () => 
   ]);
 });
 
-test('header compares rolling weeks and uses completed UTC days for lifetime change', () => {
+test('header compares rolling weeks and draws no lifetime line without a dated baseline', () => {
   const totals = {
     tx_count: 200,
     tx_volume: 500_000,
@@ -28,22 +28,19 @@ test('header compares rolling weeks and uses completed UTC days for lifetime cha
     recent_activity: Array.from({ length: 14 }, (_, i) => ({ num_transactions: i + 1, amount_transferred: (i + 1) * 1000 })),
   };
   const nextDay = new Date('2026-12-08T00:03:00Z');
-  const { weekly, weeklyTrend, lifetimeTrend } = transactionSummary(totals, nextDay);
+  const summary = transactionSummary(totals, nextDay);
+  const { weekly, weeklyTrend } = summary;
   assert.deepEqual(weekly, { num_transactions: 77, amount_transferred: 77_000 });
   const weeklyCounts = weeklyTrend.map((sample) => sample.count);
   assert.deepEqual(weeklyCounts, [28, 35, 42, 49, 56, 63, 70, 77]);
   assert.deepEqual(weeklyTrend.map((sample) => sample.volume), [28_000, 35_000, 42_000, 49_000, 56_000, 63_000, 70_000, 77_000]);
-  assert.deepEqual(lifetimeTrend.map((sample) => sample.count), [113, 121, 130, 140, 151, 163, 176, 190]);
-  assert.deepEqual(lifetimeTrend.map((sample) => sample.volume), [410_000, 418_000, 427_000, 437_000, 448_000, 460_000, 473_000, 487_000]);
+  assert.equal(summary.lifetimeTrend, undefined);
   assert.equal(weeklyTrend[0].day.toISOString().slice(0, 10), '2026-11-29');
   assert.equal(weeklyTrend.at(-1).day.toISOString().slice(0, 10), '2026-12-06');
-  assert.deepEqual(weeklyTrend.map((sample) => sample.day), lifetimeTrend.map((sample) => sample.day));
   assert.equal(weeklyChange(weeklyCounts), 1.75);
-  const older = transactionSummary({ ...totals, activity_today: undefined, today_tx_volume: undefined }, nextDay);
-  assert.equal(older.lifetimeTrend.at(-1).day.toISOString().slice(0, 10), '2026-12-07');
-  assert(older.lifetimeTrend.every((sample) => sample.volume === null));
-  assert.deepEqual(transactionSummary({ ...totals, today_tx_count: undefined }).lifetimeTrend, []);
-  assert.deepEqual(transactionSummary({ ...totals, activity_pending: true }), { weekly, weeklyTrend: [], lifetimeTrend: [] });
+  const older = transactionSummary({ ...totals, activity_today: undefined }, nextDay);
+  assert.equal(older.weeklyTrend.at(-1).day.toISOString().slice(0, 10), '2026-12-07');
+  assert.deepEqual(transactionSummary({ ...totals, activity_pending: true }), { weekly, weeklyTrend: [] });
 });
 
 test('snapshot changes need both days exactly a week apart', () => {

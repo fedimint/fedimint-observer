@@ -18,7 +18,8 @@ pub struct FedimintTotals {
     /// Active federations with no known balance, left out of `active_assets`
     pub active_assets_unknown: Option<u64>,
     pub active_assets_reporting: Option<u64>,
-    /// Daily transaction activity for the last 14 completed UTC days.
+    /// Daily transaction activity for the last 14 completed UTC days: one
+    /// entry per day, oldest first, zero on a day without activity.
     #[serde(default)]
     pub recent_activity: Vec<FederationActivity>,
     /// Transactions dated to the current, unfinished UTC day.
@@ -30,7 +31,8 @@ pub struct FedimintTotals {
     /// Some daily activity is being rebuilt.
     #[serde(default)]
     pub activity_pending: bool,
-    /// Aggregate custody snapshots for this UTC day and the 90 before it.
+    /// Aggregate custody snapshots for this UTC day and the 90 before it,
+    /// oldest first. Sparse: a day without a reportable balance has no entry.
     #[serde(default)]
     pub custody_history: Vec<CustodySnapshot>,
 }

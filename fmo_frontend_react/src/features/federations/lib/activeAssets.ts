@@ -1,6 +1,6 @@
 import type { FedimintTotals } from '../../../types/api';
 
-const SCOPE = 'The sum of the balances available for the active public federations listed on this Observer. Offline and shut-down federations are left out';
+const SCOPE = 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it';
 
 export type ActiveAssetsStat =
   | { kind: 'unavailable'; title: string }

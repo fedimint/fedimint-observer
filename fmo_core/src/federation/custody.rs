@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Bound, RangeInclusive};
 
 use anyhow::Context;
@@ -28,7 +28,8 @@ pub(crate) struct DailyFlow {
 #[derive(Debug, Default)]
 pub(crate) struct CustodySource {
     /// Read from the same ledger snapshot as `flows`; `None` when no such
-    /// balance exists, so the federation's past balance is unknown
+    /// balance exists or the ledger has an unresolved amount at any time, so
+    /// the federation's past balance is unknown
     pub(crate) balance: Option<Amount>,
     pub(crate) expiry: Option<u64>,
     pub(crate) flows: BTreeMap<NaiveDate, DailyFlow>,
@@ -50,40 +51,30 @@ pub(crate) struct Estimates {
     pub(crate) examples: Vec<Inconsistent>,
 }
 
-/// Later flows not yet subtracted from a source's balance
-#[derive(Debug, Default, Clone, Copy)]
-struct Later {
-    msats: i128,
-    unresolved: bool,
-}
-
-impl Later {
-    fn add(&mut self, flow: DailyFlow) {
-        self.msats += i128::from(flow.delta);
-        self.unresolved |= flow.unresolved;
-    }
-}
-
 /// Ledger balances less later net flows, over each day's active federations.
-/// A federation is unknown on a day when it has no ledger balance or a later
-/// flow has an unresolved amount.
+/// A federation is unknown on every day when it has no ledger balance or any
+/// flow has an unresolved amount: the balance omits that amount too.
 pub(crate) fn estimate(
     sources: &[CustodySource],
     days: RangeInclusive<NaiveDate>,
 ) -> anyhow::Result<Estimates> {
     let (first, last) = (*days.start(), *days.end());
+    let anchors = sources
+        .iter()
+        .map(|source| {
+            source
+                .balance
+                .filter(|_| !source.flows.values().any(|flow| flow.unresolved))
+        })
+        .collect::<Vec<_>>();
     let mut later = sources
         .iter()
         .map(|source| {
-            let mut later = Later::default();
-            for flow in source
+            source
                 .flows
                 .range((Bound::Excluded(last), Bound::Unbounded))
-                .map(|(_, flow)| *flow)
-            {
-                later.add(flow);
-            }
-            later
+                .map(|(_, flow)| i128::from(flow.delta))
+                .sum::<i128>()
         })
         .collect::<Vec<_>>();
     let mut estimates = Estimates::default();
@@ -91,16 +82,18 @@ pub(crate) fn estimate(
     while day >= first {
         let end = day_end(day)?;
         let mut federations = Vec::with_capacity(sources.len());
-        for (index, (source, later)) in sources.iter().zip(&later).enumerate() {
+        for (index, ((source, anchor), later)) in
+            sources.iter().zip(&anchors).zip(&later).enumerate()
+        {
             let health = if source.active_days.contains(&day) {
                 FederationHealth::Online
             } else {
                 FederationHealth::Offline
             };
             let group = list::group_for(source.expiry, health, end);
-            let balance = match source.balance {
-                Some(now) if !later.unresolved => {
-                    let msats = i128::from(now.msats) - later.msats;
+            let balance = match anchor {
+                Some(now) => {
+                    let msats = i128::from(now.msats) - later;
                     let balance = u64::try_from(msats).ok().map(Amount::from_msats);
                     if balance.is_none() && group == list::FederationGroup::Active {
                         estimates.inconsistent += 1;
@@ -114,7 +107,7 @@ pub(crate) fn estimate(
                     }
                     balance
                 }
-                _ => None,
+                None => None,
             };
             federations.push((group, balance));
         }
@@ -123,7 +116,10 @@ pub(crate) fn estimate(
             estimates.days.push((day, assets));
         }
         for (source, later) in sources.iter().zip(later.iter_mut()) {
-            later.add(source.flows.get(&day).copied().unwrap_or_default());
+            *later += source
+                .flows
+                .get(&day)
+                .map_or(0, |flow| i128::from(flow.delta));
         }
         let Some(previous) = day.pred_opt() else {
             break;
@@ -183,6 +179,33 @@ pub(crate) async fn daily_flows(
             );
     }
     Ok(flows)
+}
+
+/// Federations with a ledger amount of `kinds` not resolved yet, at any time:
+/// their ledger balance omits it. Runs once per estimate, on the
+/// `federation_input_kinds` and `federation_output_kinds` indexes.
+pub(crate) async fn unresolved_ledgers(
+    client: &impl GenericClient,
+    kinds: &[String],
+) -> anyhow::Result<HashSet<FederationId>> {
+    client
+        .query(
+            "SELECT f.federation_id
+             FROM federations f
+             WHERE EXISTS (
+                       SELECT 1 FROM transaction_inputs ti
+                       WHERE ti.federation_id = f.federation_id AND ti.kind = ANY($1)
+                         AND ti.amount_msat IS NULL)
+                OR EXISTS (
+                       SELECT 1 FROM transaction_outputs t_o
+                       WHERE t_o.federation_id = f.federation_id AND t_o.kind = ANY($1)
+                         AND t_o.amount_msat IS NULL)",
+            &[&kinds],
+        )
+        .await?
+        .iter()
+        .map(|row| federation_id_from_db(&row.get::<_, Vec<u8>>(0)))
+        .collect()
 }
 
 /// The UTC days in `from..=to` on which each federation closed a session

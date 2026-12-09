@@ -17,12 +17,12 @@ function sumActivity(days: FederationActivity[]) {
 }
 
 export function transactionSummary(totals: FedimintTotals | null, today = new Date()) {
-  if (totals?.recent_activity?.length !== COMPARISON_DAYS) return { weekly: null, weeklyTrend: [], lifetimeTrend: [] };
+  if (totals?.recent_activity?.length !== COMPARISON_DAYS) return { weekly: null, weeklyTrend: [] };
 
   const history = totals.recent_activity;
   const lastWeek = history.slice(-WEEK_DAYS);
   const weekly = sumActivity(lastWeek);
-  if (totals.activity_pending) return { weekly, weeklyTrend: [], lifetimeTrend: [] };
+  if (totals.activity_pending) return { weekly, weeklyTrend: [] };
 
   const reportedDay = totals.activity_today ? new Date(totals.activity_today) : today;
   const unfinishedDay = Number.isNaN(reportedDay.getTime()) ? today : reportedDay;
@@ -36,20 +36,7 @@ export function transactionSummary(totals: FedimintTotals | null, today = new Da
     return { day: sampleDay(start), count: activity.num_transactions, volume: activity.amount_transferred };
   });
 
-  const { today_tx_count, today_tx_volume } = totals;
-  let count = today_tx_count == null ? -1 : totals.tx_count - today_tx_count - weekly.num_transactions;
-  if (count < 0) return { weekly, weeklyTrend, lifetimeTrend: [] };
-
-  const beforeWeek = today_tx_volume == null ? -1 : totals.tx_volume - today_tx_volume - weekly.amount_transferred;
-  let volume = beforeWeek >= 0 ? beforeWeek : null;
-  const lifetimeTrend: TransactionSample[] = [{ day: sampleDay(0), count, volume }];
-  for (const [index, activity] of lastWeek.entries()) {
-    count += activity.num_transactions;
-    if (volume != null) volume += activity.amount_transferred;
-    lifetimeTrend.push({ day: sampleDay(index + 1), count, volume });
-  }
-
-  return { weekly, weeklyTrend, lifetimeTrend };
+  return { weekly, weeklyTrend };
 }
 
 export function weeklySnapshots(history: CustodySnapshot[] = [], today = new Date()) {

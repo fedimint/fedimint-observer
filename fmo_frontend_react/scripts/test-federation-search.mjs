@@ -81,7 +81,7 @@ test('activeAssetsStat never shows unknown balances as zero', () => {
     {
       kind: 'held',
       msat: 0,
-      title: 'The sum of the balances available for the active public federations listed on this Observer. Offline and shut-down federations are left out.',
+      title: 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it.',
       coverage: '1 active federation',
     },
   );

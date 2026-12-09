@@ -122,7 +122,7 @@ export function CustodyChart({ snapshots, loading, error, onRetry }: CustodyChar
             <p className="mt-1 text-xs text-ink-3">Active public federations listed here · Last 90 days (UTC)</p>
           </div>
           <InfoTip label="About custody history" align="end" icon="info">
-            A sampled point is the last successful observation of that UTC day, not a closing balance. Days this Observer did not sample are estimated from its own record of peg-ins and peg-outs. A federation whose balance that record can’t reproduce, such as one using Wallet v2, counts as not reporting on those days. Amber points cover only some active federations. The 7-day change on the overview compares sampled days only.
+            A sampled point is the last successful observation of that UTC day, not a closing balance, over the federations whose guardians were reachable then. Days this Observer did not sample are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances are not reconstructed, so a federation using Wallet v2, or one whose record has amounts not yet resolved, counts as not reporting on estimated days. Amber points cover only some active federations. The 7-day change on the overview compares sampled days only, and the active federations can differ between them.
           </InfoTip>
         </div>
         <div className="mt-4">
