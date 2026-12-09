@@ -4,9 +4,9 @@ use super::*;
 use crate::manifold::seat_bindings::tests::signed_directory_with_name;
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_activity_source_metadata_upgrades_and_registers() -> anyhow::Result<()> {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(
@@ -116,9 +116,9 @@ async fn postgres_activity_source_metadata_upgrades_and_registers() -> anyhow::R
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_activity_source_backfill_omits_names_text_cannot_hold() -> anyhow::Result<()> {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(

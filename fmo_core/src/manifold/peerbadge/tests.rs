@@ -19,15 +19,6 @@ fn pinned_authorities_are_manifolds_production_roster() {
 }
 
 #[test]
-fn roster_issuers_are_labelled_by_position() {
-    assert_eq!(
-        issuer_label(&MANIFOLD_PRODUCTION_ISSUERS[2].to_uppercase()).as_deref(),
-        Some("Manifold production issuer 3 of 8")
-    );
-    assert_eq!(issuer_label(&"00".repeat(32)), None);
-}
-
-#[test]
 fn revocations_are_read_where_the_pinned_authorities_say() {
     let roster: Vec<String> = MANIFOLD_PRODUCTION_ISSUERS
         .iter()

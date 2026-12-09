@@ -6,9 +6,9 @@ use fedimint_core::encoding::Encodable;
 use super::federation_session_ranges;
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_federation_session_ranges_use_dated_bounds() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = crate::runtime::pool(&database, 1, false)?;
     let client = pool.get().await?;
     let first_id =

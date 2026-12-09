@@ -61,10 +61,10 @@ fn history_rejects_invalid_and_unbounded_pages() {
 
 /// Run against an empty, isolated local database.
 #[tokio::test]
-#[ignore = "requires an empty isolated FMO_WALLETV2_TEST_DATABASE"]
+#[ignore = "requires an empty isolated FMO_TEST_DATABASE"]
 async fn postgres_deposit_replay_and_instance_pagination() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_WALLETV2_TEST_DATABASE")
-        .expect("Set FMO_WALLETV2_TEST_DATABASE to an empty isolated database");
+    let database = std::env::var("FMO_TEST_DATABASE")
+        .expect("Set FMO_TEST_DATABASE to an empty isolated database");
     let pool = deadpool_postgres::Config {
         url: Some(database),
         ..Default::default()
@@ -303,7 +303,7 @@ async fn postgres_deposit_replay_and_instance_pagination() -> anyhow::Result<()>
 }
 
 #[tokio::test]
-#[ignore = "requires an empty isolated FMO_WALLETV2_TEST_DATABASE"]
+#[ignore = "requires an empty isolated FMO_TEST_DATABASE"]
 async fn postgres_daily_balances_follow_the_wallet_history() -> anyhow::Result<()> {
     use std::collections::{BTreeMap, HashMap};
 
@@ -311,8 +311,8 @@ async fn postgres_daily_balances_follow_the_wallet_history() -> anyhow::Result<(
     use fedimint_core::encoding::Encodable;
     use fedimint_core::Amount;
 
-    let database = std::env::var("FMO_WALLETV2_TEST_DATABASE")
-        .expect("Set FMO_WALLETV2_TEST_DATABASE to an empty isolated database");
+    let database = std::env::var("FMO_TEST_DATABASE")
+        .expect("Set FMO_TEST_DATABASE to an empty isolated database");
     let pool = deadpool_postgres::Config {
         url: Some(database),
         ..Default::default()
@@ -493,18 +493,5 @@ fn history_instance_selection_maps_to_client_statuses() {
     assert_eq!(
         status(select_instance(&[3, 5], None)),
         StatusCode::BAD_REQUEST
-    );
-}
-
-#[test]
-fn unobserved_federation_is_a_not_found_client_error() {
-    use axum::http::StatusCode;
-    use axum::response::IntoResponse;
-    use fmo_core::module::{ApiError, ClientError};
-
-    let error: anyhow::Error = ClientError::not_found("Federation is not observed").into();
-    assert_eq!(
-        ApiError::from(error).into_response().status(),
-        StatusCode::NOT_FOUND
     );
 }

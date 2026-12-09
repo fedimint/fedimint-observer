@@ -55,14 +55,10 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Test v2 migrations, accounting replay and instance pagination
         env:
-          FMO_WALLETV2_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
-          FMO_WORK_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
-          FMO_LNV2_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
-          FMO_MANIFOLD_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
+          FMO_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
         run: |
           nix develop -c bash -ec '
             PGHOST=127.0.0.1 PGPORT=${{ job.services.postgres.ports[5432] }} PGUSER=postgres PGPASSWORD=postgres \
               fmo_core/tests/run-session-time-repair.sh
-            cargo test -p fmo_core -p fmo_module_walletv2 -p fmo_module_lnv2 \
-              postgres_ -- --ignored --test-threads=1
+            cargo test --workspace postgres_ -- --ignored --test-threads=1
           '

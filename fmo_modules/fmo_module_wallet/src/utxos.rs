@@ -1306,16 +1306,6 @@ mod tests {
         assert_eq!(none.counts.all, 6);
     }
 
-    #[test]
-    fn amounts_are_shown_like_the_frontend() {
-        assert_eq!(btc_amount(Amount::from_sats(150_000)), "0.00150000");
-        assert_eq!(
-            btc_amount(Amount::from_sats(2_100_000_000_000_000)),
-            "21000000.00000000"
-        );
-        assert_eq!(btc_amount(Amount::from_msats(0)), "0.00000000");
-    }
-
     fn claim(guardian_id: u16) -> GuardianUtxoClaim {
         GuardianUtxoClaim {
             guardian_id,

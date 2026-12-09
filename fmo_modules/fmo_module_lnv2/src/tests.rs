@@ -3,45 +3,42 @@ use fedimint_core::core::IntoDynInstance;
 use super::*;
 
 #[tokio::test]
-async fn early_http_close_is_unreachable() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (socket, _) = listener.accept().await.unwrap();
-        drop(socket);
-    });
-    let error = reqwest::Client::new()
-        .get(format!("http://{address}/"))
-        .send()
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        public_http::classify_send_error(error),
-        probes::ProbeError::Unreachable(_)
-    ));
-    server.await.unwrap();
-}
-
-#[tokio::test]
-async fn malformed_http_response_is_bad_response() {
+async fn http_probe_classifies_unreachable_and_bad_responses() {
     use tokio::io::AsyncWriteExt;
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        socket.write_all(b"HTTP/1.1 xyz\r\n\r\n").await.unwrap();
+    let close_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let close_addr = close_listener.local_addr().unwrap();
+    let close_server = tokio::spawn(async move {
+        let (socket, _) = close_listener.accept().await.unwrap();
+        drop(socket);
     });
-    let error = reqwest::Client::new()
-        .get(format!("http://{address}/"))
+    let close_err = reqwest::Client::new()
+        .get(format!("http://{close_addr}/"))
         .send()
         .await
         .unwrap_err();
     assert!(matches!(
-        public_http::classify_send_error(error),
+        public_http::classify_send_error(close_err),
+        probes::ProbeError::Unreachable(_)
+    ));
+    close_server.await.unwrap();
+
+    let bad_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bad_addr = bad_listener.local_addr().unwrap();
+    let bad_server = tokio::spawn(async move {
+        let (mut socket, _) = bad_listener.accept().await.unwrap();
+        socket.write_all(b"HTTP/1.1 xyz\r\n\r\n").await.unwrap();
+    });
+    let bad_err = reqwest::Client::new()
+        .get(format!("http://{bad_addr}/"))
+        .send()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        public_http::classify_send_error(bad_err),
         probes::ProbeError::BadResponse(_)
     ));
-    server.await.unwrap();
+    bad_server.await.unwrap();
 }
 
 #[test]
@@ -56,8 +53,8 @@ fn lightning_time_vote_keeps_its_session_timestamp_behavior() {
 }
 
 #[test]
-fn registries_merge_urls_without_inventing_peer_agreement() {
-    let registrations = gateways::merge_registrations(vec![
+fn registries_merge_urls_reject_oversized_entries_and_require_complete_polls() {
+    let merged = gateways::merge_registrations(vec![
         (
             2,
             vec!["https://a.example/".into(), "https://a.example/".into()],
@@ -67,14 +64,21 @@ fn registries_merge_urls_without_inventing_peer_agreement() {
             vec!["https://a.example/".into(), "https://b.example/".into()],
         ),
     ]);
-    assert_eq!(registrations["https://a.example/"], vec![0, 2]);
-    assert_eq!(registrations["https://b.example/"], vec![0]);
+    assert_eq!(merged["https://a.example/"], vec![0, 2]);
+    assert_eq!(merged["https://b.example/"], vec![0]);
     assert_eq!(gateways::merge_registrations(vec![]).len(), 0);
-}
 
-#[test]
-fn partial_registry_polls_do_not_remove_existing_gateways() {
-    assert!(!gateways::complete_registry(7, 10));
+    let oversized = format!("https://gateway.example/{}", "abcdef0123456789".repeat(400));
+    let _: fedimint_core::util::SafeUrl = oversized.parse().expect("valid URL");
+    let normal = "https://normal.example/".to_owned();
+    let (bounded, complete) = gateways::bounded_registrations(vec![
+        (0, vec![oversized, normal.clone()]),
+        (1, vec![normal.clone()]),
+    ]);
+    assert_eq!(bounded.len(), 1);
+    assert_eq!(bounded[&normal], vec![0, 1]);
+    assert_eq!(complete, 1);
+    assert!(!gateways::complete_registry(complete, 2));
     assert!(!gateways::complete_registry(0, 0));
     assert!(gateways::complete_registry(10, 10));
 }
@@ -157,9 +161,9 @@ fn gateway_windows_and_outgoing_outcomes_are_explicit() {
 }
 
 #[tokio::test]
-#[ignore = "requires an empty isolated FMO_LNV2_TEST_DATABASE"]
+#[ignore = "requires an empty isolated FMO_TEST_DATABASE"]
 async fn postgres_probe_history_and_activity() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_LNV2_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = deadpool_postgres::Config {
         url: Some(database),
         ..Default::default()
@@ -521,9 +525,9 @@ async fn postgres_probe_history_and_activity() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires an empty isolated FMO_LNV2_TEST_DATABASE"]
+#[ignore = "requires an empty isolated FMO_TEST_DATABASE"]
 async fn postgres_v2_migration_and_admission_trim_existing_records() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_LNV2_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = deadpool_postgres::Config {
         url: Some(database),
         ..Default::default()
@@ -775,21 +779,6 @@ fn guardian_announcements_are_capped_and_ordered_by_agreement() {
     assert!(!registrations.contains_key("https://gw0256.example/"));
     let ordered = gateways::admission_order(registrations);
     assert_eq!(ordered[0], (shared, vec![0, 1]));
-}
-
-#[test]
-fn oversized_gateway_identity_keeps_valid_entries_and_incomplete_coverage() {
-    let oversized = format!("https://gateway.example/{}", "abcdef0123456789".repeat(400));
-    let _: fedimint_core::util::SafeUrl = oversized.parse().expect("valid URL");
-    let normal = "https://normal.example/".to_owned();
-    let (registrations, complete) = gateways::bounded_registrations(vec![
-        (0, vec![oversized, normal.clone()]),
-        (1, vec![normal.clone()]),
-    ]);
-    assert_eq!(registrations.len(), 1);
-    assert_eq!(registrations[&normal], vec![0, 1]);
-    assert_eq!(complete, 1);
-    assert!(!gateways::complete_registry(complete, 2));
 }
 
 // Use real local QUIC streams.
