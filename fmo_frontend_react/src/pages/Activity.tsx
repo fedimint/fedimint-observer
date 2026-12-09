@@ -19,7 +19,7 @@ import { api } from '../services/api';
 import type { ActivityInterval } from '../types/api';
 import { errorMessage } from '../utils/errors';
 
-const GRAINS = [{ value: 'federation', label: 'Federation transactions' }, { value: 'user', label: 'User transactions' }] as const;
+const GRAINS = [{ value: 'federation', label: 'Federation transactions' }, { value: 'user', label: 'User operations' }] as const;
 const MEASURES = [{ value: 'count', label: 'Count' }, { value: 'volume', label: 'Volume' }] as const;
 const FILTER_LABEL = 'flex min-w-0 flex-col gap-1.5 text-xs font-medium text-ink-2';
 const ACTIVITY_RETRY_MS = 30_000;
@@ -158,13 +158,13 @@ export function Activity() {
         <Panel>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
             <div className="flex flex-wrap gap-2">
-              <Segmented label="Transaction type" options={GRAINS} value={view.grain} onChange={(grain) => update({ grain })} />
+              <Segmented label="Activity type" options={GRAINS} value={view.grain} onChange={(grain) => update({ grain })} />
               <Segmented label="Metric" options={MEASURES} value={view.measure} onChange={(measure) => update({ measure })} />
             </div>
             <div className="ml-auto flex items-center gap-2">
               {data && <span className="text-xs text-ink-3" aria-live="polite">{data.federations} {data.federations === 1 ? 'federation' : 'federations'} matched</span>}
               <InfoTip label="How activity is counted" align="end" icon="info">
-                Federation activity counts each recorded transaction once, under its primary module: Lightning, then wallet, then mint. Its volume is the sum of the transaction's inputs. User activity counts operations users start, such as deposits, withdrawals and Lightning contract fundings. Operations are not distinct users or payments: one person or one payment can account for several. Volume uses known amounts. Dates are in UTC.
+                Federation activity counts each recorded transaction once, under its primary module: Lightning, then wallet, then stability pool, then mint. Its volume is the sum of the transaction's inputs. User activity counts operations users start, such as deposits, withdrawals and Lightning contract fundings. Operations are not distinct users or payments: one person or one payment can account for several. Volume uses known amounts. Dates are in UTC.
               </InfoTip>
             </div>
           </div>

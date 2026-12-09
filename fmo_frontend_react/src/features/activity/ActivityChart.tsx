@@ -37,10 +37,10 @@ export function ActivityChart({ data, view }: { data: ActivitySeries; view: Acti
   const visible = (Object.keys(MODULES) as ActivityModule[]).filter((module) => (totals.get(module) ?? 0) > 0);
   const grandTotal = visible.reduce((sum, module) => sum + (totals.get(module) ?? 0), 0);
   if (grandTotal === 0) {
-    return <EmptyState icon="signal" title={isVolume ? 'No recorded volume in this view' : 'No transactions in this view'} />;
+    return <EmptyState icon="signal" title={isVolume ? 'No recorded volume in this view' : view.grain === 'user' ? 'No user operations in this view' : 'No transactions in this view'} />;
   }
 
-  const metric = `${view.grain === 'user' ? 'User' : 'Federation'} transaction ${view.measure}`;
+  const metric = `${view.grain === 'user' ? 'User operation' : 'Federation transaction'} ${view.measure}`;
   const axes = axisStyle(theme);
   const series: BarSeriesOption[] = visible.map((module) => ({
     name: MODULES[module].label,
