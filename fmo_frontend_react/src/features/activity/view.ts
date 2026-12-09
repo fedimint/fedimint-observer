@@ -16,7 +16,7 @@ export const INTERVALS = {
 } satisfies Record<ActivityInterval, string>;
 
 export const SCOPES = {
-  all: 'All listed',
+  all: 'All observed',
   manifold: 'Manifold',
   selected: 'Custom',
 } satisfies Record<ActivityScope, string>;

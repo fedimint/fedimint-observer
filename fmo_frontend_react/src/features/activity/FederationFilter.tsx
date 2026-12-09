@@ -102,7 +102,7 @@ export function FederationFilter({ view, matched, onApply }: FederationFilterPro
       <Button
         ref={triggerRef}
         className="w-full min-w-0 justify-between text-ink sm:min-w-45"
-        aria-label={`Public federations, ${summary}`}
+        aria-label={`Federations, ${summary}`}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-controls={isOpen ? dialogId : undefined}
@@ -123,9 +123,9 @@ export function FederationFilter({ view, matched, onApply }: FederationFilterPro
           <form onSubmit={apply} className="flex max-h-[inherit] flex-col">
             <div className="mx-auto mt-2 h-1 w-8 shrink-0 rounded-full bg-line-strong sm:hidden" aria-hidden="true" />
             <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3">
-              <h2 id={titleId} className="sr-only">Public federation filters</h2>
-              <Segmented label="Public federation scope" options={SCOPE_OPTIONS} value={draft.scope} onChange={(scope) => changeDraft({ scope })} />
-              <Button variant="ghost" icon="close" aria-label="Close public federation filters" onClick={dismiss} />
+              <h2 id={titleId} className="sr-only">Federation filters</h2>
+              <Segmented label="Federation scope" options={SCOPE_OPTIONS} value={draft.scope} onChange={(scope) => changeDraft({ scope })} />
+              <Button variant="ghost" icon="close" aria-label="Close federation filters" onClick={dismiss} />
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pt-3 pb-4">
               <div className="grid grid-cols-2 gap-3">

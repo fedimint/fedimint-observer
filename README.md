@@ -18,8 +18,8 @@ These APIs live under the `/federations` path, you can find all the endpoints in
 One example is the [`/federations`](https://observer.fedimint.org/api/federations) endpoint itself that returns a list
 of all federations that are being observed.
 
-This API powers https://observer.fedimint.org. The public dashboard’s totals and activity cover only the public
-federations listed by that Observer. The frontend lives in `fmo_frontend_react` and uses React and TypeScript.
+This API is also the data source for the frontend that powers https://observer.fedimint.org. The frontend is hosted in
+the `fmo_frontend_react` directory and is built with React and TypeScript.
 
 Fedimint module support lives in independent crates under `fmo_modules/`.
 Mint, wallet and Lightning each have separate v1 and v2 implementations; the

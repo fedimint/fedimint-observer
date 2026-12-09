@@ -48,8 +48,8 @@ function Summary({ profile }: { profile: ManifoldGuardianProfile }) {
       <Kpi
         label="Seats"
         value={profile.seat_count.toLocaleString('en-US')}
-        detail={profile.seat_count === 0 ? 'No verified bindings' : `In ${plural(profile.federation_count, 'public federation')}`}
-        help="Verified seat bindings from this Observer’s public federation directory."
+        detail={profile.seat_count === 0 ? 'No verified bindings' : `In ${plural(profile.federation_count, 'federation')}`}
+        help="From federations' verified seat-binding directories; an advertisement alone never counts."
       />
       <Kpi
         label="Setup price"
@@ -76,7 +76,7 @@ function FederationsOperated({ profile }: { profile: ManifoldGuardianProfile }) 
   if (profile.seats.length === 0) {
     return (
       <EmptyState icon="key" title="No verified seats">
-        No listed public federation has a verified seat binding for this Manifold Guardian.
+        No observed federation's fedi:fman_seat_bindings names this Manifold Guardian. An advertisement alone is never taken as membership.
       </EmptyState>
     );
   }
@@ -262,8 +262,8 @@ export function ManifoldOperator() {
             <Card aria-labelledby="operated-title" className="order-1 min-w-0">
               <CardHeader
                 id="operated-title"
-                title="Public federations operated"
-                description="Verified seat bindings and guardian seat shares for federations listed on this Observer"
+                title="Federations operated"
+                description="Verified seat bindings, and how much of each federation this guardian controls"
               />
               <FederationsOperated profile={profile} />
             </Card>
