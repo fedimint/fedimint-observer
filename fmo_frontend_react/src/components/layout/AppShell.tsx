@@ -130,7 +130,7 @@ function Brand() {
       <img src="/fedimint.png" width="128" height="125" className="h-7 w-auto" alt="" />
       <span className="leading-tight">
         <span className="block text-sm font-semibold text-ink">Fedimint Observer</span>
-        <span className="block text-xs text-ink-3">Public federation monitoring</span>
+        <span className="block text-xs text-ink-3">Public federation monitor</span>
       </span>
     </Link>
   );
