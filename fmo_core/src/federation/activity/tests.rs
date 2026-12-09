@@ -19,12 +19,15 @@ fn bounds_dates_guardian_counts_and_selection() {
         scope: Scope::Selected,
         ..Default::default()
     };
-    assert_eq!(selected.selected_ids().unwrap(), Some(vec![vec![0xab; 32]]));
+    assert_eq!(
+        selected.selection().unwrap(),
+        Selection::Federations(vec![vec![0xab; 32]])
+    );
     assert!(SeriesQuery {
         scope: Scope::All,
         ..selected
     }
-    .selected_ids()
+    .selection()
     .is_err());
     assert!(SeriesQuery {
         min_guardians: Some(4),
@@ -50,7 +53,10 @@ fn reads_activity_query_parameters_from_http() {
         .unwrap();
     let Query(params) = Query::<SeriesQuery>::try_from_uri(&uri).unwrap();
     assert_eq!(params.interval, ActivityInterval::Weekday);
-    assert_eq!(params.selected_ids().unwrap(), Some(Vec::new()));
+    assert_eq!(
+        params.selection().unwrap(),
+        Selection::Federations(Vec::new())
+    );
     assert_eq!(params.min_guardians, Some(4));
 }
 
@@ -109,7 +115,7 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
         interval: ActivityInterval::Week,
         ..Default::default()
     };
-    let result = load_series(&tx, &week, from, to, None).await?;
+    let result = load_series(&tx, &week, &Selection::All, from, to).await?;
     assert_eq!((result.federations, result.pending_federations), (2, 1));
     assert_eq!(result.buckets.len(), 1);
     let bucket = &result.buckets[0];
@@ -130,7 +136,7 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
         interval: ActivityInterval::Weekday,
         ..Default::default()
     };
-    let result = load_series(&tx, &manifold, from, to, None).await?;
+    let result = load_series(&tx, &manifold, &Selection::Manifold, from, to).await?;
     assert_eq!((result.federations, result.pending_federations), (1, 0));
     let buckets = result
         .buckets
@@ -146,7 +152,7 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
         &[&alpha],
     )
     .await?;
-    let result = load_series(&tx, &manifold, from, to, None).await?;
+    let result = load_series(&tx, &manifold, &Selection::Manifold, from, to).await?;
     assert_eq!(result.federations, 0, "Historical bindings do not qualify");
     assert!(result.buckets.is_empty());
 
@@ -159,9 +165,9 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
     let result = load_series(
         &tx,
         &selected,
+        &Selection::Federations(vec![alpha.clone(), bravo.clone()]),
         from,
         to,
-        Some(vec![alpha.clone(), bravo.clone()]),
     )
     .await?;
     assert_eq!(result.federations, 1);
@@ -170,7 +176,14 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
         2,
         "Picker labels survive guardian filters"
     );
-    let result = load_series(&tx, &selected, from, to, Some(Vec::new())).await?;
+    let result = load_series(
+        &tx,
+        &selected,
+        &Selection::Federations(Vec::new()),
+        from,
+        to,
+    )
+    .await?;
     assert_eq!(result.federations, 0);
     assert!(result.buckets.is_empty());
 
@@ -178,7 +191,7 @@ async fn postgres_activity_api_filters_groups_and_pages_rollups() -> anyhow::Res
         max_guardians: Some(2),
         ..Default::default()
     };
-    let result = load_series(&tx, &guardians, from, to, None).await?;
+    let result = load_series(&tx, &guardians, &Selection::All, from, to).await?;
     assert_eq!((result.federations, result.pending_federations), (1, 1));
 
     let first = read_source_page(&tx, "", None, 1).await?;

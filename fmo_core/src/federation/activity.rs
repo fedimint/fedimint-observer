@@ -122,6 +122,24 @@ enum Scope {
     Selected,
 }
 
+/// The federations a series covers: a selection always carries its IDs, so a
+/// selected series can never run unfiltered
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Selection {
+    All,
+    Manifold,
+    Federations(Vec<Vec<u8>>),
+}
+
+impl Selection {
+    fn ids(&self) -> Option<&[Vec<u8>]> {
+        match self {
+            Selection::Federations(ids) => Some(ids),
+            Selection::All | Selection::Manifold => None,
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct SeriesQuery {
     from: Option<NaiveDate>,
@@ -150,17 +168,22 @@ impl SeriesQuery {
         Ok((from, to))
     }
 
-    fn selected_ids(&self) -> Result<Option<Vec<Vec<u8>>>, ClientError> {
+    fn selection(&self) -> Result<Selection, ClientError> {
         let ids = self.ids.as_deref().unwrap_or_default();
+        let unselected = match self.scope {
+            Scope::All => Selection::All,
+            Scope::Manifold => Selection::Manifold,
+            Scope::Selected => Selection::Federations(Vec::new()),
+        };
         if self.scope != Scope::Selected {
             return if ids.is_empty() {
-                Ok(None)
+                Ok(unselected)
             } else {
                 Err(ClientError::bad_request("ids requires scope=selected"))
             };
         }
         if ids.is_empty() {
-            return Ok(Some(Vec::new()));
+            return Ok(unselected);
         }
         if ids.len() > MAX_SELECTION * (FEDERATION_ID_LENGTH + 1) - 1 {
             return Err(ClientError::bad_request("Select up to 64 federations"));
@@ -175,7 +198,7 @@ impl SeriesQuery {
                     .map_err(|_| ClientError::bad_request("Invalid federation ID in ids"))
             })
             .collect::<Result<BTreeSet<_>, _>>()?;
-        Ok(Some(ids.into_iter().collect()))
+        Ok(Selection::Federations(ids.into_iter().collect()))
     }
 
     fn check_guardian_range(&self) -> Result<(), ClientError> {
@@ -198,11 +221,11 @@ pub(super) async fn series(
 ) -> crate::error::Result<Json<FederationActivitySeries>> {
     let today = Utc::now().date_naive();
     let (from, to) = params.range(today)?;
-    let requested = params.selected_ids()?;
+    let selection = params.selection()?;
     params.check_guardian_range()?;
 
     let observer = &state.federation_observer;
-    if params.scope == Scope::All
+    if selection == Selection::All
         && params.min_guardians.is_none()
         && params.max_guardians.is_none()
         && params.interval == ActivityInterval::Day
@@ -216,24 +239,26 @@ pub(super) async fn series(
             }
         }
 
-        let series = load_series(&observer.connection().await?, &params, from, to, None).await?;
+        let series =
+            load_series(&observer.connection().await?, &params, &selection, from, to).await?;
         *cached = Some((Instant::now(), series.clone()));
         return Ok(Json(series));
     }
 
     Ok(Json(
-        load_series(&observer.connection().await?, &params, from, to, requested).await?,
+        load_series(&observer.connection().await?, &params, &selection, from, to).await?,
     ))
 }
 
 async fn load_series(
     connection: &impl GenericClient,
     params: &SeriesQuery,
+    selection: &Selection,
     from: NaiveDate,
     to: NaiveDate,
-    requested: Option<Vec<Vec<u8>>>,
 ) -> anyhow::Result<FederationActivitySeries> {
-    let selected = match requested.as_deref() {
+    let requested = selection.ids();
+    let selected = match requested {
         Some(ids) if !ids.is_empty() => connection
             .query(SELECTED_SOURCES_SQL, &[&ids])
             .await?
@@ -259,7 +284,7 @@ async fn load_series(
                 &requested,
                 &params.min_guardians.map(i32::from),
                 &params.max_guardians.map(i32::from),
-                &(params.scope == Scope::Manifold),
+                &(*selection == Selection::Manifold),
                 &SEAT_BINDINGS_OBSERVATION,
             ],
         )

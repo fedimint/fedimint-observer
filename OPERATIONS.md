@@ -111,6 +111,20 @@ Each sparse bucket returns `module`, `federation_count`, `federation_volume_msat
 `federations` includes every match. While a federation is rebuilding, it counts
 toward `pending_federations` and its activity is omitted from the buckets.
 
+Each transaction counts once, under its primary module: the first of `lnv2`,
+`ln`, `walletv2`, `wallet`, `stability_pool`, `mintv2` and `mint` among its
+inputs and outputs, else `other`. `federation_count` counts those transactions
+and `federation_volume_msat` sums their input amounts. `user_count` and
+`user_volume_msat` count operations users start: a funded transaction whose
+primary module is not Lightning (for wallet modules, the wallet side's
+amount), each first funding of a Lightning contract, and each Lightning v2
+output with a known amount. These are module operations, not distinct users or
+payments.
+
+Every source is a public federation's ledger, but a bucket with one federation
+and a handful of operations, such as a single day under the Custom scope, can
+reveal individual amounts to anyone who already knows one of those payments.
+
 `GET /federations/activity/sources` returns federation IDs, names, and
 configured guardian counts. It accepts `search` by name or ID prefix plus the
 standard `limit` and `after` cursor.
