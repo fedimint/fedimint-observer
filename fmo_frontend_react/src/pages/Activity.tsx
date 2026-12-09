@@ -138,7 +138,7 @@ export function Activity() {
   const viewQuery = activityViewParams(view).toString();
   const result = useApiResource(
     async (signal) => ({ query, series: await api.getActivity(query, signal) }),
-    [query], { resetOnError: true },
+    [query],
   );
   const data = result.data?.query === query ? result.data.series : null;
   const update = (changes: Partial<ActivityView>) => {
@@ -179,7 +179,7 @@ export function Activity() {
               </InfoTip>
             </div>
           </div>
-          {result.failed ? (
+          {result.failed && !pending ? (
             <ErrorState title="Could not load activity" message={errorMessage(result.error)} onRetry={reload} />
           ) : !data ? (
             <div role="status" aria-label="Loading activity"><Skeleton className="h-88" /></div>
@@ -188,7 +188,7 @@ export function Activity() {
           ) : (
             <>
               {pending > 0 && <p role="status" className="mb-4 text-sm text-ink-3">
-                Preparing activity for {pending} of {data.federations} public {data.federations === 1 ? 'federation' : 'federations'}. This view refreshes automatically.
+                Preparing activity for {pending} of {data.federations} public {data.federations === 1 ? 'federation' : 'federations'}. {result.failed ? 'The last refresh failed; this view keeps retrying.' : 'This view refreshes automatically.'}
               </p>}
               {pending < data.federations && <ActivityChart data={data} view={view} />}
             </>
