@@ -208,10 +208,6 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
             ])
         )])
     );
-    assert_eq!(
-        unresolved_ledgers(&tx, &kinds).await?,
-        HashSet::from([alpha_id])
-    );
     let sessions = session_days(&tx, day(0), day(2)).await?;
     assert_eq!(
         sessions,
@@ -257,57 +253,6 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
             (day(1), 7, 1, 0, Some(9), false),
             (day(2), 11, 2, 1, None, true),
         ]
-    );
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
-async fn postgres_an_unresolved_deposit_before_the_window_leaves_the_ledger_unknown(
-) -> anyhow::Result<()> {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
-    let mut connection = pool.get().await?;
-    let tx = connection.transaction().await?;
-    tx.batch_execute(
-        "CREATE TEMP TABLE federations(federation_id BYTEA PRIMARY KEY);
-         CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
-         CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);",
-    )
-    .await?;
-    let (pending, settled, other_kind) = (vec![0xaa_u8; 32], vec![0xbb_u8; 32], vec![0xcc_u8; 32]);
-    tx.execute(
-        "INSERT INTO federations VALUES ($1), ($2), ($3)",
-        &[&pending, &settled, &other_kind],
-    )
-    .await?;
-    tx.execute(
-        "INSERT INTO transaction_inputs VALUES
-             ($1, '\\x01', 'wallet', NULL), ($2, '\\x02', 'wallet', 700), ($3, '\\x03', 'mint', NULL)",
-        &[&pending, &settled, &other_kind],
-    )
-    .await?;
-    tx.execute(
-        "INSERT INTO transaction_outputs VALUES ($1, '\\x02', 'wallet', 200)",
-        &[&settled],
-    )
-    .await?;
-
-    let kinds = ["wallet".to_owned()];
-    assert_eq!(
-        unresolved_ledgers(&tx, &kinds).await?,
-        HashSet::from([federation_id_from_db(&pending)?])
-    );
-    tx.execute(
-        "INSERT INTO transaction_outputs VALUES ($1, '\\x04', 'wallet', NULL)",
-        &[&settled],
-    )
-    .await?;
-    assert_eq!(
-        unresolved_ledgers(&tx, &kinds).await?,
-        HashSet::from([
-            federation_id_from_db(&pending)?,
-            federation_id_from_db(&settled)?
-        ])
     );
     Ok(())
 }

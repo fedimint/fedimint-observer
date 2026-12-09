@@ -937,6 +937,8 @@ impl FederationObserver {
             "SELECT to_regclass('federation_activity_sources') IS NOT NULL
                 AND to_regclass('federation_activity_sources_guardians') IS NOT NULL
                 AND to_regclass('session_time_repairs_activity_pending') IS NOT NULL
+                AND to_regclass('transaction_inputs_unresolved_wallet') IS NOT NULL
+                AND to_regclass('transaction_outputs_unresolved_wallet') IS NOT NULL
                 AND EXISTS (SELECT 1 FROM pg_attribute
                     WHERE attrelid = to_regclass('observer_daily_custody')
                       AND attname = 'observed_federations' AND NOT attisdropped)
@@ -2167,36 +2169,46 @@ impl FederationObserver {
 
     async fn sample_custody(self) -> anyhow::Result<()> {
         loop {
-            let observed_at = Utc::now();
             let health = self.get_guardian_health_summary(None).await?;
-            let assets = tokio::time::timeout(ACTIVE_ASSETS_DEADLINE, self.active_assets(&health))
-                .await
-                .context("Custody sample timed out")??;
-            if assets.reporting > 0 {
-                self.connection()
-                    .await?
-                    .execute(
-                        "INSERT INTO observer_daily_custody
-                             (day, observed_at, assets_msat, reporting, unknown, observed_federations)
-                         VALUES ($1, $2, $3, $4, $5, (SELECT count(*) FROM federations))
-                         ON CONFLICT (day) DO UPDATE SET observed_at = EXCLUDED.observed_at,
-                             assets_msat = EXCLUDED.assets_msat, reporting = EXCLUDED.reporting,
-                             unknown = EXCLUDED.unknown, observed_federations = EXCLUDED.observed_federations,
-                             estimated = false
-                         WHERE observer_daily_custody.estimated
-                            OR observer_daily_custody.observed_at < EXCLUDED.observed_at",
-                        &[
-                            &observed_at.date_naive(),
-                            &observed_at,
-                            &i64::try_from(assets.held.msats)?,
-                            &i64::try_from(assets.reporting)?,
-                            &i64::try_from(assets.unknown)?,
-                        ],
-                    )
-                    .await?;
-            }
+            self.record_custody_sample(&health, Utc::now()).await?;
             sleep(CUSTODY_SAMPLE_INTERVAL).await;
         }
+    }
+
+    /// Stores the day's sample unless no active federation reported a balance
+    async fn record_custody_sample(
+        &self,
+        health: &BTreeMap<FederationId, FederationHealth>,
+        observed_at: chrono::DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        let assets = tokio::time::timeout(ACTIVE_ASSETS_DEADLINE, self.active_assets(health))
+            .await
+            .context("Custody sample timed out")??;
+        if assets.reporting == 0 {
+            return Ok(());
+        }
+        self.connection()
+            .await?
+            .execute(
+                "INSERT INTO observer_daily_custody
+                     (day, observed_at, assets_msat, reporting, unknown, observed_federations)
+                 VALUES ($1, $2, $3, $4, $5, (SELECT count(*) FROM federations))
+                 ON CONFLICT (day) DO UPDATE SET observed_at = EXCLUDED.observed_at,
+                     assets_msat = EXCLUDED.assets_msat, reporting = EXCLUDED.reporting,
+                     unknown = EXCLUDED.unknown, observed_federations = EXCLUDED.observed_federations,
+                     estimated = false
+                 WHERE observer_daily_custody.estimated
+                    OR observer_daily_custody.observed_at < EXCLUDED.observed_at",
+                &[
+                    &observed_at.date_naive(),
+                    &observed_at,
+                    &i64::try_from(assets.held.msats)?,
+                    &i64::try_from(assets.reporting)?,
+                    &i64::try_from(assets.unknown)?,
+                ],
+            )
+            .await?;
+        Ok(())
     }
 
     async fn estimate_custody_history(self) -> anyhow::Result<()> {
@@ -2235,7 +2247,6 @@ impl FederationObserver {
             return Ok(());
         }
         let legacy = wallet_assets(&transaction, None).await?;
-        let unresolved = custody::unresolved_ledgers(&transaction, &kinds).await?;
         let mut flows = custody::daily_flows(&transaction, first, &kinds).await?;
         let mut active_days = custody::session_days(&transaction, first, last).await?;
         transaction.commit().await?;
@@ -2245,9 +2256,7 @@ impl FederationObserver {
             .map(|federation| {
                 let id = federation.federation_id;
                 custody::CustodySource {
-                    balance: (!unresolved.contains(&id))
-                        .then(|| self.ledger_balance(federation, &legacy))
-                        .flatten(),
+                    balance: self.ledger_balance(federation, &legacy),
                     expiry: expiry_timestamp(metas.remove(&id).as_ref(), federation),
                     flows: flows.remove(&id).unwrap_or_default(),
                     active_days: active_days.remove(&id).unwrap_or_default(),
@@ -2282,7 +2291,7 @@ impl FederationObserver {
     /// The wallet balance from Observer's own ledger, which the flows can roll
     /// back. A configured module whose balance is polled live has no cutoff
     /// shared with the ledger, so that federation's past balance is unknown,
-    /// as is a negative ledger balance.
+    /// as is an incomplete or negative ledger balance.
     fn ledger_balance(
         &self,
         federation: &Federation,
@@ -2698,25 +2707,39 @@ fn expiry_timestamp(meta: Option<&MetaFields>, federation: &Federation) -> Optio
         })
 }
 
-/// What each federation's wallet holds: all peg-ins minus all peg-outs. A
-/// negative net is invalid, so that federation's balance is unknown (`None`)
-/// and the others are unaffected.
+/// What each federation's wallet holds: all peg-ins minus all peg-outs, read
+/// in one statement with whether any wallet amount is unresolved. An
+/// incomplete or negative net is unknown (`None`) and leaves the other
+/// federations unaffected.
 async fn wallet_assets(
     client: &impl GenericClient,
     only: Option<FederationId>,
 ) -> anyhow::Result<HashMap<FederationId, Option<Amount>>> {
     let mut assets = HashMap::new();
+    let mut incomplete = 0_usize;
     let mut invalid = 0_usize;
     let mut examples = Vec::new();
     for row in client
         .query(
-            "SELECT federation_id, wallet_in_msat - wallet_out_msat FROM federation_totals
-             WHERE $1::bytea IS NULL OR federation_id = $1",
+            "SELECT ft.federation_id, ft.wallet_in_msat - ft.wallet_out_msat,
+                    EXISTS (SELECT 1 FROM transaction_inputs ti
+                            WHERE ti.federation_id = ft.federation_id AND ti.kind = 'wallet'
+                              AND ti.amount_msat IS NULL)
+                    OR EXISTS (SELECT 1 FROM transaction_outputs t_o
+                               WHERE t_o.federation_id = ft.federation_id AND t_o.kind = 'wallet'
+                                 AND t_o.amount_msat IS NULL)
+             FROM federation_totals ft
+             WHERE $1::bytea IS NULL OR ft.federation_id = $1",
             &[&federation_filter(only)],
         )
         .await?
     {
         let federation_id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
+        if row.get::<_, bool>(2) {
+            incomplete += 1;
+            assets.insert(federation_id, None);
+            continue;
+        }
         let net = row.get::<_, i64>(1);
         let amount = u64::try_from(net).ok().map(Amount::from_msats);
         if amount.is_none() {
@@ -2732,6 +2755,12 @@ async fn wallet_assets(
             count = invalid,
             ?examples,
             "Negative wallet ledger balance; those federations count as unknown"
+        );
+    }
+    if incomplete > 0 {
+        debug!(
+            count = incomplete,
+            "Wallet amounts not resolved yet; those federations count as unknown"
         );
     }
     Ok(assets)

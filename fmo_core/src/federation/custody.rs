@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Bound, RangeInclusive};
 
 use anyhow::Context;
@@ -179,33 +179,6 @@ pub(crate) async fn daily_flows(
             );
     }
     Ok(flows)
-}
-
-/// Federations with a ledger amount of `kinds` not resolved yet, at any time:
-/// their ledger balance omits it. Runs once per estimate, on the
-/// `federation_input_kinds` and `federation_output_kinds` indexes.
-pub(crate) async fn unresolved_ledgers(
-    client: &impl GenericClient,
-    kinds: &[String],
-) -> anyhow::Result<HashSet<FederationId>> {
-    client
-        .query(
-            "SELECT f.federation_id
-             FROM federations f
-             WHERE EXISTS (
-                       SELECT 1 FROM transaction_inputs ti
-                       WHERE ti.federation_id = f.federation_id AND ti.kind = ANY($1)
-                         AND ti.amount_msat IS NULL)
-                OR EXISTS (
-                       SELECT 1 FROM transaction_outputs t_o
-                       WHERE t_o.federation_id = f.federation_id AND t_o.kind = ANY($1)
-                         AND t_o.amount_msat IS NULL)",
-            &[&kinds],
-        )
-        .await?
-        .iter()
-        .map(|row| federation_id_from_db(&row.get::<_, Vec<u8>>(0)))
-        .collect()
 }
 
 /// The UTC days in `from..=to` on which each federation closed a session

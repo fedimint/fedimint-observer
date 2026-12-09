@@ -84,7 +84,7 @@ The observer has to keep working as federations, sessions and gateways grow.
 - Support light and dark mode and phone widths.
 - Dashboard headings (stat labels and section and panel titles on the
   overview and Activity pages) use title case: capitalize every word except
-  articles, conjunctions and prepositions ("BTC Custodied by Public
+  articles, conjunctions and prepositions ("BTC Reported by Active
   Federations", "Shut-Down Public Federations", "BTC Custody over Time").
 - Write other copy in sentence case, and start every piece of text with a capital
   letter: titles, labels, values, details, badges, stamps, and each part

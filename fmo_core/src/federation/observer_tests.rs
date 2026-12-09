@@ -732,6 +732,8 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
                  wallet_in_msat BIGINT NOT NULL,
                  wallet_out_msat BIGINT NOT NULL
              );
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);
              CREATE TEMP TABLE federation_observations(
                  federation_id BYTEA NOT NULL,
                  kind TEXT NOT NULL,
@@ -1050,7 +1052,9 @@ async fn postgres_a_negative_ledger_balance_is_unknown_without_failing_the_other
     connection
         .batch_execute(
             "CREATE TEMP TABLE federation_totals(
-                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);",
+                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);",
         )
         .await?;
     let (_, config, _, _, _) = endpoint_test_config();
@@ -1131,6 +1135,7 @@ async fn postgres_earlier_v15_upgrade_keeps_activity_repair_progress() -> anyhow
     db.batch_execute(
         "DROP TABLE federation_activity_sources, observer_daily_custody;
          DROP INDEX session_time_repairs_activity_pending;
+         DROP INDEX transaction_inputs_unresolved_wallet, transaction_outputs_unresolved_wallet;
          INSERT INTO federations VALUES ('\\x01', '\\x00');
          INSERT INTO session_time_repairs VALUES ('\\x01', -1, 7, '2026-12-01 10:00+00');
          INSERT INTO federation_module_activity VALUES ('\\x01', '2026-11-30', 'ln', 4, 1350, 1, 700);",
@@ -1182,5 +1187,144 @@ async fn postgres_earlier_v15_upgrade_keeps_activity_repair_progress() -> anyhow
          DROP SCHEMA IF EXISTS {ln_schema} CASCADE;"
     ))
     .await?;
+    Ok(())
+}
+
+/// One federation with a complete ledger and one whose only unresolved wallet
+/// amount is in a session before the custody window; both close a session on
+/// `active_day`.
+async fn custody_coverage_fixture(
+    pool: &deadpool_postgres::Pool,
+    active_day: chrono::NaiveDate,
+) -> anyhow::Result<()> {
+    let complete = summary_test_config("wss://complete.example.com", None);
+    let pending = summary_test_config("wss://pending.example.com", None);
+    let complete_key = complete
+        .global
+        .calculate_federation_id()
+        .consensus_encode_to_vec();
+    let pending_key = pending
+        .global
+        .calculate_federation_id()
+        .consensus_encode_to_vec();
+    let before_window = active_day - chrono::Days::new(120);
+    let connection = pool.get().await?;
+    connection
+        .batch_execute(
+            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL, config BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_observations(
+                 federation_id BYTEA NOT NULL, kind TEXT NOT NULL, data JSONB NOT NULL,
+                 observed_at TIMESTAMPTZ NOT NULL DEFAULT now());
+             CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
+             CREATE TEMP TABLE federation_totals(
+                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE transactions(federation_id BYTEA, txid BYTEA, session_index INTEGER);
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE session_times(
+                 federation_id BYTEA, session_index INTEGER, estimated_session_timestamp TIMESTAMP);
+             CREATE TEMP TABLE observer_daily_custody(
+                 day DATE PRIMARY KEY, observed_at TIMESTAMPTZ NOT NULL, assets_msat BIGINT NOT NULL,
+                 reporting BIGINT NOT NULL, unknown BIGINT NOT NULL, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false);",
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federations VALUES ($1, $2), ($3, $4)",
+            &[
+                &complete_key,
+                &complete.consensus_encode_to_vec(),
+                &pending_key,
+                &pending.consensus_encode_to_vec(),
+            ],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_totals VALUES ($1, 900, 200), ($2, 500, 0)",
+            &[&complete_key, &pending_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO session_times VALUES
+                 ($1, 0, $3::date + TIME '12:00'),
+                 ($2, 0, $4::date + TIME '12:00'), ($2, 1, $3::date + TIME '12:00')",
+            &[&complete_key, &pending_key, &active_day, &before_window],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO transactions VALUES ($1, '\\x01', 0)",
+            &[&pending_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO transaction_inputs VALUES ($1, '\\x01', 'wallet', NULL)",
+            &[&pending_key],
+        )
+        .await?;
+    Ok(())
+}
+
+async fn stored_custody(
+    pool: &deadpool_postgres::Pool,
+) -> anyhow::Result<Vec<(chrono::NaiveDate, i64, i64, i64, bool)>> {
+    Ok(pool
+        .get()
+        .await?
+        .query(
+            "SELECT day, assets_msat, reporting, unknown, estimated FROM observer_daily_custody ORDER BY day",
+            &[],
+        )
+        .await?
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
+        .collect())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_custody_estimates_leave_out_a_ledger_unresolved_before_the_window(
+) -> anyhow::Result<()> {
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date");
+    let yesterday = today.pred_opt().expect("valid date");
+    custody_coverage_fixture(&pool, yesterday).await?;
+    let observer = endpoint_test_observer(pool.clone()).await?;
+
+    observer.estimate_custody(today).await?;
+    assert_eq!(
+        stored_custody(&pool).await?,
+        [(yesterday, 700, 1, 1, true)],
+        "only the complete ledger is rolled back; the other federation is unknown"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_custody_samples_count_an_unresolved_ledger_as_unknown() -> anyhow::Result<()> {
+    use fmo_api_types::FederationHealth;
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let observed_at = chrono::Utc::now();
+    custody_coverage_fixture(&pool, observed_at.date_naive()).await?;
+    let observer = endpoint_test_observer(pool.clone()).await?;
+    let health = observer
+        .list_federations()
+        .await?
+        .into_iter()
+        .map(|federation| (federation.federation_id, FederationHealth::Online))
+        .collect();
+
+    observer.record_custody_sample(&health, observed_at).await?;
+    assert_eq!(
+        stored_custody(&pool).await?,
+        [(observed_at.date_naive(), 700, 1, 1, false)],
+        "the sample holds only the complete ledger's balance"
+    );
     Ok(())
 }

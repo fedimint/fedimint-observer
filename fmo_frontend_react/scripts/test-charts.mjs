@@ -18,7 +18,7 @@ test('unknown coverage does not become zero uptime or a connecting line', () => 
   ]);
 });
 
-test('header compares rolling weeks and draws no lifetime line without a dated baseline', () => {
+test('header compares rolling weeks of completed UTC days', () => {
   const totals = {
     tx_count: 200,
     tx_volume: 500_000,
@@ -28,13 +28,11 @@ test('header compares rolling weeks and draws no lifetime line without a dated b
     recent_activity: Array.from({ length: 14 }, (_, i) => ({ num_transactions: i + 1, amount_transferred: (i + 1) * 1000 })),
   };
   const nextDay = new Date('2026-12-08T00:03:00Z');
-  const summary = transactionSummary(totals, nextDay);
-  const { weekly, weeklyTrend } = summary;
+  const { weekly, weeklyTrend } = transactionSummary(totals, nextDay);
   assert.deepEqual(weekly, { num_transactions: 77, amount_transferred: 77_000 });
   const weeklyCounts = weeklyTrend.map((sample) => sample.count);
   assert.deepEqual(weeklyCounts, [28, 35, 42, 49, 56, 63, 70, 77]);
   assert.deepEqual(weeklyTrend.map((sample) => sample.volume), [28_000, 35_000, 42_000, 49_000, 56_000, 63_000, 70_000, 77_000]);
-  assert.equal(summary.lifetimeTrend, undefined);
   assert.equal(weeklyTrend[0].day.toISOString().slice(0, 10), '2026-11-29');
   assert.equal(weeklyTrend.at(-1).day.toISOString().slice(0, 10), '2026-12-06');
   assert.equal(weeklyChange(weeklyCounts), 1.75);

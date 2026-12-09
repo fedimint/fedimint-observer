@@ -238,3 +238,11 @@ ALTER TABLE observer_daily_custody ADD COLUMN IF NOT EXISTS estimated BOOLEAN NO
 
 CREATE INDEX IF NOT EXISTS session_time_repairs_activity_pending ON session_time_repairs (federation_id)
     WHERE block_height = -1 OR attempted_at IS NOT NULL;
+
+-- A federation's wallet balance is unknown while any of its wallet amounts is
+-- unresolved. Such rows are rare, so every custody read checks these small
+-- indexes instead of the federation's wallet history.
+CREATE INDEX IF NOT EXISTS transaction_inputs_unresolved_wallet ON transaction_inputs (federation_id)
+    WHERE kind = 'wallet' AND amount_msat IS NULL;
+CREATE INDEX IF NOT EXISTS transaction_outputs_unresolved_wallet ON transaction_outputs (federation_id)
+    WHERE kind = 'wallet' AND amount_msat IS NULL;

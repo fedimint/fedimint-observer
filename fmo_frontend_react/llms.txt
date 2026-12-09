@@ -72,8 +72,10 @@ Monitoring statistics cover only the public federations listed by the current Ob
   not sample are estimated from stored peg-ins and peg-outs and have
   `estimated: true`; there a federation counts as active if it closed a
   session that day and its latest known expiry had not passed. Wallet v2
-  balances are not reconstructed: federations using Wallet v2, or whose
-  stored amounts are not all resolved, count in `unknown` on estimated days.
+  balances are not reconstructed, so federations using Wallet v2 count in
+  `unknown` on estimated days. A federation whose stored wallet amounts are
+  not all resolved counts in `unknown` in samples, estimates and
+  `active_assets` alike.
   `assets` sums the reporting federations only, and the active set can differ
   from day to day, so a change between days is a change in that observed
   subtotal. Compare like with like: estimates select federations differently

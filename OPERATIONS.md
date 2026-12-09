@@ -55,19 +55,27 @@ just run
    successful observation of each UTC day, not a closing balance. Each snapshot
    includes the balance coverage and number of listed federations. Collection
    starts at deployment.
+   A federation's wallet ledger balance is unknown, in samples, estimates and
+   `/federations/totals` alike, while any of its wallet peg-ins or peg-outs has
+   no resolved amount, at any date, or when the balance is negative. The
+   completeness check is read in the same statement as the balance, from two
+   small partial indexes v15 adds on `transaction_inputs` and
+   `transaction_outputs`; building them reads each table once during the
+   upgrade. Negative balances are logged with a bounded sample of federations.
    Every hour the collector also estimates each of the previous 90 UTC days
    that has no sample: each federation's wallet balance in Observer's own ledger
    less the peg-ins and peg-outs dated after that day, read in one database
    snapshot, counting federations that closed a session that day and had not
-   reached their expiry. A federation counts as unknown on such a day when its
-   balance includes a module that polls a live balance (Wallet v2, which shares
-   no cutoff with the ledger), when a later peg-in or peg-out has no resolved
-   amount yet, or when the rollback goes below zero; the collector logs a
-   bounded sample of the last case. Estimates use a different eligibility rule
-   than samples, so they are flagged, never replace a sample, stay out of the
-   overview's 7-day change, and wait while session times are being repaired.
-   The estimate reads each federation's indexed wallet inputs and outputs, a few
-   hundred milliseconds on current data.
+   reached their expiry. A federation counts as unknown on every estimated day
+   when its ledger balance is unknown, when it has a module that polls a live
+   balance (Wallet v2, which shares no cutoff with the ledger, even if this
+   build does not register that module), or, on that day, when the rollback
+   goes below zero; the collector logs a bounded sample of the last case.
+   Estimates use a different eligibility rule than samples, so they are
+   flagged, never replace a sample, stay out of the overview's 7-day change,
+   and wait while session times are being repaired. The estimate reads each
+   federation's indexed wallet inputs and outputs in the window, a few hundred
+   milliseconds on current data.
    On databases that ran the earlier v15, the collector adds the custody schema
    and preserves the activity backfill progress.
 4. Check `/ready`, then start API replicas with the same binary and module set,
