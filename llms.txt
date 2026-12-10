@@ -1,6 +1,6 @@
 # Fedimint Observer API
 
-> HTTP API for inspecting Fedimint invite codes and querying observed federations,
+> HTTP API for inspecting Fedimint invite codes and querying listed public federations,
 > transactions, guardians, wallets, Lightning gateways, and Nostr announcements.
 
 API base for this deployment: `https://observer.fedimint.org/api`
@@ -43,7 +43,9 @@ decode it locally if only the federation ID is needed.
   announced by the federation's guardians. This route requires the Lightning
   v1 observer module.
 
-## Observed federations
+## Public federation monitoring
+
+Monitoring statistics cover only the public federations listed by the current Observer.
 
 - `GET /federations` returns an unpaged array of federation summaries. Each
   summary includes `id`, `name`, `invite`, `health`, `deposits` (observed wallet
@@ -53,10 +55,39 @@ decode it locally if only the federation ID is needed.
   `search` for a name, ID, or invite code, `sort=assets|volume|transactions|name`
   (default `assets`), and `dir=asc|desc`. Direction defaults to ascending for
   `name` and descending for the other sorts.
-- `GET /federations/totals` returns `federations` (observed federations excluding
-  those classified offline), lifetime `tx_count` and `tx_volume` across observed
-  federations, and `active_assets` with `active_assets_reporting` and
-  `active_assets_unknown` for balance coverage.
+- `GET /federations/totals` returns `observed_federations` for the full public
+  list, `active_federations` and `offline_federations` for non-expired public
+  federations from the same snapshot, and the legacy `federations` count
+  excluding those classified offline.
+  Lifetime `tx_count` and `tx_volume` cover the listed public federations.
+  `active_assets` sums active public federations with available balances, not all
+  public holdings, with `active_assets_reporting` and `active_assets_unknown`
+  describing coverage.
+  `recent_activity` covers the 14 completed UTC days before `activity_today`:
+  dense, oldest first, with a zero entry for a day without activity.
+  `recent_months` covers the 12 completed UTC months before the month of
+  `activity_today`: dense, oldest first, with a zero entry for a month without
+  activity. Both leave out transactions that have no date yet; the lifetime
+  counters include them. While `activity_pending` is true, daily activity is
+  being rebuilt, so any day or month, including a zero one, may be incomplete.
+  `custody_history` contains daily snapshots for the current UTC day and the 90
+  days before it, oldest first. It is sparse: a day without a reportable
+  balance is omitted, not returned as zero or as an unknown entry. A sample is
+  the day's last successful observation, not a closing balance, over the
+  federations active by recent guardian health and expiry at that time. Days the
+  Observer did not sample are estimated from stored peg-ins and peg-outs and have
+  `estimated: true`; there a federation counts as active if it closed a
+  session that day and its latest known expiry had not passed. On those days
+  a Wallet v2 balance is read from the wallet's on-chain history. A federation
+  counts in `unknown` from a day whose history entry is not collected yet, and
+  on every estimated day when one of its Wallet v2 items has no date or it has
+  more than one Wallet v2 instance. A federation whose stored wallet amounts are
+  not all resolved or whose session ingestion has not reached the relevant
+  cutoff counts in `unknown` in samples, estimates and `active_assets` alike.
+  `assets` sums the reporting federations only, and the active set can differ
+  from day to day, so a change between days is a change in that observed
+  subtotal. Compare like with like: estimates select federations differently
+  from samples.
 - `GET /federations/{id}` returns `session_count`, `total_assets_msat`, and
   `module_sessions` with the processing position of each observer module.
 - `GET /federations/{id}/summary` returns one federation summary, including
