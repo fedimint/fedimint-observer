@@ -68,7 +68,8 @@ Monitoring statistics cover only the public federations listed by the current Ob
   `recent_months` covers the 12 completed UTC months before the month of
   `activity_today`: dense, oldest first, with a zero entry for a month without
   activity. Both leave out transactions that have no date yet; the lifetime
-  counters include them.
+  counters include them. While `activity_pending` is true, daily activity is
+  being rebuilt, so any day or month, including a zero one, may be incomplete.
   `custody_history` contains daily snapshots for the current UTC day and the 90
   days before it, oldest first. It is sparse: a day without a reportable
   balance is omitted, not returned as zero or as an unknown entry. A sample is

@@ -381,3 +381,135 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_custody_coverage_uses_reports_from_rounds_after_the_cutoff() -> anyhow::Result<()>
+{
+    use fedimint_core::config::{ClientConfig, GlobalClientConfig, PeerUrl};
+    use fedimint_core::encoding::Encodable;
+    use fedimint_core::module::CoreConsensusVersion;
+    use fedimint_core::util::SafeUrl;
+    use fedimint_core::PeerId;
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let mut connection = pool.get().await?;
+    let tx = connection.transaction().await?;
+    tx.batch_execute(
+        "CREATE TEMP TABLE federations(federation_id BYTEA PRIMARY KEY, config BYTEA NOT NULL);
+         CREATE TEMP TABLE sessions(federation_id BYTEA NOT NULL, session_index INTEGER NOT NULL);
+         CREATE TEMP TABLE federation_session_counts(federation_id BYTEA PRIMARY KEY, session_count BIGINT NOT NULL);
+         CREATE TEMP TABLE guardian_health(
+             federation_id BYTEA NOT NULL, time TIMESTAMP NOT NULL, guardian_id INTEGER NOT NULL, status JSONB);
+         CREATE TEMP TABLE guardian_health_hourly(
+             federation_id BYTEA NOT NULL, guardian_id INTEGER NOT NULL, hour TIMESTAMP NOT NULL,
+             online_samples INTEGER NOT NULL);
+         CREATE TEMP TABLE session_times(
+             federation_id BYTEA, session_index INTEGER, estimated_session_timestamp TIMESTAMP);",
+    )
+    .await?;
+    let test_config = |url: &str| ClientConfig {
+        global: GlobalClientConfig {
+            api_endpoints: BTreeMap::from([(
+                PeerId::from(0),
+                PeerUrl {
+                    url: SafeUrl::parse(url).expect("valid test URL"),
+                    name: "g0".to_owned(),
+                },
+            )]),
+            broadcast_public_keys: None,
+            consensus_version: CoreConsensusVersion::new(0, 0),
+            meta: BTreeMap::new(),
+        },
+        modules: BTreeMap::new(),
+    };
+    let configs = [
+        test_config("wss://later.example.com"),
+        test_config("wss://straddling.example.com"),
+        test_config("wss://behind.example.com"),
+    ];
+    let federations = configs
+        .iter()
+        .map(|config| Federation {
+            federation_id: config.global.calculate_federation_id(),
+            config: config.clone(),
+        })
+        .collect::<Vec<_>>();
+    let [later, straddling, behind] =
+        [0, 1, 2].map(|index| federations[index].federation_id.consensus_encode_to_vec());
+    for (key, config) in [&later, &straddling, &behind].into_iter().zip(&configs) {
+        tx.execute(
+            "INSERT INTO federations VALUES ($1, $2)",
+            &[key, &config.consensus_encode_to_vec()],
+        )
+        .await?;
+    }
+    tx.execute(
+        "INSERT INTO sessions VALUES ($1, 0), ($1, 1), ($2, 0), ($2, 1), ($3, 0)",
+        &[&later, &straddling, &behind],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO federation_session_counts VALUES ($1, 2), ($2, 2), ($3, 1)",
+        &[&later, &straddling, &behind],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO session_times VALUES
+             ($1, 0, '2026-12-02 08:00'), ($1, 1, '2026-12-03 10:00'),
+             ($2, 0, '2026-12-02 08:00'), ($2, 1, '2026-12-03 10:00'),
+             ($3, 0, '2026-12-03 10:00')",
+        &[&later, &straddling, &behind],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO guardian_health VALUES
+             ($1, '2026-12-05 09:00', 0, '{\"federation\": {\"session_count\": 2}}'),
+             ($1, '2026-12-06 09:00', 0, NULL),
+             ($2, '2026-12-04 00:01', 0, '{\"federation\": {\"session_count\": 2}}'),
+             ($3, '2026-12-04 06:00', 0, '{\"federation\": {\"session_count\": 3}}')",
+        &[&later, &straddling, &behind],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO guardian_health_hourly
+         SELECT federation_id, guardian_id, date_trunc('hour', time), (status IS NOT NULL)::int
+         FROM guardian_health",
+        &[],
+    )
+    .await?;
+
+    let covered = |coverage: &HashMap<FederationId, DayCoverage>, index: usize| {
+        coverage[&federations[index].federation_id]
+            .covered
+            .contains(&day(2))
+    };
+    for to in [day(2), day(5)] {
+        let coverage = session_coverage(&tx, &federations, day(0), to).await?;
+        assert!(
+            covered(&coverage, 0),
+            "a report two days later still covers the day"
+        );
+        assert!(
+            !covered(&coverage, 1),
+            "a round that started before midnight proves nothing"
+        );
+        assert!(
+            !covered(&coverage, 2),
+            "guardians reported more sessions than were stored"
+        );
+    }
+
+    let recent = guardian_sessions(&tx, &federations, Some(24 * 60)).await?;
+    assert!(recent.is_empty());
+    let last = guardian_sessions(&tx, &federations, None).await?;
+    assert_eq!(
+        last,
+        HashMap::from([
+            (federations[0].federation_id, 2),
+            (federations[1].federation_id, 2),
+            (federations[2].federation_id, 3),
+        ])
+    );
+    Ok(())
+}

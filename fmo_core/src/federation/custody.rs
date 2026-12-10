@@ -10,6 +10,7 @@ use fedimint_core::{Amount, NumPeers};
 use fmo_api_types::FederationHealth;
 
 use super::db::Federation;
+use super::guardians::MAX_HEALTH_ROUND;
 use super::list::{self, ActiveAssets};
 use super::observer::{federation_filter, federation_id_from_db};
 
@@ -235,12 +236,13 @@ pub(crate) async fn session_ingestion(
     Ok(ingestion)
 }
 
-/// Guardian-reported session count per federation from answers within
-/// `lookback_minutes`, or absent without a quorum of answers
-pub(crate) async fn live_guardian_sessions(
+/// Guardian-reported session count per federation from each guardian's latest
+/// answer: within `lookback_minutes` if given, else from the last hour it
+/// answered; absent without a quorum
+pub(crate) async fn guardian_sessions(
     client: &impl GenericClient,
     federations: &[Federation],
-    lookback_minutes: i32,
+    lookback_minutes: Option<i32>,
 ) -> anyhow::Result<HashMap<FederationId, u64>> {
     let mut fed_bytes = Vec::new();
     let mut peer_ids = Vec::new();
@@ -254,24 +256,55 @@ pub(crate) async fn live_guardian_sessions(
     if fed_bytes.is_empty() {
         return Ok(HashMap::new());
     }
+    let rows = match lookback_minutes {
+        Some(minutes) => {
+            client
+                .query(
+                    "SELECT target.federation_id,
+                            (SELECT LEAST(GREATEST((h.status -> 'federation' ->> 'session_count')::numeric, 0),
+                                          4294967295)::bigint
+                             FROM guardian_health h
+                             WHERE h.federation_id = target.federation_id
+                               AND h.guardian_id = target.guardian_id
+                               AND h.time >= (now() AT TIME ZONE 'UTC') - make_interval(mins => $3)
+                               AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
+                             ORDER BY h.time DESC
+                             LIMIT 1)
+                     FROM UNNEST($1::bytea[], $2::integer[]) AS target(federation_id, guardian_id)",
+                    &[&fed_bytes, &peer_ids, &minutes],
+                )
+                .await?
+        }
+        None => {
+            client
+                .query(
+                    "SELECT target.federation_id,
+                            (SELECT LEAST(GREATEST((h.status -> 'federation' ->> 'session_count')::numeric, 0),
+                                          4294967295)::bigint
+                             FROM guardian_health h
+                             WHERE h.federation_id = target.federation_id
+                               AND h.guardian_id = target.guardian_id
+                               AND h.time >= answered.hour
+                               AND h.time < answered.hour + interval '1 hour'
+                               AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
+                             ORDER BY h.time DESC
+                             LIMIT 1)
+                     FROM UNNEST($1::bytea[], $2::integer[]) AS target(federation_id, guardian_id)
+                     CROSS JOIN LATERAL (
+                         SELECT hh.hour FROM guardian_health_hourly hh
+                         WHERE hh.federation_id = target.federation_id
+                           AND hh.guardian_id = target.guardian_id
+                           AND hh.online_samples > 0
+                         ORDER BY hh.hour DESC
+                         LIMIT 1
+                     ) answered",
+                    &[&fed_bytes, &peer_ids],
+                )
+                .await?
+        }
+    };
     let mut reported: HashMap<FederationId, Vec<u64>> = HashMap::new();
-    for row in client
-        .query(
-            "SELECT target.federation_id,
-                    (SELECT LEAST(GREATEST((h.status -> 'federation' ->> 'session_count')::numeric, 0),
-                                  4294967295)::bigint
-                     FROM guardian_health h
-                     WHERE h.federation_id = target.federation_id
-                       AND h.guardian_id = target.guardian_id
-                       AND h.time >= (now() AT TIME ZONE 'UTC') - make_interval(mins => $3)
-                       AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
-                     ORDER BY h.time DESC
-                     LIMIT 1)
-             FROM UNNEST($1::bytea[], $2::integer[]) AS target(federation_id, guardian_id)",
-            &[&fed_bytes, &peer_ids, &lookback_minutes],
-        )
-        .await?
-    {
+    for row in rows {
         if let Some(count) = row
             .get::<_, Option<i64>>(1)
             .and_then(|v| u64::try_from(v).ok())
@@ -292,7 +325,9 @@ pub(crate) async fn live_guardian_sessions(
 }
 
 /// The UTC days in `from..=to` on which each federation closed a session, and
-/// those among them with evidence that ingestion reached `day + 1` (00:00 UTC)
+/// those among them with evidence that ingestion reached `day + 1` (00:00 UTC):
+/// a later dated session, or a quorum of each guardian's first report from a
+/// health round that started after that cutoff
 pub(crate) async fn session_coverage(
     client: &impl GenericClient,
     federations: &[Federation],
@@ -370,7 +405,6 @@ pub(crate) async fn session_coverage(
         return Ok(coverage);
     }
 
-    let latest_day = to.succ_opt().context("Custody day out of range")?;
     let mut fed_bytes = Vec::new();
     let mut peer_ids = Vec::new();
     let mut cutoffs = Vec::new();
@@ -383,8 +417,8 @@ pub(crate) async fn session_coverage(
             cutoffs.push(cutoff);
         }
     }
-    let mut at_cutoff: HashMap<FederationId, Vec<u64>> = HashMap::new();
-    let mut at_latest: HashMap<FederationId, Vec<u64>> = HashMap::new();
+    let round = MAX_HEALTH_ROUND.as_secs_f64();
+    let mut after_cutoff: HashMap<FederationId, Vec<u64>> = HashMap::new();
     for row in client
         .query(
             "SELECT target.federation_id,
@@ -393,54 +427,33 @@ pub(crate) async fn session_coverage(
                      FROM guardian_health h
                      WHERE h.federation_id = target.federation_id
                        AND h.guardian_id = target.guardian_id
-                       AND h.time >= target.cutoff
-                       AND h.time < target.cutoff + 1
+                       AND h.time >= target.cutoff + make_interval(secs => $4)
                        AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
                      ORDER BY h.time ASC
-                     LIMIT 1),
-                    (SELECT LEAST(GREATEST((h.status -> 'federation' ->> 'session_count')::numeric, 0),
-                                  4294967295)::bigint
-                     FROM guardian_health h
-                     WHERE h.federation_id = target.federation_id
-                       AND h.guardian_id = target.guardian_id
-                       AND h.time >= $4::date
-                       AND h.time < $4::date + 1
-                       AND h.status -> 'federation' ->> 'session_count' IS NOT NULL
-                     ORDER BY h.time DESC
                      LIMIT 1)
              FROM UNNEST($1::bytea[], $2::integer[], $3::date[])
                  AS target(federation_id, guardian_id, cutoff)",
-            &[&fed_bytes, &peer_ids, &cutoffs, &latest_day],
+            &[&fed_bytes, &peer_ids, &cutoffs, &round],
         )
         .await?
     {
-        let id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
         if let Some(count) = row
             .get::<_, Option<i64>>(1)
             .and_then(|v| u64::try_from(v).ok())
         {
-            at_cutoff.entry(id).or_default().push(count);
-        }
-        if let Some(count) = row
-            .get::<_, Option<i64>>(2)
-            .and_then(|v| u64::try_from(v).ok())
-        {
-            at_latest.entry(id).or_default().push(count);
+            let id = federation_id_from_db(&row.get::<_, Vec<u8>>(0))?;
+            after_cutoff.entry(id).or_default().push(count);
         }
     }
 
     for (federation, day, ingested) in pending_check {
         let id = federation.federation_id;
         let num_guardians = federation.config.global.api_endpoints.len();
-        let cutoff_ok = at_cutoff
+        if after_cutoff
             .get(&id)
             .and_then(|counts| guardian_session_reference(num_guardians, counts))
-            .is_some_and(|reported| ingested >= reported);
-        let latest_ok = at_latest
-            .get(&id)
-            .and_then(|counts| guardian_session_reference(num_guardians, counts))
-            .is_some_and(|reported| ingested >= reported);
-        if cutoff_ok || latest_ok {
+            .is_some_and(|reported| ingested >= reported)
+        {
             coverage.entry(id).or_default().covered.insert(day);
         }
     }

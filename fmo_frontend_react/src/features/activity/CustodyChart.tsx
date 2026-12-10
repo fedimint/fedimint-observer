@@ -2,6 +2,7 @@ import { useId } from 'react';
 import type { EChartsOption } from 'echarts';
 import type { LineSeriesOption } from 'echarts/charts';
 import { Chart } from '../../components/ui/Chart';
+import { Icon } from '../../components/ui/Icon';
 import { Panel } from '../../components/ui/Panel';
 import { ErrorState, Skeleton } from '../../components/ui/States';
 import { InfoTip } from '../../components/ui/Tooltip';
@@ -21,13 +22,53 @@ interface CustodyChartProps {
   onRetry: () => void;
 }
 
-function pointText(label: string, point: CustodySnapshot | undefined) {
-  if (!point) return `${label}\nNo snapshot`;
-  const coverage = point.unknown > 0
+function coverageText(point: CustodySnapshot) {
+  return point.unknown > 0
     ? `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting (partial subtotal)`
     : `${point.reporting} active public ${point.reporting === 1 ? 'federation' : 'federations'} reporting`;
-  const source = point.estimated ? 'Estimated from peg-ins and peg-outs' : 'Last successful observation of the day';
-  return `${label}\n${formatBitcoinAmount(point.assets)}\n${coverage}\n${source}`;
+}
+
+function sourceText(point: CustodySnapshot) {
+  return point.estimated ? 'Estimated from peg-ins and peg-outs' : 'Last successful observation of the day';
+}
+
+function pointText(label: string, point: CustodySnapshot | undefined) {
+  if (!point) return `${label}\nNo snapshot`;
+  return `${label}\n${formatBitcoinAmount(point.assets)}\n${coverageText(point)}\n${sourceText(point)}`;
+}
+
+function CustodyTable({ snapshots }: { snapshots: CustodySnapshot[] }) {
+  return (
+    <details className="group mt-3 border-t border-line pt-3">
+      <summary className="flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-ink-2 hover:text-ink">
+        <Icon name="chevronRight" className="size-3.5 transition-transform group-open:rotate-90" />
+        Daily values
+      </summary>
+      <div className="mt-3 max-h-80 overflow-auto">
+        <table className="w-full text-left text-xs">
+          <caption className="sr-only">Daily reported BTC subtotals, newest first</caption>
+          <thead className="text-ink-3">
+            <tr>
+              <th scope="col" className="py-1 pr-3 font-medium">Day (UTC)</th>
+              <th scope="col" className="py-1 pr-3 font-medium">Subtotal</th>
+              <th scope="col" className="py-1 pr-3 font-medium">Coverage</th>
+              <th scope="col" className="py-1 font-medium">Source</th>
+            </tr>
+          </thead>
+          <tbody className="text-ink-2">
+            {[...snapshots].reverse().map((point) => (
+              <tr key={point.day} className="border-t border-line">
+                <th scope="row" className="py-1 pr-3 font-normal whitespace-nowrap">{point.day}</th>
+                <td className="py-1 pr-3 whitespace-nowrap tabular-nums">{formatBitcoinAmount(point.assets)}</td>
+                <td className="py-1 pr-3">{coverageText(point)}</td>
+                <td className="py-1">{point.estimated ? 'Estimated' : 'Sampled'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
 }
 
 function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
@@ -107,6 +148,7 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Incomplete coverage (reporting subtotal)</li>
       </ul>
+      <CustodyTable snapshots={snapshots} />
     </>
   );
 }

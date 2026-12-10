@@ -827,6 +827,12 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
                  guardian_id INTEGER NOT NULL,
                  status JSONB
              );
+             CREATE TEMP TABLE guardian_health_hourly(
+                 federation_id BYTEA NOT NULL,
+                 guardian_id INTEGER NOT NULL,
+                 hour TIMESTAMP NOT NULL,
+                 online_samples INTEGER NOT NULL
+             );
              CREATE TEMP TABLE federation_totals(
                  federation_id BYTEA NOT NULL,
                  wallet_in_msat BIGINT NOT NULL,
@@ -886,6 +892,13 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
                  ($1, now() AT TIME ZONE 'UTC', 0, '{\"federation\": {\"session_count\": 5}}'),
                  ($2, (now() AT TIME ZONE 'UTC') - INTERVAL '1 hour', 0, '{\"federation\": {\"session_count\": 5}}')",
             &[&alpha_key, &bravo_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO guardian_health_hourly
+             SELECT federation_id, guardian_id, date_trunc('hour', time), 1 FROM guardian_health",
+            &[],
         )
         .await?;
     connection
@@ -1375,8 +1388,8 @@ async fn postgres_custody_samples_count_an_unresolved_ledger_as_unknown() -> any
     use fmo_api_types::FederationHealth;
 
     let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
-    let observed_at = chrono::Utc::now();
-    custody_coverage_fixture(&pool, observed_at.date_naive(), observed_at.naive_utc()).await?;
+    let now = chrono::Utc::now();
+    custody_coverage_fixture(&pool, now.date_naive(), now.naive_utc()).await?;
     let observer = endpoint_test_observer(pool.clone()).await?;
     let health = observer
         .list_federations()
@@ -1385,7 +1398,7 @@ async fn postgres_custody_samples_count_an_unresolved_ledger_as_unknown() -> any
         .map(|federation| (federation.federation_id, FederationHealth::Online))
         .collect();
 
-    observer.record_custody_sample(&health, observed_at).await?;
+    let observed_at = observer.record_custody_sample(&health).await?;
     assert_eq!(
         stored_custody(&pool).await?,
         [(observed_at.date_naive(), 700, 1, 1, false)],
@@ -1497,10 +1510,7 @@ async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> any
         }
     );
 
-    let observed_at = chrono::Utc::now();
-    observer
-        .record_custody_sample(&all_online, observed_at)
-        .await?;
+    let observed_at = observer.record_custody_sample(&all_online).await?;
     assert_eq!(
         stored_custody(&pool).await?,
         [(observed_at.date_naive(), 700, 1, 2, false)],
@@ -1516,9 +1526,7 @@ async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> any
         (lagging_partial_id, FederationHealth::Online),
         (lagging_empty_id, FederationHealth::Online),
     ]);
-    observer
-        .record_custody_sample(&only_lagging_online, observed_at)
-        .await?;
+    observer.record_custody_sample(&only_lagging_online).await?;
     assert!(
         stored_custody(&pool).await?.is_empty(),
         "a sample with only lagging active federations must not persist zero or partial assets"

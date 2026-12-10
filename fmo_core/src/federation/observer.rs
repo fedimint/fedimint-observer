@@ -55,7 +55,6 @@ const MAX_INVALID_LEDGER_EXAMPLES: usize = 8;
 const COMPARISON_DAYS: i32 = 14;
 const RECENT_MONTHS: i32 = 12;
 const LIVE_GUARDIAN_LOOKBACK_MINUTES: i32 = 5;
-const OFFLINE_GUARDIAN_LOOKBACK_MINUTES: i32 = 24 * 60;
 const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v0.sql"),
     include_str!("../../schema/v1.sql"),
@@ -2128,22 +2127,23 @@ impl FederationObserver {
     async fn sample_custody(self) -> anyhow::Result<()> {
         loop {
             let health = self.get_guardian_health_summary(None).await?;
-            self.record_custody_sample(&health, Utc::now()).await?;
+            self.record_custody_sample(&health).await?;
             sleep(CUSTODY_SAMPLE_INTERVAL).await;
         }
     }
 
-    /// Stores the day's sample unless no active federation reported a balance
+    /// Stores the sample under its balance snapshot's UTC day unless no active
+    /// federation reported a balance; returns the snapshot time
     async fn record_custody_sample(
         &self,
         health: &BTreeMap<FederationId, FederationHealth>,
-        observed_at: chrono::DateTime<Utc>,
-    ) -> anyhow::Result<()> {
-        let assets = tokio::time::timeout(ACTIVE_ASSETS_DEADLINE, self.active_assets(health))
-            .await
-            .context("Custody sample timed out")??;
+    ) -> anyhow::Result<chrono::DateTime<Utc>> {
+        let (assets, observed_at) =
+            tokio::time::timeout(ACTIVE_ASSETS_DEADLINE, self.active_assets_at(health))
+                .await
+                .context("Custody sample timed out")??;
         if assets.reporting == 0 {
-            return Ok(());
+            return Ok(observed_at);
         }
         self.connection()
             .await?
@@ -2166,7 +2166,7 @@ impl FederationObserver {
                 ],
             )
             .await?;
-        Ok(())
+        Ok(observed_at)
     }
 
     async fn estimate_custody_history(self) -> anyhow::Result<()> {
@@ -2273,6 +2273,15 @@ impl FederationObserver {
         &self,
         health: &BTreeMap<FederationId, FederationHealth>,
     ) -> anyhow::Result<list::ActiveAssets> {
+        Ok(self.active_assets_at(health).await?.0)
+    }
+
+    /// Active assets with their snapshot's time, taken by the first statement;
+    /// expiry is judged at that time
+    async fn active_assets_at(
+        &self,
+        health: &BTreeMap<FederationId, FederationHealth>,
+    ) -> anyhow::Result<(list::ActiveAssets, chrono::DateTime<Utc>)> {
         let mut connection = self.connection().await?;
         let transaction = connection
             .build_transaction()
@@ -2280,6 +2289,9 @@ impl FederationObserver {
             .read_only(true)
             .start()
             .await?;
+        let snapshot_at =
+            query_value::<chrono::DateTime<Utc>>(&transaction, "SELECT statement_timestamp()", &[])
+                .await?;
         let federations = query_federations(&transaction, None).await?;
         let legacy = covered_wallet_assets(&transaction, &federations, None, None).await?;
         let snapshots = query_asset_snapshots(&transaction, None).await?;
@@ -2287,7 +2299,7 @@ impl FederationObserver {
         transaction.commit().await?;
         drop(connection);
 
-        let now = list::unix_now();
+        let now = u64::try_from(snapshot_at.timestamp()).context("Snapshot before 1970")?;
         let rows = federations
             .iter()
             .map(|federation| {
@@ -2308,7 +2320,7 @@ impl FederationObserver {
                 Ok((group, deposits))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        list::active_assets(rows)
+        Ok((list::active_assets(rows)?, snapshot_at))
     }
 
     pub async fn start_backfill(
@@ -2799,7 +2811,7 @@ async fn query_asset_snapshots(
 /// Wallet ledger balances gated on contiguous session ingestion reaching
 /// guardian-reported session counts. Without `health`, every federation needs
 /// fresh guardian health (within 5 minutes); with `health`, offline
-/// federations keep their synced ledger unless recent health shows lag.
+/// federations are checked against their last quorum report, if any.
 async fn covered_wallet_assets(
     client: &impl GenericClient,
     federations: &[Federation],
@@ -2809,7 +2821,7 @@ async fn covered_wallet_assets(
     let legacy = wallet_assets(client, only).await?;
     let ingested = custody::session_ingestion(client, only).await?;
     let recent =
-        custody::live_guardian_sessions(client, federations, LIVE_GUARDIAN_LOOKBACK_MINUTES)
+        custody::guardian_sessions(client, federations, Some(LIVE_GUARDIAN_LOOKBACK_MINUTES))
             .await?;
     let offline_feds = health
         .map(|health| {
@@ -2826,11 +2838,10 @@ async fn covered_wallet_assets(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let offline_recent = if offline_feds.is_empty() {
+    let offline_last = if offline_feds.is_empty() {
         HashMap::new()
     } else {
-        custody::live_guardian_sessions(client, &offline_feds, OFFLINE_GUARDIAN_LOOKBACK_MINUTES)
-            .await?
+        custody::guardian_sessions(client, &offline_feds, None).await?
     };
 
     let mut covered = HashMap::with_capacity(federations.len());
@@ -2848,10 +2859,9 @@ async fn covered_wallet_assets(
                     .unwrap_or(FederationHealth::Offline)
                     == FederationHealth::Offline =>
             {
-                match offline_recent.get(&id).copied() {
-                    Some(reported) => stored >= reported,
-                    None => stored > 0,
-                }
+                offline_last
+                    .get(&id)
+                    .is_some_and(|&reported| stored >= reported)
             }
             _ => recent.get(&id).is_some_and(|&reported| stored >= reported),
         };

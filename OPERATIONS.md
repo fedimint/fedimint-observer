@@ -64,18 +64,22 @@ just run
    upgrade. Negative balances are logged with a bounded sample of federations.
    A federation's balance is also unknown in samples and `/federations/totals`
    while its contiguous session ingestion lags behind the session count
-   reported by a quorum of its guardians (or lacks recent guardian health).
+   reported by a quorum of its guardians (or lacks recent guardian health). In
+   the federation list and detail, an offline federation is checked against
+   its guardians' last quorum report, however old; without one its balance is
+   unknown.
    Every hour the collector also estimates each of the previous 90 UTC days
    that has no sample: each federation's wallet balance in Observer's own ledger
-   less the peg-ins and peg-outs dated after that day, read in one database
+   less the peg-ins and plus the peg-outs dated after that day, read in one database
    snapshot, counting federations that closed a session that day and had not
    reached their expiry. A federation counts as unknown on every estimated day
    when its ledger balance is unknown, when it has a module that polls a live
    balance (Wallet v2, which shares no cutoff with the ledger, even if this
    build does not register that module), or, on that day, when ingestion lacks
    contiguous evidence through the day's cutoff (`day + 1` 00:00 UTC via a later
-   dated session or guardian health confirming the session count at or after
-   that cutoff) or when the rollback goes below zero; the collector logs a
+   dated session, or a quorum of guardian reports from health rounds that
+   started after that cutoff, on any later day still retained) or when the
+   rollback goes below zero; the collector logs a
    bounded sample of the last case.
    Estimates use a different eligibility rule than samples, so they are
    flagged, never replace a sample, stay out of the overview's 7-day change,

@@ -34,7 +34,8 @@ pub struct FedimintTotals {
     /// transactions without a date yet.
     #[serde(default)]
     pub recent_months: Vec<FederationActivity>,
-    /// Some daily activity is being rebuilt.
+    /// Daily activity is being rebuilt: any entry of `recent_activity` or
+    /// `recent_months`, including a zero one, may be incomplete.
     #[serde(default)]
     pub activity_pending: bool,
     /// Aggregate custody snapshots for this UTC day and the 90 before it,

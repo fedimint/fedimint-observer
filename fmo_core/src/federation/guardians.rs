@@ -749,6 +749,12 @@ fn discovery_targets(
 }
 
 const BACKED_OFF_RETRY_DELAY: Duration = Duration::from_secs(30);
+const GUARDIAN_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound from a health round's start to its stored `time`: two rounds of
+/// four sequential requests and the retry delay, plus a minute of slack
+pub(crate) const MAX_HEALTH_ROUND: Duration = Duration::from_secs(
+    8 * GUARDIAN_REQUEST_TIMEOUT.as_secs() + BACKED_OFF_RETRY_DELAY.as_secs() + 60,
+);
 
 fn health_poll_interval(offline_for: Option<TimeDelta>) -> Duration {
     match offline_for {
@@ -783,7 +789,7 @@ async fn poll_guardians(
         let api = api.clone();
         async move {
             let status = tokio::time::timeout(
-                Duration::from_secs(10),
+                GUARDIAN_REQUEST_TIMEOUT,
                 api.request_single_peer(
                     STATUS_ENDPOINT.to_owned(),
                     ApiRequestErased::default(),
@@ -798,7 +804,7 @@ async fn poll_guardians(
             // TODO: Measure bitcoind response latency and caching.
             let start_time = Instant::now();
             let timed_status = tokio::time::timeout(
-                Duration::from_secs(10),
+                GUARDIAN_REQUEST_TIMEOUT,
                 api.request_single_peer::<StatusResponse>(
                     STATUS_ENDPOINT.to_owned(),
                     ApiRequestErased::default(),
@@ -812,7 +818,7 @@ async fn poll_guardians(
             };
             let block_height = match block_source {
                 Some(source) => tokio::time::timeout(
-                    Duration::from_secs(10),
+                    GUARDIAN_REQUEST_TIMEOUT,
                     api.with_module(source.instance()).request_single_peer(
                         source.endpoint().to_owned(),
                         ApiRequestErased::default(),
@@ -827,7 +833,7 @@ async fn poll_guardians(
             };
 
             let software_version =
-                tokio::time::timeout(Duration::from_secs(10), api.fedimintd_version(peer_id))
+                tokio::time::timeout(GUARDIAN_REQUEST_TIMEOUT, api.fedimintd_version(peer_id))
                     .await
                     .ok()
                     .and_then(Result::ok)
