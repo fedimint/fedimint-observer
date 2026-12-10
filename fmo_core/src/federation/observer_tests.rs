@@ -1107,7 +1107,7 @@ impl crate::module::ObserverModule for LiveBalance {
 }
 
 #[tokio::test]
-async fn custody_rolls_back_only_balances_from_its_own_ledger() -> anyhow::Result<()> {
+async fn custody_adds_polled_balances_only_where_history_shows_them() -> anyhow::Result<()> {
     use fedimint_core::config::ClientModuleConfig;
     use fedimint_core::encoding::DynRawFallback;
     use fedimint_core::module::ModuleConsensusVersion;
@@ -1137,35 +1137,34 @@ async fn custody_rolls_back_only_balances_from_its_own_ledger() -> anyhow::Resul
         federation_id: format!("{:064x}", 2).parse()?,
         config: live,
     };
-    let legacy = std::collections::HashMap::from([
-        (ledger_only.federation_id, Some(Amount::from_msats(700))),
-        (polled.federation_id, Some(Amount::from_msats(300))),
-    ]);
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).expect("valid date");
+    let history = BTreeMap::from([(day, Amount::from_msats(400))]);
+    let histories = std::collections::HashMap::from([(
+        "walletv2".to_owned(),
+        std::collections::HashMap::from([(polled.federation_id, history.clone())]),
+    )]);
+    let none = std::collections::HashMap::new();
 
+    assert_eq!(observer.polled_balances(&ledger_only, &histories), None);
+    assert_eq!(observer.polled_balances(&polled, &histories), Some(history));
     assert_eq!(
-        observer.ledger_balance(&ledger_only, &legacy),
-        Some(Amount::from_msats(700))
-    );
-    assert_eq!(
-        observer.ledger_balance(&polled, &legacy),
-        None,
-        "a live-polled balance shares no cutoff with the ledger flows"
+        observer.polled_balances(&polled, &none),
+        Some(BTreeMap::new()),
+        "a live-polled balance without history is unknown on every day"
     );
 
     observer.modules = crate::module::ModuleRegistry::new(Vec::new())?;
     assert_eq!(
-        observer.ledger_balance(&polled, &legacy),
-        None,
+        observer.polled_balances(&polled, &none),
+        Some(BTreeMap::new()),
         "a configured Wallet v2 without its module in this build is still unknown"
     );
+    let legacy =
+        std::collections::HashMap::from([(polled.federation_id, Some(Amount::from_msats(300)))]);
     assert_eq!(
         observer.combined_assets(&polled, &legacy, &std::collections::HashMap::new())?,
         None,
         "the live sample must not report the ledger subtotal as the whole balance"
-    );
-    assert_eq!(
-        observer.ledger_balance(&ledger_only, &legacy),
-        Some(Amount::from_msats(700))
     );
     Ok(())
 }

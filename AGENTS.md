@@ -136,7 +136,8 @@ export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
   `federation_task()` and `task()` run supervised like core's tasks (ln:
   gateway polling and overview refresh; lnv2: registry polling, probes and
   retention; wallet: Bitcoin enrichment jobs; walletv2: balance, history and
-  deposit collection).
+  deposit collection). A module that reports a live-polled balance rebuilds
+  its past days for the custody estimate in `daily_balances()`.
 - Handlers and tasks get a `Services` handle (database, connectors, mempool
   client, federation configs). Guardian API clients come from
   `Services::federation_api()` (observed federations) and

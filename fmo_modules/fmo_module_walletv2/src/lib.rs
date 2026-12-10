@@ -10,6 +10,7 @@ use fmo_core::module::{
     ProcessCtx, Services, Task,
 };
 
+mod balances;
 mod collector;
 mod history;
 
@@ -136,6 +137,19 @@ impl ObserverModule for WalletV2Observer {
     }
     fn reports_assets(&self) -> bool {
         true
+    }
+    async fn daily_balances(
+        &self,
+        dbtx: &fmo_core::module::DbTransaction<'_>,
+        from: chrono::NaiveDate,
+        to: chrono::NaiveDate,
+    ) -> anyhow::Result<
+        std::collections::HashMap<
+            FederationId,
+            std::collections::BTreeMap<chrono::NaiveDate, fedimint_core::Amount>,
+        >,
+    > {
+        balances::daily(dbtx, from, to).await
     }
     fn federation_task(
         &self,

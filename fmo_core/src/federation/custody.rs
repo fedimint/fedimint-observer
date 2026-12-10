@@ -39,6 +39,9 @@ pub(crate) struct CustodySource {
     pub(crate) active_days: BTreeSet<NaiveDate>,
     /// Days in `active_days` with evidence that ingestion reached `day + 1`
     pub(crate) covered_days: BTreeSet<NaiveDate>,
+    /// End-of-day balances of the modules polled live, added to the ledger's:
+    /// `None` without such a module, and a day left out is unknown
+    pub(crate) polled: Option<BTreeMap<NaiveDate, Amount>>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -62,9 +65,10 @@ pub(crate) struct Estimates {
     pub(crate) examples: Vec<Inconsistent>,
 }
 
-/// Ledger balances less later net flows, over each day's active federations.
-/// A federation is unknown on every day when it has no ledger balance or any
-/// flow has an unresolved amount: the balance omits that amount too.
+/// Ledger balances less later net flows, plus what polled modules held that
+/// day, over each day's active federations. A federation is unknown on every
+/// day when it has no ledger balance or any flow has an unresolved amount: the
+/// balance omits that amount too.
 pub(crate) fn estimate(
     sources: &[CustodySource],
     days: RangeInclusive<NaiveDate>,
@@ -116,7 +120,17 @@ pub(crate) fn estimate(
                             });
                         }
                     }
-                    balance
+                    match &source.polled {
+                        None => balance,
+                        Some(polled) => match balance.zip(polled.get(&day)) {
+                            Some((ledger, polled)) => Some(
+                                ledger
+                                    .checked_add(*polled)
+                                    .context("Custody estimate overflow")?,
+                            ),
+                            None => None,
+                        },
+                    }
                 }
                 None => None,
             };

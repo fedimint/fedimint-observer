@@ -72,10 +72,15 @@ just run
    that has no sample: each federation's wallet balance in Observer's own ledger
    less the peg-ins and plus the peg-outs dated after that day, read in one database
    snapshot, counting federations that closed a session that day and had not
-   reached their expiry. A federation counts as unknown on every estimated day
-   when its ledger balance is unknown, when it has a module that polls a live
-   balance (Wallet v2, which shares no cutoff with the ledger, even if this
-   build does not register that module), or, on that day, when ingestion lacks
+   reached their expiry. A Wallet v2 balance is polled live, so its past days
+   come from the wallet's stored on-chain history instead: every deposit and
+   withdrawal after the first adds one history entry holding the wallet's
+   value before and after it, and the entry for the day's last such item in
+   the ledger is that day's balance. A federation counts as unknown on every
+   estimated day when its ledger balance is unknown or this build does not
+   register a module whose balance it polls; on a day whose Wallet v2 entry is
+   not stored yet or whose item has no session time; when it has more than one
+   Wallet v2 instance; or, on that day, when ingestion lacks
    contiguous evidence through the day's cutoff (`day + 1` 00:00 UTC via a later
    dated session, or a quorum of guardian reports from health rounds that
    started after that cutoff, on any later day still retained) or when the

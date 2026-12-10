@@ -2208,6 +2208,17 @@ impl FederationObserver {
         let mut flows = custody::daily_flows(&transaction, first, &kinds).await?;
         let mut coverage =
             custody::session_coverage(&transaction, &federations, first, last).await?;
+        let mut polled = HashMap::new();
+        for module in self
+            .modules
+            .modules()
+            .filter(|module| module.reports_assets())
+        {
+            polled.insert(
+                module.kind().to_string(),
+                module.daily_balances(&transaction, first, last).await?,
+            );
+        }
         transaction.commit().await?;
 
         let sources = federations
@@ -2216,7 +2227,8 @@ impl FederationObserver {
                 let id = federation.federation_id;
                 let day_coverage = coverage.remove(&id).unwrap_or_default();
                 custody::CustodySource {
-                    balance: self.ledger_balance(federation, &legacy),
+                    balance: legacy.get(&id).copied().unwrap_or(Some(Amount::ZERO)),
+                    polled: self.polled_balances(federation, &polled),
                     expiry: expiry_timestamp(metas.remove(&id).as_ref(), federation),
                     flows: flows.remove(&id).unwrap_or_default(),
                     active_days: day_coverage.active,
@@ -2249,22 +2261,31 @@ impl FederationObserver {
         Ok(())
     }
 
-    /// The wallet balance from Observer's own ledger, which the flows can roll
-    /// back. A configured module whose balance is polled live has no cutoff
-    /// shared with the ledger, so that federation's past balance is unknown,
-    /// as is an incomplete or negative ledger balance.
-    fn ledger_balance(
+    /// What the federation's live-polled modules held at the end of each day:
+    /// `None` without such a module, and only the days every one of them can
+    /// show, so a module missing from this build leaves every day unknown
+    fn polled_balances(
         &self,
         federation: &Federation,
-        legacy: &HashMap<FederationId, Option<Amount>>,
-    ) -> Option<Amount> {
-        if !self.polled_custody_kinds(federation).is_empty() {
-            return None;
+        histories: &HashMap<String, HashMap<FederationId, BTreeMap<NaiveDate, Amount>>>,
+    ) -> Option<BTreeMap<NaiveDate, Amount>> {
+        let mut kinds = self.polled_custody_kinds(federation).into_iter();
+        let history = |kind: String| {
+            histories
+                .get(&kind)
+                .and_then(|federations| federations.get(&federation.federation_id))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut total = history(kinds.next()?);
+        for kind in kinds {
+            let other = history(kind);
+            total = total
+                .into_iter()
+                .filter_map(|(day, amount)| Some((day, amount.checked_add(*other.get(&day)?)?)))
+                .collect();
         }
-        legacy
-            .get(&federation.federation_id)
-            .copied()
-            .unwrap_or(Some(Amount::ZERO))
+        Some(total)
     }
 
     /// Asset-only read: the list's grouping without activity, ratings or

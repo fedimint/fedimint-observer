@@ -45,6 +45,7 @@ fn rolls_balances_back_by_later_flows_until_expiry() -> anyhow::Result<()> {
         flows: BTreeMap::from([(day(2), flow(-200))]),
         active_days: all_days(1, 5),
         covered_days: all_days(1, 5),
+        ..Default::default()
     };
 
     assert_eq!(
@@ -149,6 +150,34 @@ fn uncovered_active_days_count_as_unknown() -> anyhow::Result<()> {
     assert_eq!(
         estimate(&[lagging, caught_up], day(1)..=day(2))?.days,
         [(day(1), assets(600, 2, 0)), (day(2), assets(200, 1, 1)),]
+    );
+    Ok(())
+}
+
+#[test]
+fn polled_balances_add_to_the_ledger_on_the_days_they_are_known() -> anyhow::Result<()> {
+    let both = CustodySource {
+        balance: Some(Amount::from_msats(500)),
+        flows: BTreeMap::from([(day(2), flow(100))]),
+        active_days: all_days(1, 3),
+        covered_days: all_days(1, 3),
+        polled: Some(BTreeMap::from([
+            (day(1), Amount::from_msats(70)),
+            (day(3), Amount::from_msats(90)),
+        ])),
+        ..Default::default()
+    };
+    let without_history = CustodySource {
+        balance: Some(Amount::ZERO),
+        active_days: all_days(1, 3),
+        covered_days: all_days(1, 3),
+        polled: Some(BTreeMap::new()),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        estimate(&[both, without_history], day(1)..=day(3))?.days,
+        [(day(1), assets(470, 1, 1)), (day(3), assets(590, 1, 1))]
     );
     Ok(())
 }
