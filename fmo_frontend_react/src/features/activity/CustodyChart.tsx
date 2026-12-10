@@ -24,12 +24,12 @@ interface CustodyChartProps {
 
 function coverageText(point: CustodySnapshot) {
   return point.unknown > 0
-    ? `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting (partial subtotal)`
+    ? `Partial: ${point.reporting} of ${point.reporting + point.unknown} active public federations reported`
     : `${point.reporting} active public ${point.reporting === 1 ? 'federation' : 'federations'} reporting`;
 }
 
 function sourceText(point: CustodySnapshot) {
-  return point.estimated ? 'Estimated from peg-ins and peg-outs' : 'Last successful observation of the day';
+  return point.estimated ? 'Estimated from stored history' : 'Measured: last successful observation of the day';
 }
 
 function pointText(label: string, point: CustodySnapshot | undefined) {
@@ -166,7 +166,7 @@ export function CustodyChart({ snapshots, loading, error, onRetry }: CustodyChar
             <p className="mt-1 text-xs text-ink-3">Reported subtotal across active public federations listed here · Last 90 days (UTC)</p>
           </div>
           <InfoTip label="About custody history" align="end" icon="info">
-            Each point is the reported subtotal across active public federations listed here. A measured point is the last successful observation of that UTC day, not a closing balance, over federations active then: quorum guardians had answered health checks within the previous 5 minutes (recent guardian health, not instantaneous reachability) and their latest known expiry had not passed. Days this Observer did not measure are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances on estimated days come from each wallet's on-chain history, and federations whose stored wallet amounts are unresolved or whose session ingestion has not reached the cutoff count as not reporting. Amber partial points cover only some active federations and sum only those with reportable balances. The 7-day change on the overview compares measured days only, and the active federations can differ between them.
+            Each point is the reported subtotal across active public federations listed here. A measured point is the last successful observation of that UTC day, not a closing balance, over federations active then: quorum guardians had answered health checks within the previous 5 minutes (recent guardian health, not instantaneous reachability) and their latest known expiry had not passed. Days this Observer did not measure are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances on estimated days come from each wallet's on-chain history, and federations whose stored wallet amounts are unresolved or whose session ingestion has not reached the cutoff count as not reporting. Amber partial points cover only some active federations and sum only those with reportable balances. The 7-day change on the overview uses only measured days when all active public federations reported, and the active federations can differ between them.
           </InfoTip>
         </div>
         <div className="mt-4">
