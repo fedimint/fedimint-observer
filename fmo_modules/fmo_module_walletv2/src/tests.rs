@@ -302,6 +302,168 @@ async fn postgres_deposit_replay_and_instance_pagination() -> anyhow::Result<()>
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires an empty isolated FMO_WALLETV2_TEST_DATABASE"]
+async fn postgres_daily_balances_follow_the_wallet_history() -> anyhow::Result<()> {
+    use std::collections::{BTreeMap, HashMap};
+
+    use chrono::{Days, NaiveDate};
+    use fedimint_core::encoding::Encodable;
+    use fedimint_core::Amount;
+
+    let database = std::env::var("FMO_WALLETV2_TEST_DATABASE")
+        .expect("Set FMO_WALLETV2_TEST_DATABASE to an empty isolated database");
+    let pool = deadpool_postgres::Config {
+        url: Some(database),
+        ..Default::default()
+    }
+    .create_pool(
+        Some(deadpool_postgres::Runtime::Tokio1),
+        tokio_postgres::NoTls,
+    )?;
+    let mut connection = pool.get().await?;
+    let tx = connection.transaction().await?;
+    tx.batch_execute(
+        "CREATE SCHEMA fmo_walletv2;
+         CREATE TABLE federations(federation_id BYTEA PRIMARY KEY);
+         CREATE TABLE module_cursors(module_kind TEXT PRIMARY KEY, next_session BIGINT);
+         CREATE TABLE transactions(federation_id BYTEA, txid BYTEA, session_index INTEGER);
+         CREATE TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, in_index INTEGER, kind TEXT,
+             amount_msat BIGINT, PRIMARY KEY(federation_id, txid, in_index));
+         CREATE TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, out_index INTEGER, kind TEXT,
+             amount_msat BIGINT);
+         CREATE TABLE session_times(federation_id BYTEA, session_index INTEGER,
+             estimated_session_timestamp TIMESTAMP);",
+    )
+    .await?;
+    tx.batch_execute(include_str!("../schema/v0.sql")).await?;
+
+    let id = |n: u8| format!("{n:064x}").parse::<FederationId>();
+    let [complete, undated, two_wallets, empty] = [id(1)?, id(2)?, id(3)?, id(4)?];
+    let key = |federation: FederationId| federation.consensus_encode_to_vec();
+    for federation in [complete, undated, two_wallets, empty] {
+        tx.execute("INSERT INTO federations VALUES ($1)", &[&key(federation)])
+            .await?;
+    }
+    tx.execute(
+        "INSERT INTO fmo_walletv2.wallets(federation_id, module_instance_id, history_end_index)
+         VALUES ($1, 3, 1), ($2, 3, 0), ($3, 3, 0), ($4, 3, -1)",
+        &[
+            &key(complete),
+            &key(undated),
+            &key(two_wallets),
+            &key(empty),
+        ],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO transactions VALUES
+             ($1, '\\x01', 0), ($1, '\\x02', 1), ($1, '\\x03', 2), ($1, '\\x04', 3),
+             ($2, '\\x01', 0), ($2, '\\x02', 1), ($3, '\\x01', 0)",
+        &[&key(complete), &key(undated), &key(two_wallets)],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO transaction_inputs VALUES
+             ($1, '\\x01', 0, 'walletv2', 990), ($1, '\\x02', 0, 'walletv2', 500),
+             ($1, '\\x02', 1, 'mint', 7), ($1, '\\x04', 0, 'walletv2', NULL),
+             ($2, '\\x01', 0, 'walletv2', 100), ($2, '\\x02', 0, 'walletv2', 100),
+             ($3, '\\x01', 0, 'walletv2', 100)",
+        &[&key(complete), &key(undated), &key(two_wallets)],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO transaction_outputs VALUES ($1, '\\x03', 0, 'walletv2', 290)",
+        &[&key(complete)],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO session_times VALUES
+             ($1, 0, '2026-12-02 10:00'), ($1, 1, '2026-12-03 09:00'), ($1, 2, '2026-12-03 23:59'),
+             ($1, 3, '2026-12-05 00:00'), ($2, 0, '2026-12-02 10:00'), ($3, 0, '2026-12-02 10:00')",
+        &[&key(complete), &key(undated), &key(two_wallets)],
+    )
+    .await?;
+    let entry = |index: u64, input: u64, output: u64| serde_json::json!({"index": index, "input_msat": input, "output_msat": output});
+    for (federation, instance, entries) in [
+        (
+            complete,
+            3i32,
+            vec![
+                entry(0, 1000, 1500),
+                entry(1, 1500, 1200),
+                entry(2, 1200, 1900),
+            ],
+        ),
+        (undated, 3, vec![entry(0, 100, 200)]),
+        (two_wallets, 3, vec![entry(0, 100, 200)]),
+    ] {
+        tx.execute(
+            collector::STORE_CHAIN_BATCH_SQL,
+            &[&key(federation), &instance, &serde_json::to_value(entries)?],
+        )
+        .await?;
+    }
+
+    let day = |n: u64| NaiveDate::from_ymd_opt(2026, 12, 1).expect("valid date") + Days::new(n);
+    let amounts = |days: &[(u64, u64)]| {
+        days.iter()
+            .map(|&(n, msats)| (day(n), Amount::from_msats(msats)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let federation = |federation_id: FederationId, instances: &[u16]| {
+        use fedimint_core::config::{ClientConfig, ClientModuleConfig, GlobalClientConfig};
+        use fedimint_core::encoding::DynRawFallback;
+        use fedimint_core::module::{CoreConsensusVersion, ModuleConsensusVersion};
+        fmo_core::module::Federation {
+            federation_id,
+            config: ClientConfig {
+                global: GlobalClientConfig {
+                    api_endpoints: BTreeMap::new(),
+                    broadcast_public_keys: None,
+                    consensus_version: CoreConsensusVersion::new(0, 0),
+                    meta: BTreeMap::new(),
+                },
+                modules: instances
+                    .iter()
+                    .map(|&instance| {
+                        (
+                            instance,
+                            ClientModuleConfig {
+                                kind: fedimint_core::core::ModuleKind::from_static_str("walletv2"),
+                                version: ModuleConsensusVersion::new(0, 0),
+                                config: DynRawFallback::Raw {
+                                    module_instance_id: instance,
+                                    raw: Vec::new(),
+                                },
+                            },
+                        )
+                    })
+                    .collect(),
+            },
+        }
+    };
+    let federations = [
+        federation(complete, &[3]),
+        federation(undated, &[3]),
+        federation(two_wallets, &[3, 4]),
+        federation(empty, &[3]),
+    ];
+    assert_eq!(
+        balances::daily(&tx, &federations, day(0), day(4)).await?,
+        HashMap::from([
+            (
+                complete,
+                amounts(&[(0, 0), (1, 1000), (2, 1200), (3, 1200)])
+            ),
+            (empty, amounts(&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)])),
+        ]),
+        "the last day waits for its unpublished entry; undated items and a second configured wallet, set up or not, stay unknown"
+    );
+    tx.rollback().await?;
+    Ok(())
+}
+
 #[test]
 fn history_publication_requires_a_contiguous_append() {
     assert!(collector::validate_delta(-1, 2, &[0, 1, 2]).is_ok());

@@ -4,6 +4,7 @@ const DAY_MS = 86_400_000;
 const DEFAULT_ACTIVITY_DAYS = 90;
 const FIRST_DATE = '0001-01-01';
 export const MAX_ACTIVITY_DAYS = 366;
+export const CUSTODY_HISTORY_ID = 'custody-history';
 export const MAX_SELECTED_FEDERATIONS = 64;
 export const MAX_GUARDIANS = 65_535;
 

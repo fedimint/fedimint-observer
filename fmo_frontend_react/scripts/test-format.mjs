@@ -3,10 +3,17 @@ import { test } from 'node:test';
 
 process.env.TZ = 'America/Los_Angeles';
 
-const { formatMsatsCompact } = await import('../src/utils/format.ts');
+const { formatBitcoinAmount, formatMsatsCompact } = await import('../src/utils/format.ts');
 const { explorerAddressUrl, explorerTxUrl, nostrNetworkTag } = await import('../src/utils/network.ts');
 const { formatUtcDate, formatUtcDateRange, formatUtcDateTime, formatUtcDayHour } = await import('../src/utils/time.ts');
 const { toHistogramEntries } = await import('../src/utils/histogram.ts');
+
+test('BTC summaries use up to four decimals and distinguish small amounts from zero', () => {
+  assert.equal(formatBitcoinAmount(0), '0 BTC');
+  assert.equal(formatBitcoinAmount(1_000), '<0.0001 BTC');
+  assert.equal(formatBitcoinAmount(226_712_345_678), '2.2671 BTC');
+  assert.equal(formatBitcoinAmount(100_000_000_000), '1 BTC');
+});
 
 test('compact amounts switch to M sats at a million sats, not 100k', () => {
   assert.equal(formatMsatsCompact(999_000), '999 sats');

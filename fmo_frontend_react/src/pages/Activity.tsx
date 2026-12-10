@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Panel } from '../components/ui/Panel';
@@ -9,11 +9,13 @@ import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { TextInput } from '../components/ui/TextInput';
 import { InfoTip } from '../components/ui/Tooltip';
 import { ActivityChart } from '../features/activity/ActivityChart';
+import { CustodyChart } from '../features/activity/CustodyChart';
 import { FederationFilter } from '../features/activity/FederationFilter';
 import {
-  activityParams, activityViewParams, INTERVALS, MAX_ACTIVITY_DAYS,
+  activityParams, activityViewParams, CUSTODY_HISTORY_ID, INTERVALS, MAX_ACTIVITY_DAYS,
   readActivityView, todayUtc, validDateRange, type ActivityView,
 } from '../features/activity/view';
+import { useTotals } from '../features/federations/hooks/useTotals';
 import { PUBLIC_FEDERATION_SCOPE } from '../features/federations/lib/federationList';
 import { useApiResource } from '../hooks/useApiResource';
 import { api } from '../services/api';
@@ -128,6 +130,7 @@ function ActivityToolbar({ view, today, matched, onChange }: ActivityToolbarProp
 }
 
 export function Activity() {
+  const totals = useTotals();
   const [params, setParams] = useSearchParams();
   const today = todayUtc();
   const view = readActivityView(params, today);
@@ -144,6 +147,15 @@ export function Activity() {
   };
   const { loading, reload } = result;
   const pending = data?.pending_federations ?? 0;
+  const location = useLocation();
+  const custodySettled = Boolean(totals.data) || totals.failed;
+
+  useEffect(() => {
+    if (!custodySettled || location.hash !== `#${CUSTODY_HISTORY_ID}`) return;
+    const target = document.getElementById(CUSTODY_HISTORY_ID);
+    target?.scrollIntoView({ block: 'start' });
+    target?.focus({ preventScroll: true });
+  }, [custodySettled, location.key, location.hash]);
 
   useEffect(() => {
     if (!pending || loading) return;
@@ -184,6 +196,12 @@ export function Activity() {
             </>
           )}
         </Panel>
+        <CustodyChart
+          snapshots={totals.data?.custody_history}
+          loading={totals.loading}
+          error={totals.failed ? totals.error : null}
+          onRetry={totals.reload}
+        />
       </div>
     </>
   );

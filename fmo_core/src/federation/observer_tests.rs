@@ -564,22 +564,76 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     use crate::federation::list::ActiveAssets;
 
     let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let active = summary_test_config("wss://active.example.com", None);
+    let offline = summary_test_config("wss://offline.example.com", None);
+    let expired = summary_test_config("wss://expired.example.com", None);
+    let active_id = active.global.calculate_federation_id();
+    let offline_id = offline.global.calculate_federation_id();
+    let expired_id = expired.global.calculate_federation_id();
     let pool = crate::runtime::pool(&database, 1, false)?;
-    pool.get()
-        .await?
+    let connection = pool.get().await?;
+    connection
         .batch_execute(
-            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL);
+            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL, config BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_observations(
+                 federation_id BYTEA NOT NULL,
+                 kind TEXT NOT NULL,
+                 data JSONB NOT NULL,
+                 observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+             );
              CREATE TEMP TABLE federation_totals(
                  tx_count BIGINT NOT NULL,
                  tx_volume_msat BIGINT NOT NULL
              );
-             INSERT INTO federations SELECT int4send(i) FROM generate_series(1, 3) AS i;
-             INSERT INTO federation_totals VALUES (5, 7000), (2, 1000);",
+             CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
+             CREATE TEMP TABLE federation_daily_activity(day DATE, tx_count BIGINT, volume_msat BIGINT);
+             CREATE TEMP TABLE observer_daily_custody(
+                 day DATE, assets_msat BIGINT, reporting BIGINT, unknown BIGINT, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false
+             );
+             INSERT INTO federation_totals VALUES (5, 7000), (2, 1000);
+             INSERT INTO session_time_repairs VALUES (-1, NULL);
+             INSERT INTO federation_daily_activity VALUES
+                 ((now() AT TIME ZONE 'UTC')::date - 15, 100, 100000),
+                 ((now() AT TIME ZONE 'UTC')::date - 14, 1, 300),
+                 ((now() AT TIME ZONE 'UTC')::date - 1, 2, 500),
+                 ((now() AT TIME ZONE 'UTC')::date - 1, 3, 1500),
+                 ((now() AT TIME ZONE 'UTC')::date, 100, 100000);
+             INSERT INTO observer_daily_custody VALUES
+                 ((now() AT TIME ZONE 'UTC')::date - 91, 999, 1, 0, NULL, false),
+                 ((now() AT TIME ZONE 'UTC')::date - 2, 1000, 1, 0, NULL, true),
+                 ((now() AT TIME ZONE 'UTC')::date - 1, 1300, 1, 1, 2, false);",
         )
         .await?;
+    connection
+        .execute(
+            "INSERT INTO federations VALUES ($1, $2), ($3, $4), ($5, $6)",
+            &[
+                &active_id.consensus_encode_to_vec(),
+                &active.consensus_encode_to_vec(),
+                &offline_id.consensus_encode_to_vec(),
+                &offline.consensus_encode_to_vec(),
+                &expired_id.consensus_encode_to_vec(),
+                &expired.consensus_encode_to_vec(),
+            ],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_observations (federation_id, kind, data) VALUES ($1, 'meta', $2)",
+            &[
+                &expired_id.consensus_encode_to_vec(),
+                &serde_json::json!({"federation_expiry_timestamp": 0}),
+            ],
+        )
+        .await?;
+    drop(connection);
     let observer = endpoint_test_observer(pool).await?;
-    let offline_id = format!("{:064x}", 1).parse::<FederationId>()?;
-    let health = BTreeMap::from([(offline_id, FederationHealth::Offline)]);
+    let health = BTreeMap::from([
+        (active_id, FederationHealth::Online),
+        (offline_id, FederationHealth::Offline),
+        (expired_id, FederationHealth::Online),
+    ]);
     let deadline = Duration::from_millis(50);
     let counters = |totals: &fmo_api_types::FedimintTotals| {
         (totals.federations, totals.tx_count, totals.tx_volume)
@@ -597,6 +651,26 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     .await
     .expect("a stalled asset read must not hold back the counters")?;
     assert_eq!(counters(&stalled), expected);
+    assert_eq!(stalled.observed_federations, Some(3));
+    assert_eq!(stalled.active_federations, Some(1));
+    assert_eq!(stalled.offline_federations, Some(1));
+    assert!(stalled.activity_pending);
+    assert_eq!(stalled.recent_activity.len(), 14);
+    assert_eq!(stalled.recent_activity[0].num_transactions, 1);
+    assert_eq!(stalled.recent_activity[1].num_transactions, 0);
+    assert_eq!(stalled.recent_activity[13].num_transactions, 5);
+    assert_eq!(stalled.recent_activity[13].amount_transferred.msats, 2_000);
+    assert_eq!(stalled.custody_history.len(), 2);
+    assert_eq!(stalled.custody_history[0].observed_federations, None);
+    assert!(stalled.custody_history[0].estimated);
+    assert!(!stalled.custody_history[1].estimated);
+    assert_eq!(stalled.custody_history[1].assets.msats, 1_300);
+    assert_eq!(stalled.custody_history[1].unknown, 1);
+    assert_eq!(stalled.custody_history[1].observed_federations, Some(2));
+    assert_eq!(
+        stalled.activity_today,
+        stalled.custody_history[1].day.succ_opt()
+    );
     assert_eq!(
         (
             stalled.active_assets,
@@ -638,6 +712,61 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
         ),
         (Some(Amount::from_msats(1_400)), Some(1), Some(1))
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_totals_report_each_of_the_last_twelve_completed_months() -> anyhow::Result<()> {
+    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let pool = crate::runtime::pool(&database, 1, false)?;
+    pool.get()
+        .await?
+        .batch_execute(
+            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL, config BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_observations(
+                 federation_id BYTEA NOT NULL,
+                 kind TEXT NOT NULL,
+                 data JSONB NOT NULL,
+                 observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+             );
+             CREATE TEMP TABLE federation_totals(tx_count BIGINT NOT NULL, tx_volume_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
+             CREATE TEMP TABLE federation_daily_activity(day DATE, tx_count BIGINT, volume_msat BIGINT);
+             CREATE TEMP TABLE observer_daily_custody(
+                 day DATE, assets_msat BIGINT, reporting BIGINT, unknown BIGINT, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false
+             );
+             INSERT INTO federation_daily_activity
+             SELECT month::date + offset_days, tx_count, volume_msat
+             FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC') AS current) AS bounds,
+             LATERAL (VALUES
+                 (current, 0, 1000, 100000),
+                 (current - interval '1 month', 0, 2, 200),
+                 (current, -1, 5, 500),
+                 (current - interval '12 months', 0, 3, 300),
+                 (current - interval '12 months', -1, 1000, 100000)
+             ) AS rows(month, offset_days, tx_count, volume_msat);",
+        )
+        .await?;
+    let observer = endpoint_test_observer(pool).await?;
+
+    let totals = observer
+        .totals_with(
+            &BTreeMap::new(),
+            async { Err(anyhow::anyhow!("No assets in this test")) },
+            Duration::from_millis(50),
+        )
+        .await?;
+    let months: Vec<_> = totals
+        .recent_months
+        .iter()
+        .map(|month| (month.num_transactions, month.amount_transferred.msats))
+        .collect();
+    let mut expected = vec![(0, 0); 12];
+    expected[0] = (3, 300);
+    expected[11] = (7, 700);
+    assert_eq!(months, expected);
     Ok(())
 }
 
@@ -684,17 +813,33 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
     connection
         .batch_execute(
             "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL, config BYTEA NOT NULL);
+             CREATE TEMP TABLE sessions(
+                 federation_id BYTEA NOT NULL,
+                 session_index INTEGER NOT NULL
+             );
+             CREATE TEMP TABLE federation_session_counts(
+                 federation_id BYTEA PRIMARY KEY,
+                 session_count BIGINT NOT NULL
+             );
              CREATE TEMP TABLE guardian_health(
                  federation_id BYTEA NOT NULL,
                  time TIMESTAMP NOT NULL,
                  guardian_id INTEGER NOT NULL,
                  status JSONB
              );
+             CREATE TEMP TABLE guardian_health_hourly(
+                 federation_id BYTEA NOT NULL,
+                 guardian_id INTEGER NOT NULL,
+                 hour TIMESTAMP NOT NULL,
+                 online_samples INTEGER NOT NULL
+             );
              CREATE TEMP TABLE federation_totals(
                  federation_id BYTEA NOT NULL,
                  wallet_in_msat BIGINT NOT NULL,
                  wallet_out_msat BIGINT NOT NULL
              );
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);
              CREATE TEMP TABLE federation_observations(
                  federation_id BYTEA NOT NULL,
                  kind TEXT NOT NULL,
@@ -730,10 +875,30 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
         .await?;
     connection
         .execute(
+            "INSERT INTO sessions
+             SELECT fed, idx FROM (VALUES ($1::bytea), ($2::bytea)) AS feds(fed), generate_series(0, 4) AS idx",
+            &[&alpha_key, &bravo_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_session_counts VALUES ($1, 5), ($2, 5)",
+            &[&alpha_key, &bravo_key],
+        )
+        .await?;
+    connection
+        .execute(
             "INSERT INTO guardian_health VALUES
                  ($1, now() AT TIME ZONE 'UTC', 0, '{\"federation\": {\"session_count\": 5}}'),
                  ($2, (now() AT TIME ZONE 'UTC') - INTERVAL '1 hour', 0, '{\"federation\": {\"session_count\": 5}}')",
             &[&alpha_key, &bravo_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO guardian_health_hourly
+             SELECT federation_id, guardian_id, date_trunc('hour', time), 1 FROM guardian_health",
+            &[],
         )
         .await?;
     connection
@@ -810,7 +975,12 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
     let only = Some(alpha_id);
     assert_eq!(observer.federations(only).await?.len(), 1);
     assert_eq!(observer.get_guardian_health_summary(only).await?.len(), 1);
-    assert_eq!(observer.federation_assets(only).await?.len(), 1);
+    assert_eq!(
+        super::wallet_assets(&observer.connection().await?, only)
+            .await?
+            .len(),
+        1
+    );
     assert_eq!(observer.federations_activity(7, only).await?.len(), 1);
     assert_eq!(observer.federation_ratings(only).await?.len(), 1);
 
@@ -896,5 +1066,604 @@ async fn postgres_invalid_votes_leave_the_session_transaction_usable() -> anyhow
         1_700_000_000
     );
     tx.rollback().await?;
+    Ok(())
+}
+
+struct LiveBalance;
+
+impl crate::module::ObserverModule for LiveBalance {
+    fn kind(&self) -> fedimint_core::core::ModuleKind {
+        fedimint_core::core::ModuleKind::from_static_str("walletv2")
+    }
+
+    fn decoder(&self) -> fedimint_core::core::Decoder {
+        <fedimint_wallet_common::WalletCommonInit as fedimint_core::module::CommonModuleInit>::decoder()
+    }
+
+    fn summarize_input(
+        &self,
+        _input: &fedimint_core::core::DynInput,
+    ) -> anyhow::Result<crate::module::InputSummary> {
+        anyhow::bail!("not decoded in this test")
+    }
+
+    fn summarize_output(
+        &self,
+        _output: &fedimint_core::core::DynOutput,
+    ) -> anyhow::Result<crate::module::OutputSummary> {
+        anyhow::bail!("not decoded in this test")
+    }
+
+    fn summarize_ci(
+        &self,
+        _ci: &fedimint_core::core::DynModuleConsensusItem,
+    ) -> Option<serde_json::Value> {
+        None
+    }
+
+    fn reports_assets(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn custody_adds_polled_balances_only_where_history_shows_them() -> anyhow::Result<()> {
+    use fedimint_core::config::ClientModuleConfig;
+    use fedimint_core::encoding::DynRawFallback;
+    use fedimint_core::module::ModuleConsensusVersion;
+    use fedimint_core::Amount;
+
+    let pool = crate::runtime::pool("postgresql://127.0.0.1:1/unused", 1, false)?;
+    let mut observer = endpoint_test_observer(pool).await?;
+    observer.modules = crate::module::ModuleRegistry::new(vec![std::sync::Arc::new(LiveBalance)])?;
+    let (_, config, _, _, _) = endpoint_test_config();
+    let mut live = config.clone();
+    live.modules.insert(
+        3,
+        ClientModuleConfig {
+            kind: fedimint_core::core::ModuleKind::from_static_str("walletv2"),
+            version: ModuleConsensusVersion::new(0, 0),
+            config: DynRawFallback::Raw {
+                module_instance_id: 3,
+                raw: Vec::new(),
+            },
+        },
+    );
+    let ledger_only = super::Federation {
+        federation_id: format!("{:064x}", 1).parse()?,
+        config,
+    };
+    let polled = super::Federation {
+        federation_id: format!("{:064x}", 2).parse()?,
+        config: live,
+    };
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).expect("valid date");
+    let history = BTreeMap::from([(day, Amount::from_msats(400))]);
+    let histories = std::collections::HashMap::from([(
+        "walletv2".to_owned(),
+        std::collections::HashMap::from([(polled.federation_id, history.clone())]),
+    )]);
+    let none = std::collections::HashMap::new();
+
+    assert_eq!(observer.polled_balances(&ledger_only, &histories), None);
+    assert_eq!(observer.polled_balances(&polled, &histories), Some(history));
+    assert_eq!(
+        observer.polled_balances(&polled, &none),
+        Some(BTreeMap::new()),
+        "a live-polled balance without history is unknown on every day"
+    );
+
+    observer.modules = crate::module::ModuleRegistry::new(Vec::new())?;
+    assert_eq!(
+        observer.polled_balances(&polled, &none),
+        Some(BTreeMap::new()),
+        "a configured Wallet v2 without its module in this build is still unknown"
+    );
+    let legacy =
+        std::collections::HashMap::from([(polled.federation_id, Some(Amount::from_msats(300)))]);
+    assert_eq!(
+        observer.combined_assets(&polled, &legacy, &std::collections::HashMap::new())?,
+        None,
+        "the live sample must not report the ledger subtotal as the whole balance"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_a_negative_ledger_balance_is_unknown_without_failing_the_others(
+) -> anyhow::Result<()> {
+    use fedimint_core::Amount;
+
+    use crate::federation::list;
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let connection = pool.get().await?;
+    connection
+        .batch_execute(
+            "CREATE TEMP TABLE federation_totals(
+                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, kind TEXT, amount_msat BIGINT);",
+        )
+        .await?;
+    let (_, config, _, _, _) = endpoint_test_config();
+    let healthy = super::Federation {
+        federation_id: format!("{:064x}", 1).parse()?,
+        config: config.clone(),
+    };
+    let invalid = super::Federation {
+        federation_id: format!("{:064x}", 2).parse()?,
+        config,
+    };
+    connection
+        .execute(
+            "INSERT INTO federation_totals VALUES ($1, 900, 200), ($2, 100, 400)",
+            &[
+                &healthy.federation_id.consensus_encode_to_vec(),
+                &invalid.federation_id.consensus_encode_to_vec(),
+            ],
+        )
+        .await?;
+    drop(connection);
+    let observer = endpoint_test_observer(pool).await?;
+
+    let legacy = super::wallet_assets(&observer.connection().await?, None).await?;
+    assert_eq!(
+        legacy,
+        std::collections::HashMap::from([
+            (healthy.federation_id, Some(Amount::from_msats(700))),
+            (invalid.federation_id, None),
+        ])
+    );
+    let snapshots = std::collections::HashMap::new();
+    let rows = [&healthy, &invalid]
+        .into_iter()
+        .map(|federation| {
+            Ok((
+                list::FederationGroup::Active,
+                observer.combined_assets(federation, &legacy, &snapshots)?,
+            ))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert_eq!(
+        list::active_assets(rows)?,
+        list::ActiveAssets {
+            held: Amount::from_msats(700),
+            reporting: 1,
+            unknown: 1,
+        }
+    );
+    Ok(())
+}
+
+/// One federation with a complete ledger and one whose only unresolved wallet
+/// amount is in a session before the custody window; both close a session on
+/// `active_day`.
+async fn custody_coverage_fixture(
+    pool: &deadpool_postgres::Pool,
+    active_day: chrono::NaiveDate,
+    health_at: chrono::NaiveDateTime,
+) -> anyhow::Result<()> {
+    let complete = summary_test_config("wss://complete.example.com", None);
+    let pending = summary_test_config("wss://pending.example.com", None);
+    let complete_key = complete
+        .global
+        .calculate_federation_id()
+        .consensus_encode_to_vec();
+    let pending_key = pending
+        .global
+        .calculate_federation_id()
+        .consensus_encode_to_vec();
+    let before_window = active_day - chrono::Days::new(120);
+    let connection = pool.get().await?;
+    connection
+        .batch_execute(
+            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL, config BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_observations(
+                 federation_id BYTEA NOT NULL, kind TEXT NOT NULL, data JSONB NOT NULL,
+                 observed_at TIMESTAMPTZ NOT NULL DEFAULT now());
+             CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
+             CREATE TEMP TABLE federation_totals(
+                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE sessions(federation_id BYTEA NOT NULL, session_index INTEGER NOT NULL);
+             CREATE TEMP TABLE federation_session_counts(
+                 federation_id BYTEA PRIMARY KEY, session_count BIGINT NOT NULL);
+             CREATE TEMP TABLE guardian_health(
+                 federation_id BYTEA NOT NULL, time TIMESTAMP NOT NULL, guardian_id INTEGER NOT NULL, status JSONB);
+             CREATE TEMP TABLE transactions(federation_id BYTEA, txid BYTEA, session_index INTEGER);
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE session_times(
+                 federation_id BYTEA, session_index INTEGER, estimated_session_timestamp TIMESTAMP);
+             CREATE TEMP TABLE observer_daily_custody(
+                 day DATE PRIMARY KEY, observed_at TIMESTAMPTZ NOT NULL, assets_msat BIGINT NOT NULL,
+                 reporting BIGINT NOT NULL, unknown BIGINT NOT NULL, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false);",
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federations VALUES ($1, $2), ($3, $4)",
+            &[
+                &complete_key,
+                &complete.consensus_encode_to_vec(),
+                &pending_key,
+                &pending.consensus_encode_to_vec(),
+            ],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_totals VALUES ($1, 900, 200), ($2, 500, 0)",
+            &[&complete_key, &pending_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO sessions VALUES ($1, 0), ($2, 0), ($2, 1)",
+            &[&complete_key, &pending_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_session_counts VALUES ($1, 1), ($2, 2)",
+            &[&complete_key, &pending_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO guardian_health VALUES
+                 ($1, $3, 0, '{\"federation\": {\"session_count\": 1}}'),
+                 ($2, $3, 0, '{\"federation\": {\"session_count\": 2}}')",
+            &[&complete_key, &pending_key, &health_at],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO session_times VALUES
+                 ($1, 0, $3::date + TIME '12:00'),
+                 ($2, 0, $4::date + TIME '12:00'), ($2, 1, $3::date + TIME '12:00')",
+            &[&complete_key, &pending_key, &active_day, &before_window],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO transactions VALUES ($1, '\\x01', 0)",
+            &[&pending_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO transaction_inputs VALUES ($1, '\\x01', 'wallet', NULL)",
+            &[&pending_key],
+        )
+        .await?;
+    connection
+        .batch_execute("ANALYZE federations, guardian_health, sessions, federation_session_counts")
+        .await?;
+    Ok(())
+}
+
+async fn stored_custody(
+    pool: &deadpool_postgres::Pool,
+) -> anyhow::Result<Vec<(chrono::NaiveDate, i64, i64, i64, bool)>> {
+    Ok(pool
+        .get()
+        .await?
+        .query(
+            "SELECT day, assets_msat, reporting, unknown, estimated FROM observer_daily_custody ORDER BY day",
+            &[],
+        )
+        .await?
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
+        .collect())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_custody_estimates_leave_out_a_ledger_unresolved_before_the_window(
+) -> anyhow::Result<()> {
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date");
+    let yesterday = today.pred_opt().expect("valid date");
+    let health_at = today.and_hms_opt(12, 0, 0).expect("valid time");
+    custody_coverage_fixture(&pool, yesterday, health_at).await?;
+    let observer = endpoint_test_observer(pool.clone()).await?;
+
+    observer.estimate_custody(today).await?;
+    assert_eq!(
+        stored_custody(&pool).await?,
+        [(yesterday, 700, 1, 1, true)],
+        "only the complete ledger is rolled back; the other federation is unknown"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_custody_samples_count_an_unresolved_ledger_as_unknown() -> anyhow::Result<()> {
+    use fmo_api_types::FederationHealth;
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let now = chrono::Utc::now();
+    custody_coverage_fixture(&pool, now.date_naive(), now.naive_utc()).await?;
+    let observer = endpoint_test_observer(pool.clone()).await?;
+    let health = observer
+        .list_federations()
+        .await?
+        .into_iter()
+        .map(|federation| (federation.federation_id, FederationHealth::Online))
+        .collect();
+
+    let observed_at = observer.record_custody_sample(&health).await?;
+    assert_eq!(
+        stored_custody(&pool).await?,
+        [(observed_at.date_naive(), 700, 1, 1, false)],
+        "the sample holds only the complete ledger's balance"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> anyhow::Result<()> {
+    use fedimint_core::Amount;
+    use fmo_api_types::FederationHealth;
+
+    use crate::federation::list::ActiveAssets;
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let caught_up = summary_test_config("wss://caught-up.example.com", None);
+    let lagging_partial = summary_test_config("wss://lagging-partial.example.com", None);
+    let lagging_empty = summary_test_config("wss://lagging-empty.example.com", None);
+    let caught_up_id = caught_up.global.calculate_federation_id();
+    let lagging_partial_id = lagging_partial.global.calculate_federation_id();
+    let lagging_empty_id = lagging_empty.global.calculate_federation_id();
+    let caught_up_key = caught_up_id.consensus_encode_to_vec();
+    let lagging_partial_key = lagging_partial_id.consensus_encode_to_vec();
+    let lagging_empty_key = lagging_empty_id.consensus_encode_to_vec();
+
+    let connection = pool.get().await?;
+    connection
+        .batch_execute(
+            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL, config BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_observations(
+                 federation_id BYTEA NOT NULL, kind TEXT NOT NULL, data JSONB NOT NULL,
+                 observed_at TIMESTAMPTZ NOT NULL DEFAULT now());
+             CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
+             CREATE TEMP TABLE federation_totals(
+                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE sessions(federation_id BYTEA NOT NULL, session_index INTEGER NOT NULL);
+             CREATE TEMP TABLE federation_session_counts(
+                 federation_id BYTEA PRIMARY KEY, session_count BIGINT NOT NULL);
+             CREATE TEMP TABLE guardian_health(
+                 federation_id BYTEA NOT NULL, time TIMESTAMP NOT NULL, guardian_id INTEGER NOT NULL, status JSONB);
+             CREATE TEMP TABLE transactions(federation_id BYTEA, txid BYTEA, session_index INTEGER);
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE observer_daily_custody(
+                 day DATE PRIMARY KEY, observed_at TIMESTAMPTZ NOT NULL, assets_msat BIGINT NOT NULL,
+                 reporting BIGINT NOT NULL, unknown BIGINT NOT NULL, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false);",
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federations VALUES ($1, $2), ($3, $4), ($5, $6)",
+            &[
+                &caught_up_key,
+                &caught_up.consensus_encode_to_vec(),
+                &lagging_partial_key,
+                &lagging_partial.consensus_encode_to_vec(),
+                &lagging_empty_key,
+                &lagging_empty.consensus_encode_to_vec(),
+            ],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_totals VALUES ($1, 900, 200), ($2, 500, 0)",
+            &[&caught_up_key, &lagging_partial_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO sessions VALUES ($1, 0), ($2, 0)",
+            &[&caught_up_key, &lagging_partial_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_session_counts VALUES ($1, 1), ($2, 1)",
+            &[&caught_up_key, &lagging_partial_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO guardian_health VALUES
+                 ($1, now() AT TIME ZONE 'UTC', 0, '{\"federation\": {\"session_count\": 1}}'),
+                 ($2, now() AT TIME ZONE 'UTC', 0, '{\"federation\": {\"session_count\": 10}}'),
+                 ($3, now() AT TIME ZONE 'UTC', 0, '{\"federation\": {\"session_count\": 10}}')",
+            &[&caught_up_key, &lagging_partial_key, &lagging_empty_key],
+        )
+        .await?;
+    connection
+        .batch_execute("ANALYZE federations, guardian_health, sessions, federation_session_counts")
+        .await?;
+    drop(connection);
+
+    let observer = endpoint_test_observer(pool.clone()).await?;
+    let all_online = BTreeMap::from([
+        (caught_up_id, FederationHealth::Online),
+        (lagging_partial_id, FederationHealth::Online),
+        (lagging_empty_id, FederationHealth::Online),
+    ]);
+    assert_eq!(
+        observer.active_assets(&all_online).await?,
+        ActiveAssets {
+            held: Amount::from_msats(700),
+            reporting: 1,
+            unknown: 2,
+        }
+    );
+
+    let observed_at = observer.record_custody_sample(&all_online).await?;
+    assert_eq!(
+        stored_custody(&pool).await?,
+        [(observed_at.date_naive(), 700, 1, 2, false)],
+        "only the caught-up federation contributes to the persisted sample"
+    );
+
+    pool.get()
+        .await?
+        .execute("DELETE FROM observer_daily_custody", &[])
+        .await?;
+    let only_lagging_online = BTreeMap::from([
+        (caught_up_id, FederationHealth::Offline),
+        (lagging_partial_id, FederationHealth::Online),
+        (lagging_empty_id, FederationHealth::Online),
+    ]);
+    observer.record_custody_sample(&only_lagging_online).await?;
+    assert!(
+        stored_custody(&pool).await?.is_empty(),
+        "a sample with only lagging active federations must not persist zero or partial assets"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_custody_estimates_count_a_lagging_federation_as_unknown() -> anyhow::Result<()> {
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date");
+    let yesterday = today.pred_opt().expect("valid date");
+    let two_days_ago = yesterday.pred_opt().expect("valid date");
+    let health_at = today.and_hms_opt(12, 0, 0).expect("valid time");
+
+    let caught_up = summary_test_config("wss://caught-up.example.com", None);
+    let lagging = summary_test_config("wss://lagging.example.com", None);
+    let unconfirmed = summary_test_config("wss://unconfirmed.example.com", None);
+    let caught_up_key = caught_up
+        .global
+        .calculate_federation_id()
+        .consensus_encode_to_vec();
+    let lagging_key = lagging
+        .global
+        .calculate_federation_id()
+        .consensus_encode_to_vec();
+    let unconfirmed_key = unconfirmed
+        .global
+        .calculate_federation_id()
+        .consensus_encode_to_vec();
+
+    let connection = pool.get().await?;
+    connection
+        .batch_execute(
+            "CREATE TEMP TABLE federations(federation_id BYTEA NOT NULL, config BYTEA NOT NULL);
+             CREATE TEMP TABLE federation_observations(
+                 federation_id BYTEA NOT NULL, kind TEXT NOT NULL, data JSONB NOT NULL,
+                 observed_at TIMESTAMPTZ NOT NULL DEFAULT now());
+             CREATE TEMP TABLE session_time_repairs(block_height INTEGER, attempted_at TIMESTAMPTZ);
+             CREATE TEMP TABLE federation_totals(
+                 federation_id BYTEA NOT NULL, wallet_in_msat BIGINT NOT NULL, wallet_out_msat BIGINT NOT NULL);
+             CREATE TEMP TABLE sessions(federation_id BYTEA NOT NULL, session_index INTEGER NOT NULL);
+             CREATE TEMP TABLE federation_session_counts(
+                 federation_id BYTEA PRIMARY KEY, session_count BIGINT NOT NULL);
+             CREATE TEMP TABLE guardian_health(
+                 federation_id BYTEA NOT NULL, time TIMESTAMP NOT NULL, guardian_id INTEGER NOT NULL, status JSONB);
+             CREATE TEMP TABLE transactions(federation_id BYTEA, txid BYTEA, session_index INTEGER);
+             CREATE TEMP TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, kind TEXT, amount_msat BIGINT);
+             CREATE TEMP TABLE session_times(
+                 federation_id BYTEA, session_index INTEGER, estimated_session_timestamp TIMESTAMP);
+             CREATE TEMP TABLE observer_daily_custody(
+                 day DATE PRIMARY KEY, observed_at TIMESTAMPTZ NOT NULL, assets_msat BIGINT NOT NULL,
+                 reporting BIGINT NOT NULL, unknown BIGINT NOT NULL, observed_federations BIGINT,
+                 estimated BOOLEAN NOT NULL DEFAULT false);",
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federations VALUES ($1, $2), ($3, $4), ($5, $6)",
+            &[
+                &caught_up_key,
+                &caught_up.consensus_encode_to_vec(),
+                &lagging_key,
+                &lagging.consensus_encode_to_vec(),
+                &unconfirmed_key,
+                &unconfirmed.consensus_encode_to_vec(),
+            ],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_totals VALUES ($1, 900, 200), ($2, 600, 100), ($3, 300, 0)",
+            &[&caught_up_key, &lagging_key, &unconfirmed_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO sessions VALUES ($1, 0), ($1, 1), ($2, 0), ($2, 1), ($3, 0)",
+            &[&caught_up_key, &lagging_key, &unconfirmed_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO federation_session_counts VALUES ($1, 2), ($2, 2), ($3, 1)",
+            &[&caught_up_key, &lagging_key, &unconfirmed_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO session_times VALUES
+                 ($1, 0, $4::date + TIME '12:00'), ($1, 1, $5::date + TIME '12:00'),
+                 ($2, 0, $4::date + TIME '12:00'), ($2, 1, $5::date + TIME '12:00'),
+                 ($3, 0, $5::date + TIME '12:00')",
+            &[
+                &caught_up_key,
+                &lagging_key,
+                &unconfirmed_key,
+                &two_days_ago,
+                &yesterday,
+            ],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO transactions VALUES ($1, '\\x01', 1)",
+            &[&lagging_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO transaction_outputs VALUES ($1, '\\x01', 'wallet', 100)",
+            &[&lagging_key],
+        )
+        .await?;
+    connection
+        .execute(
+            "INSERT INTO guardian_health VALUES
+                 ($1, $3, 0, '{\"federation\": {\"session_count\": 2}}'),
+                 ($2, $3, 0, '{\"federation\": {\"session_count\": 10}}')",
+            &[&caught_up_key, &lagging_key, &health_at],
+        )
+        .await?;
+    connection
+        .batch_execute("ANALYZE federations, guardian_health, sessions, federation_session_counts")
+        .await?;
+    drop(connection);
+
+    let observer = endpoint_test_observer(pool.clone()).await?;
+    observer.estimate_custody(today).await?;
+    assert_eq!(
+        stored_custody(&pool).await?,
+        [
+            (two_days_ago, 1_300, 2, 0, true),
+            (yesterday, 700, 1, 2, true),
+        ],
+        "earlier covered days roll back cleanly, while yesterday counts only the caught-up peer"
+    );
     Ok(())
 }

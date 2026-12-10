@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FedimintTotals {
     pub federations: u64,
+    /// All listed federations, including offline and shut-down federations.
+    pub observed_federations: Option<u64>,
+    /// Non-expired federations active by recent guardian health.
+    pub active_federations: Option<u64>,
+    /// Non-expired federations offline by recent guardian health.
+    pub offline_federations: Option<u64>,
     pub tx_volume: Amount,
     pub tx_count: u64,
     /// All active federations; `None` if unavailable or none reports a balance
@@ -16,6 +22,39 @@ pub struct FedimintTotals {
     /// Active federations with no known balance, left out of `active_assets`
     pub active_assets_unknown: Option<u64>,
     pub active_assets_reporting: Option<u64>,
+    /// Daily transaction activity for the last 14 completed UTC days: one
+    /// entry per day, oldest first, zero on a day without activity.
+    #[serde(default)]
+    pub recent_activity: Vec<FederationActivity>,
+    /// UTC date of the unfinished day excluded from `recent_activity`.
+    pub activity_today: Option<NaiveDate>,
+    /// Transaction activity in the 12 completed UTC months before the month
+    /// of `activity_today`: one entry per month, oldest first, zero in a
+    /// month without activity. Like `recent_activity`, it leaves out
+    /// transactions without a date yet.
+    #[serde(default)]
+    pub recent_months: Vec<FederationActivity>,
+    /// Daily activity is being rebuilt: any entry of `recent_activity` or
+    /// `recent_months`, including a zero one, may be incomplete.
+    #[serde(default)]
+    pub activity_pending: bool,
+    /// Aggregate custody snapshots for this UTC day and the 90 before it,
+    /// oldest first. Sparse: a day without a reportable balance has no entry.
+    #[serde(default)]
+    pub custody_history: Vec<CustodySnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustodySnapshot {
+    pub day: NaiveDate,
+    pub assets: Amount,
+    pub reporting: u64,
+    pub unknown: u64,
+    /// Listed federations at sample time, if recorded.
+    pub observed_federations: Option<u64>,
+    /// Rebuilt from stored wallet flows because the day was not sampled.
+    #[serde(default)]
+    pub estimated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

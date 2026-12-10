@@ -1,5 +1,8 @@
 export interface FedimintTotals {
   federations: number;
+  observed_federations?: number | null;
+  active_federations?: number | null;
+  offline_federations?: number | null;
   tx_volume: number;
   tx_count: number;
   /** msat; null if unavailable or no active federation reports, absent on older servers */
@@ -7,6 +10,23 @@ export interface FedimintTotals {
   /** Active federations with no known balance yet, left out of active_assets */
   active_assets_unknown?: number | null;
   active_assets_reporting?: number | null;
+  /** One entry per completed UTC day, oldest first; zero on a day without activity */
+  recent_activity?: FederationActivity[];
+  activity_today?: string | null;
+  /** The 12 completed UTC months before activity_today's month, oldest first; zero in a month without activity */
+  recent_months?: FederationActivity[];
+  activity_pending?: boolean;
+  /** Oldest first; sparse: a day without a reportable balance has no entry */
+  custody_history?: CustodySnapshot[];
+}
+
+export interface CustodySnapshot {
+  day: string;
+  assets: number;
+  reporting: number;
+  unknown: number;
+  observed_federations?: number | null;
+  estimated?: boolean;
 }
 
 export interface FederationOverview {

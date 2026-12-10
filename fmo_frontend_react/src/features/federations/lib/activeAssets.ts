@@ -1,12 +1,27 @@
 import type { FedimintTotals } from '../../../types/api';
 
-const SCOPE = 'Bitcoin held by all active federations, whatever the search or page below';
+const SCOPE = 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it';
+
+export interface FederationRingCounts {
+  active: number;
+  offline: number;
+  total: number;
+}
+
+/** Active and offline counts from the same `/federations/totals` snapshot. */
+export function federationRingCounts(totals: FedimintTotals | null | undefined): FederationRingCounts | null {
+  const active = totals?.active_federations;
+  const offline = totals?.offline_federations;
+  if (active == null || offline == null) return null;
+  const total = active + offline;
+  return total > 0 ? { active, offline, total } : null;
+}
 
 export type ActiveAssetsStat =
   | { kind: 'unavailable'; title: string }
   | { kind: 'held'; msat: number; title: string; coverage: string | null };
 
-/** The Total Assets stat: an unknown total never shows as zero, and a partial one says so */
+/** Unknown balances are excluded from the custody subtotal. */
 export function activeAssetsStat(totals: FedimintTotals | null | undefined): ActiveAssetsStat {
   const held = totals?.active_assets;
   const unknown = totals?.active_assets_unknown ?? 0;
@@ -15,17 +30,20 @@ export function activeAssetsStat(totals: FedimintTotals | null | undefined): Act
       totals?.active_assets_unknown != null && unknown > 0
         ? 'no active federation has reported a balance yet'
         : 'asset data could not be read';
-    return { kind: 'unavailable', title: `${SCOPE}. Unavailable: ${reason}.` };
-  }
-  if (unknown === 0) {
-    return { kind: 'held', msat: held, title: `${SCOPE}.`, coverage: null };
+    return { kind: 'unavailable', title: `${SCOPE}. Unavailable because ${reason}.` };
   }
   const reporting = totals?.active_assets_reporting;
-  const coverage = reporting == null ? `${unknown} not counted` : `${reporting} of ${reporting + unknown} counted`;
+  if (unknown === 0) {
+    const coverage = reporting == null ? null : `${reporting} active ${reporting === 1 ? 'federation' : 'federations'}`;
+    return { kind: 'held', msat: held, title: `${SCOPE}.`, coverage };
+  }
+  const coverage = reporting == null
+    ? `${unknown} missing a balance`
+    : `${reporting} of ${reporting + unknown} active public federations counted`;
   return {
     kind: 'held',
     msat: held,
-    title: `${SCOPE}. ${unknown} without a known balance yet are not counted.`,
+    title: `${SCOPE}. The total includes available balances.`,
     coverage,
   };
 }

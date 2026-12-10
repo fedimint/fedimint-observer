@@ -1,4 +1,10 @@
 export const MSATS_PER_BTC = 100_000_000_000;
+const bitcoinAmount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
+
+export function formatBitcoinAmount(msat: number): string {
+  const amount = bitcoinAmount.format(msat / MSATS_PER_BTC);
+  return msat > 0 && amount === '0' ? '<0.0001 BTC' : `${amount} BTC`;
+}
 
 // Convert millisatoshis to Bitcoin number only (no BTC suffix)
 export function toBitcoin(msats: number, decimals: number = 6): string {

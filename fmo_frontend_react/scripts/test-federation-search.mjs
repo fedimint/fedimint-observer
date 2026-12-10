@@ -7,7 +7,7 @@ import {
   observedSessionSpan,
   searchKey,
 } from '../src/features/federations/lib/federationList.ts';
-import { activeAssetsStat } from '../src/features/federations/lib/activeAssets.ts';
+import { activeAssetsStat, federationRingCounts } from '../src/features/federations/lib/activeAssets.ts';
 
 test('normalizeSearchInput cleans whitespace and protocol schemes', () => {
   assert.equal(normalizeSearchInput('  fed1example  '), 'fed1example');
@@ -78,8 +78,14 @@ test('activeAssetsStat never shows unknown balances as zero', () => {
   assert.equal(activeAssetsStat(base).kind, 'unavailable');
   assert.deepEqual(
     activeAssetsStat({ ...base, active_assets: 0, active_assets_unknown: 0, active_assets_reporting: 1 }),
-    { kind: 'held', msat: 0, title: 'Bitcoin held by all active federations, whatever the search or page below.', coverage: null },
+    {
+      kind: 'held',
+      msat: 0,
+      title: 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it.',
+      coverage: '1 active federation',
+    },
   );
+  assert.equal(activeAssetsStat({ ...base, active_assets: 5, active_assets_unknown: 0 }).coverage, null);
 });
 
 test('activeAssetsStat shows partial coverage next to the subtotal', () => {
@@ -92,8 +98,23 @@ test('activeAssetsStat shows partial coverage next to the subtotal', () => {
     active_assets_reporting: 12,
   });
   assert.equal(stat.kind, 'held');
-  assert.equal(stat.coverage, '12 of 14 counted');
-  assert.match(stat.title, /all active federations, whatever the search or page/);
+  assert.equal(stat.coverage, '12 of 14 active public federations counted');
+  assert.match(stat.title, /active public federations listed on this Observer/);
   const older = activeAssetsStat({ federations: 3, tx_count: 1, tx_volume: 0, active_assets: 1400, active_assets_unknown: 2 });
-  assert.equal(older.coverage, '2 not counted');
+  assert.equal(older.coverage, '2 missing a balance');
+});
+
+test('federationRingCounts uses one totals snapshot and omits missing or zero totals', () => {
+  assert.deepEqual(
+    federationRingCounts({ federations: 5, tx_count: 1, tx_volume: 0, active_federations: 5, offline_federations: 2 }),
+    { active: 5, offline: 2, total: 7 },
+  );
+  assert.equal(
+    federationRingCounts({ federations: 0, tx_count: 0, tx_volume: 0, active_federations: 0, offline_federations: 0 }),
+    null,
+  );
+  assert.equal(
+    federationRingCounts({ federations: 5, tx_count: 1, tx_volume: 0 }),
+    null,
+  );
 });

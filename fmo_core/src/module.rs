@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
+use chrono::NaiveDate;
 use fedimint_connectors::ConnectorRegistry;
 use fedimint_core::config::{ClientConfig, ClientModuleConfig, FederationId, JsonClientConfig};
 use fedimint_core::core::{
@@ -12,7 +13,7 @@ use fedimint_core::core::{
 };
 use fedimint_core::invite_code::InviteCode;
 use fedimint_core::module::registry::ModuleDecoderRegistry;
-use fedimint_core::{OutPoint, PeerId, TransactionId};
+use fedimint_core::{Amount, OutPoint, PeerId, TransactionId};
 
 pub use crate::config::INVITE_FETCH_TIMEOUT;
 pub use crate::error::{AppError as ApiError, ClientError, Result as ApiResult};
@@ -231,6 +232,19 @@ pub trait ObserverModule: Send + Sync + 'static {
     /// No snapshot means unknown, not zero.
     fn reports_assets(&self) -> bool {
         false
+    }
+
+    /// For a module that reports assets: what each of `federations` held at
+    /// the end of each UTC day in `from..=to`; a day its history cannot show is
+    /// absent
+    async fn daily_balances(
+        &self,
+        _dbtx: &DbTransaction<'_>,
+        _federations: &[Federation],
+        _from: NaiveDate,
+        _to: NaiveDate,
+    ) -> anyhow::Result<HashMap<FederationId, BTreeMap<NaiveDate, Amount>>> {
+        Ok(HashMap::new())
     }
 
     /// Delete session-derived state for replay from session zero.

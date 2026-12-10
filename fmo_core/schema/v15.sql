@@ -210,4 +210,27 @@ CREATE TABLE federation_activity_sources (
 CREATE INDEX federation_activity_sources_guardians
     ON federation_activity_sources (guardians, federation_id);
 
+-- One custody snapshot per UTC day: the day's last sample, or an estimate
+-- rebuilt from stored wallet flows when the day was not sampled.
+CREATE TABLE observer_daily_custody (
+    day DATE PRIMARY KEY,
+    observed_at TIMESTAMPTZ NOT NULL,
+    assets_msat BIGINT NOT NULL CHECK (assets_msat >= 0),
+    reporting BIGINT NOT NULL CHECK (reporting > 0),
+    unknown BIGINT NOT NULL CHECK (unknown >= 0),
+    observed_federations BIGINT CHECK (observed_federations >= 0),
+    estimated BOOLEAN NOT NULL DEFAULT false
+);
+
+CREATE INDEX session_time_repairs_activity_pending ON session_time_repairs (federation_id)
+    WHERE block_height = -1 OR attempted_at IS NOT NULL;
+
+-- A federation's wallet balance is unknown while any of its wallet amounts is
+-- unresolved. Such rows are rare, so every custody read checks these small
+-- indexes instead of the federation's wallet history.
+CREATE INDEX transaction_inputs_unresolved_wallet ON transaction_inputs (federation_id)
+    WHERE kind = 'wallet' AND amount_msat IS NULL;
+CREATE INDEX transaction_outputs_unresolved_wallet ON transaction_outputs (federation_id)
+    WHERE kind = 'wallet' AND amount_msat IS NULL;
+
 INSERT INTO schema_version(version) VALUES (15);
