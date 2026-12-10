@@ -141,6 +141,7 @@ impl ObserverModule for WalletV2Observer {
     async fn daily_balances(
         &self,
         dbtx: &fmo_core::module::DbTransaction<'_>,
+        federations: &[fmo_core::module::Federation],
         from: chrono::NaiveDate,
         to: chrono::NaiveDate,
     ) -> anyhow::Result<
@@ -149,7 +150,7 @@ impl ObserverModule for WalletV2Observer {
             std::collections::BTreeMap<chrono::NaiveDate, fedimint_core::Amount>,
         >,
     > {
-        balances::daily(dbtx, from, to).await
+        balances::daily(dbtx, federations, from, to).await
     }
     fn federation_task(
         &self,

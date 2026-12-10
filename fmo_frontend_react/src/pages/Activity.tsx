@@ -152,7 +152,9 @@ export function Activity() {
 
   useEffect(() => {
     if (!custodySettled || location.hash !== `#${CUSTODY_HISTORY_ID}`) return;
-    document.getElementById(CUSTODY_HISTORY_ID)?.scrollIntoView({ block: 'start' });
+    const target = document.getElementById(CUSTODY_HISTORY_ID);
+    target?.scrollIntoView({ block: 'start' });
+    target?.focus({ preventScroll: true });
   }, [custodySettled, location.key, location.hash]);
 
   useEffect(() => {

@@ -2,18 +2,21 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::NaiveDate;
 use fedimint_core::config::FederationId;
-use fedimint_core::encoding::Decodable;
+use fedimint_core::encoding::{Decodable, Encodable};
 use fedimint_core::Amount;
-use fmo_core::module::DbTransaction;
+use fmo_core::module::{DbTransaction, Federation};
 
 /// The wallet's value at the end of each day in `$1..=$2`. Every deposit and
 /// withdrawal after the first deposit adds one history entry, whose `output`
 /// is the value it left, so the entry for the day's last ledger item is the
 /// balance; the first deposit's value is entry 0's `input`. Null when an item
-/// has no session time or its entry is not stored yet.
+/// has no session time or its entry is not stored yet. `$3`/`$4` pair each
+/// federation with its one configured instance.
 pub(crate) const DAILY_BALANCES_SQL: &str = "WITH wallet AS (
-        SELECT federation_id, min(module_instance_id) AS instance, min(history_end_index) AS history_end
-        FROM fmo_walletv2.wallets GROUP BY federation_id HAVING count(*) = 1
+        SELECT w.federation_id, w.module_instance_id AS instance, w.history_end_index AS history_end
+        FROM UNNEST($3::bytea[], $4::integer[]) AS configured(federation_id, instance)
+        JOIN fmo_walletv2.wallets w
+          ON w.federation_id = configured.federation_id AND w.module_instance_id = configured.instance
     ), items AS (
         SELECT w.federation_id, st.estimated_session_timestamp::date AS day, count(*) AS n
         FROM wallet w
@@ -52,13 +55,30 @@ pub(crate) const DAILY_BALANCES_SQL: &str = "WITH wallet AS (
            END
     FROM counted c";
 
+/// Federations with more than one configured Wallet v2 instance are left out,
+/// so every one of their days stays unknown
 pub(crate) async fn daily(
     dbtx: &DbTransaction<'_>,
+    federations: &[Federation],
     from: NaiveDate,
     to: NaiveDate,
 ) -> anyhow::Result<HashMap<FederationId, BTreeMap<NaiveDate, Amount>>> {
+    let mut ids = Vec::new();
+    let mut instances = Vec::new();
+    for federation in federations {
+        if let [instance] = super::collector::instances(&federation.config)[..] {
+            ids.push(federation.federation_id.consensus_encode_to_vec());
+            instances.push(i32::from(instance));
+        }
+    }
     let mut balances: HashMap<FederationId, BTreeMap<NaiveDate, Amount>> = HashMap::new();
-    for row in dbtx.query(DAILY_BALANCES_SQL, &[&from, &to]).await? {
+    if ids.is_empty() {
+        return Ok(balances);
+    }
+    for row in dbtx
+        .query(DAILY_BALANCES_SQL, &[&from, &to, &ids, &instances])
+        .await?
+    {
         let Some(msats) = row
             .get::<_, Option<i64>>(2)
             .and_then(|msats| u64::try_from(msats).ok())

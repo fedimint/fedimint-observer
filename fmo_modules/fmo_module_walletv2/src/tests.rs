@@ -347,7 +347,7 @@ async fn postgres_daily_balances_follow_the_wallet_history() -> anyhow::Result<(
     }
     tx.execute(
         "INSERT INTO fmo_walletv2.wallets(federation_id, module_instance_id, history_end_index)
-         VALUES ($1, 3, 1), ($2, 3, 0), ($3, 3, 0), ($3, 4, 0), ($4, 3, -1)",
+         VALUES ($1, 3, 1), ($2, 3, 0), ($3, 3, 0), ($4, 3, -1)",
         &[
             &key(complete),
             &key(undated),
@@ -411,8 +411,46 @@ async fn postgres_daily_balances_follow_the_wallet_history() -> anyhow::Result<(
             .map(|&(n, msats)| (day(n), Amount::from_msats(msats)))
             .collect::<BTreeMap<_, _>>()
     };
+    let federation = |federation_id: FederationId, instances: &[u16]| {
+        use fedimint_core::config::{ClientConfig, ClientModuleConfig, GlobalClientConfig};
+        use fedimint_core::encoding::DynRawFallback;
+        use fedimint_core::module::{CoreConsensusVersion, ModuleConsensusVersion};
+        fmo_core::module::Federation {
+            federation_id,
+            config: ClientConfig {
+                global: GlobalClientConfig {
+                    api_endpoints: BTreeMap::new(),
+                    broadcast_public_keys: None,
+                    consensus_version: CoreConsensusVersion::new(0, 0),
+                    meta: BTreeMap::new(),
+                },
+                modules: instances
+                    .iter()
+                    .map(|&instance| {
+                        (
+                            instance,
+                            ClientModuleConfig {
+                                kind: fedimint_core::core::ModuleKind::from_static_str("walletv2"),
+                                version: ModuleConsensusVersion::new(0, 0),
+                                config: DynRawFallback::Raw {
+                                    module_instance_id: instance,
+                                    raw: Vec::new(),
+                                },
+                            },
+                        )
+                    })
+                    .collect(),
+            },
+        }
+    };
+    let federations = [
+        federation(complete, &[3]),
+        federation(undated, &[3]),
+        federation(two_wallets, &[3, 4]),
+        federation(empty, &[3]),
+    ];
     assert_eq!(
-        balances::daily(&tx, day(0), day(4)).await?,
+        balances::daily(&tx, &federations, day(0), day(4)).await?,
         HashMap::from([
             (
                 complete,
@@ -420,7 +458,7 @@ async fn postgres_daily_balances_follow_the_wallet_history() -> anyhow::Result<(
             ),
             (empty, amounts(&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)])),
         ]),
-        "the last day waits for its unpublished entry; undated items and two wallets stay unknown"
+        "the last day waits for its unpublished entry; undated items and a second configured wallet, set up or not, stay unknown"
     );
     tx.rollback().await?;
     Ok(())

@@ -66,7 +66,7 @@ just run
    while its contiguous session ingestion lags behind the session count
    reported by a quorum of its guardians (or lacks recent guardian health). In
    the federation list and detail, an offline federation is checked against
-   its guardians' last quorum report, however old; without one its balance is
+   its guardians' last retained quorum report, however old; without one its balance is
    unknown.
    Every hour the collector also estimates each of the previous 90 UTC days
    that has no sample: each federation's wallet balance in Observer's own ledger
@@ -77,10 +77,11 @@ just run
    withdrawal after the first adds one history entry holding the wallet's
    value before and after it, and the entry for the day's last such item in
    the ledger is that day's balance. A federation counts as unknown on every
-   estimated day when its ledger balance is unknown or this build does not
-   register a module whose balance it polls; on a day whose Wallet v2 entry is
-   not stored yet or whose item has no session time; when it has more than one
-   Wallet v2 instance; or, on that day, when ingestion lacks
+   estimated day when its ledger balance is unknown, this build does not
+   register a module whose balance it polls, any of its Wallet v2 items has no
+   session time, or it has more than one configured Wallet v2 instance; from
+   the day whose Wallet v2 history entry is not collected yet onwards; or, on
+   that day, when ingestion lacks
    contiguous evidence through the day's cutoff (`day + 1` 00:00 UTC via a later
    dated session, or a quorum of guardian reports from health rounds that
    started after that cutoff, on any later day still retained) or when the
@@ -88,9 +89,12 @@ just run
    bounded sample of the last case.
    Estimates use a different eligibility rule than samples, so they are
    flagged, never replace a sample, stay out of the overview's 7-day change,
-   and wait while session times are being repaired. The estimate reads each
-   federation's indexed wallet inputs and outputs in the window, a few hundred
-   milliseconds on current data.
+   and wait while session times are being repaired. The estimate reads every
+   wallet and Wallet v2 input and output each federation has ever had, through
+   the `(federation_id, kind)` indexes, then their transactions and session
+   times by primary key; the date is only known after those lookups. On
+   staging (3,411 wallet and 270 Wallet v2 items) that is 0.4 s with a warm
+   cache and up to 3.5 s cold, once an hour in a read-only transaction.
 4. Check `/ready`, then start API replicas with the same binary and module set,
    and deploy the matching frontend.
 5. Downgrading the binary after migration is refused. Roll back by restoring a

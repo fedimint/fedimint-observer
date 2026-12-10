@@ -234,11 +234,13 @@ pub trait ObserverModule: Send + Sync + 'static {
         false
     }
 
-    /// For a module that reports assets: what each federation held at the end
-    /// of each UTC day in `from..=to`; a day its history cannot show is absent
+    /// For a module that reports assets: what each of `federations` held at
+    /// the end of each UTC day in `from..=to`; a day its history cannot show is
+    /// absent
     async fn daily_balances(
         &self,
         _dbtx: &DbTransaction<'_>,
+        _federations: &[Federation],
         _from: NaiveDate,
         _to: NaiveDate,
     ) -> anyhow::Result<HashMap<FederationId, BTreeMap<NaiveDate, Amount>>> {

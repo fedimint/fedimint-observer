@@ -2215,7 +2215,9 @@ impl FederationObserver {
         {
             polled.insert(
                 module.kind().to_string(),
-                module.daily_balances(&transaction, first, last).await?,
+                module
+                    .daily_balances(&transaction, &federations, first, last)
+                    .await?,
             );
         }
         transaction.commit().await?;

@@ -158,7 +158,7 @@ export function CustodyChart({ snapshots, loading, error, onRetry }: CustodyChar
   const headingId = useId();
 
   return (
-    <section id={CUSTODY_HISTORY_ID} aria-labelledby={headingId} className="scroll-mt-18 lg:scroll-mt-6">
+    <section id={CUSTODY_HISTORY_ID} tabIndex={-1} aria-labelledby={headingId} className="scroll-mt-18 outline-none lg:scroll-mt-6">
       <Panel>
         <div className="flex items-start justify-between gap-2">
           <div>

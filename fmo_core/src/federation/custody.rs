@@ -476,7 +476,7 @@ pub(crate) async fn session_coverage(
 
 /// Replaces the estimated days in `days`; recorded samples are never touched
 pub(crate) async fn store(
-    transaction: &impl GenericClient,
+    transaction: &deadpool_postgres::Transaction<'_>,
     days: RangeInclusive<NaiveDate>,
     estimates: &[(NaiveDate, ActiveAssets)],
 ) -> anyhow::Result<()> {

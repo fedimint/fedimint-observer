@@ -212,7 +212,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
     label: 'Which federations are included',
     content: PUBLIC_FEDERATION_SCOPE,
   };
-  const publicNote = changeDetail(`${id}-count`, 'Public federation count', publicChange, 'The line shows the count recorded each day.', 'count');
+  const publicNote = breakdown ? null : changeDetail(`${id}-count`, 'Public federation count', publicChange, 'The line shows the count recorded each day.', 'count');
   const custodyScope: SummaryDetail = {
     id: `${id}-custody`,
     label: 'About the custodied amount',
