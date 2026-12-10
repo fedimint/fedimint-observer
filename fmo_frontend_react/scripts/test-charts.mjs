@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chartSegments } from '../src/utils/chartSegments.ts';
-import { monthlySummary, sampledCustody, transactionSummary, weeklyChange, weeklySnapshots } from '../src/features/federations/lib/summaryTrends.ts';
+import { monthlySummary, measuredCustody, transactionSummary, weeklyChange, weeklySnapshots } from '../src/features/federations/lib/summaryTrends.ts';
 
 test('availability lines preserve gaps and isolated observations', () => {
   assert.deepEqual(chartSegments([null, 100, 50, null, 0, null, 75]), [
@@ -67,14 +67,14 @@ test('snapshot changes need both days exactly a week apart', () => {
   assert.equal(weeklyChange([null, 125]), 0);
 });
 
-test('the custody change compares only fully sampled days', () => {
-  const sampled = { assets: 100, unknown: 0, estimated: false };
-  const estimated = { ...sampled, assets: 80, estimated: true };
-  const partial = { ...sampled, assets: 90, unknown: 2 };
-  assert.equal(sampledCustody(sampled), 100);
-  assert.equal(sampledCustody(estimated), null);
-  assert.equal(sampledCustody(partial), null);
-  assert.equal(sampledCustody(undefined), null);
-  assert.equal(weeklyChange([estimated, sampled].map(sampledCustody)), 0);
-  assert.equal(weeklyChange([sampled, { ...sampled, assets: 125 }].map(sampledCustody)), 0.25);
+test('the custody change compares only fully measured days', () => {
+  const measured = { assets: 100, unknown: 0, estimated: false };
+  const estimated = { ...measured, assets: 80, estimated: true };
+  const partial = { ...measured, assets: 90, unknown: 2 };
+  assert.equal(measuredCustody(measured), 100);
+  assert.equal(measuredCustody(estimated), null);
+  assert.equal(measuredCustody(partial), null);
+  assert.equal(measuredCustody(undefined), null);
+  assert.equal(weeklyChange([estimated, measured].map(measuredCustody)), 0);
+  assert.equal(weeklyChange([measured, { ...measured, assets: 125 }].map(measuredCustody)), 0.25);
 });

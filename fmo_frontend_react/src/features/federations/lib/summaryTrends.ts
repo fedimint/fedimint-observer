@@ -65,8 +65,8 @@ export function weeklySnapshots(history: CustodySnapshot[] = [], today = new Dat
   });
 }
 
-/** A sampled day on which every active public federation reported; estimates and partial days give `null` */
-export function sampledCustody(snapshot: CustodySnapshot | undefined) {
+/** A measured day on which every active public federation reported; estimates and partial days give `null` */
+export function measuredCustody(snapshot: CustodySnapshot | undefined) {
   return snapshot && !snapshot.estimated && snapshot.unknown === 0 ? snapshot.assets : null;
 }
 

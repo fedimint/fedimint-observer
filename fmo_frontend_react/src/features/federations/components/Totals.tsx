@@ -9,7 +9,7 @@ import type { useTotals } from '../hooks/useTotals';
 import { activeAssetsStat, federationRingCounts, type FederationRingCounts } from '../lib/activeAssets';
 import { PUBLIC_FEDERATION_SCOPE } from '../lib/federationList';
 import { CUSTODY_HISTORY_ID } from '../../activity/view';
-import { monthlySummary, sampledCustody, transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
+import { measuredCustody, monthlySummary, transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
 import { CustodyTrend } from './CustodyTrend';
 import { SummaryBars } from './SummaryBars';
 import { SummaryInfo, SummaryNote, type SummaryDetail, type SummaryDisclosure } from './SummaryInfo';
@@ -198,7 +198,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
   const custodySeries = weeklySnapshots(totals?.custody_history, lastDay);
   const publicTrend = custodySeries.map((snapshot) => snapshot?.observed_federations ?? null);
   const publicChange = weeklyChange(publicTrend, 'count');
-  const custodyChange = weeklyChange(custodySeries.map(sampledCustody));
+  const custodyChange = weeklyChange(custodySeries.map(measuredCustody));
   const hasCustodyHistory = Boolean(totals?.custody_history?.length);
   const estimatedCustody = custodySeries.some((snapshot) => snapshot?.estimated);
   const custodyHistory = `/activity#${CUSTODY_HISTORY_ID}`;
@@ -218,7 +218,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
     label: 'About the custodied amount',
     align: 'end',
     content: estimatedCustody
-      ? <>{assets.title} Days this Observer did not sample are estimated from peg-ins and peg-outs and shown as hollow points.</>
+      ? <>{assets.title} Days this Observer did not measure are estimated from peg-ins and peg-outs and shown as hollow points.</>
       : assets.title,
   };
   const custodyNote = changeDetail(`${id}-balance`, 'The observed subtotal', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out. The active federations can differ between the two days, so one going offline or returning moves this too.');

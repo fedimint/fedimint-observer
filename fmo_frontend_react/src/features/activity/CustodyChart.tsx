@@ -24,12 +24,12 @@ interface CustodyChartProps {
 
 function coverageText(point: CustodySnapshot) {
   return point.unknown > 0
-    ? `${point.reporting} of ${point.reporting + point.unknown} active public federations reporting (partial subtotal)`
+    ? `Partial: ${point.reporting} of ${point.reporting + point.unknown} active public federations reported`
     : `${point.reporting} active public ${point.reporting === 1 ? 'federation' : 'federations'} reporting`;
 }
 
 function sourceText(point: CustodySnapshot) {
-  return point.estimated ? 'Estimated from peg-ins and peg-outs' : 'Last successful observation of the day';
+  return point.estimated ? 'Estimated from stored history' : 'Measured: last successful observation of the day';
 }
 
 function pointText(label: string, point: CustodySnapshot | undefined) {
@@ -61,7 +61,7 @@ function CustodyTable({ snapshots }: { snapshots: CustodySnapshot[] }) {
                 <th scope="row" className="py-1 pr-3 font-normal whitespace-nowrap">{point.day}</th>
                 <td className="py-1 pr-3 whitespace-nowrap tabular-nums">{formatBitcoinAmount(point.assets)}</td>
                 <td className="py-1 pr-3">{coverageText(point)}</td>
-                <td className="py-1">{point.estimated ? 'Estimated' : 'Sampled'}</td>
+                <td className="py-1">{point.estimated ? 'Estimated' : 'Measured'}</td>
               </tr>
             ))}
           </tbody>
@@ -81,8 +81,8 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
   const daily = periods.map(({ key }) => byDay.get(key));
   const btc = (point: CustodySnapshot) => point.assets / MSATS_PER_BTC;
   const axes = axisStyle(theme);
-  const sampled: LineSeriesOption = {
-    name: 'Sampled',
+  const measured: LineSeriesOption = {
+    name: 'Measured',
     type: 'line',
     connectNulls: false,
     symbol: 'circle',
@@ -103,7 +103,7 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
     data: daily.map((point) => point && point.estimated && point.unknown === 0 ? btc(point) : null),
   };
   const incomplete: LineSeriesOption = {
-    name: 'Incomplete coverage',
+    name: 'Partial',
     type: 'line',
     connectNulls: false,
     symbolSize: 6,
@@ -137,16 +137,16 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
       type: 'value',
       axisLabel: { ...axes.axisLabel, formatter: (amount: number) => axisNumber.format(amount) },
     },
-    series: [sampled, estimated, incomplete],
+    series: [measured, estimated, incomplete],
   };
 
   return (
     <>
       <Chart label="Daily reported BTC subtotals for active public federations" option={option} height={220} />
       <ul aria-label="Point types" className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-xs text-ink-2">
-        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Sampled</li>
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Measured</li>
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
-        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Incomplete coverage (reporting subtotal)</li>
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Partial: some active federations did not report</li>
       </ul>
       <CustodyTable snapshots={snapshots} />
     </>
@@ -166,7 +166,7 @@ export function CustodyChart({ snapshots, loading, error, onRetry }: CustodyChar
             <p className="mt-1 text-xs text-ink-3">Reported subtotal across active public federations listed here · Last 90 days (UTC)</p>
           </div>
           <InfoTip label="About custody history" align="end" icon="info">
-            Each point is the reported subtotal across active public federations listed here. A sampled point is the last successful observation of that UTC day, not a closing balance, over federations active then: quorum guardians had answered health checks within the previous 5 minutes (recent guardian health, not instantaneous reachability) and their latest known expiry had not passed. Days this Observer did not sample are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances on estimated days come from each wallet's on-chain history, and federations whose stored wallet amounts are unresolved or whose session ingestion has not reached the cutoff count as not reporting. Amber points cover only some active federations and sum only those with reportable balances. The 7-day change on the overview compares sampled days only, and the active federations can differ between them.
+            Each point is the reported subtotal across active public federations listed here. A measured point is the last successful observation of that UTC day, not a closing balance, over federations active then: quorum guardians had answered health checks within the previous 5 minutes (recent guardian health, not instantaneous reachability) and their latest known expiry had not passed. Days this Observer did not measure are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances on estimated days come from each wallet's on-chain history, and federations whose stored wallet amounts are unresolved or whose session ingestion has not reached the cutoff count as not reporting. Amber partial points cover only some active federations and sum only those with reportable balances. The 7-day change on the overview uses only measured days when all active public federations reported, and the active federations can differ between them.
           </InfoTip>
         </div>
         <div className="mt-4">
