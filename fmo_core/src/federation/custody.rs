@@ -165,7 +165,6 @@ fn day_end(day: NaiveDate) -> anyhow::Result<u64> {
 pub(crate) async fn daily_flows(
     client: &impl GenericClient,
     from: NaiveDate,
-    kinds: &[String],
 ) -> anyhow::Result<HashMap<FederationId, BTreeMap<NaiveDate, DailyFlow>>> {
     let mut flows: HashMap<FederationId, BTreeMap<NaiveDate, DailyFlow>> = HashMap::new();
     for row in client
@@ -177,18 +176,18 @@ pub(crate) async fn daily_flows(
                  SELECT t.session_index, ti.amount_msat AS delta
                  FROM transaction_inputs ti
                  JOIN transactions t ON t.federation_id = ti.federation_id AND t.txid = ti.txid
-                 WHERE ti.federation_id = f.federation_id AND ti.kind = ANY($2)
+                 WHERE ti.federation_id = f.federation_id AND ti.kind = 'wallet'
                  UNION ALL
                  SELECT t.session_index, -t_o.amount_msat
                  FROM transaction_outputs t_o
                  JOIN transactions t ON t.federation_id = t_o.federation_id AND t.txid = t_o.txid
-                 WHERE t_o.federation_id = f.federation_id AND t_o.kind = ANY($2)
+                 WHERE t_o.federation_id = f.federation_id AND t_o.kind = 'wallet'
              ) flow
              JOIN session_times st
                ON st.federation_id = f.federation_id AND st.session_index = flow.session_index
              WHERE st.estimated_session_timestamp >= $1::date
              GROUP BY 1, 2",
-            &[&from, &kinds],
+            &[&from],
         )
         .await?
     {

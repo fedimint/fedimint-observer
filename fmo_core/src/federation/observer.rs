@@ -2182,7 +2182,6 @@ impl FederationObserver {
         let first = today
             .checked_sub_days(Days::new(u64::try_from(CUSTODY_HISTORY_DAYS)?))
             .context("Custody day out of range")?;
-        let kinds = ["wallet".to_owned()];
 
         let mut connection = self.connection().await?;
         let transaction = connection
@@ -2205,7 +2204,7 @@ impl FederationObserver {
         let federations = query_federations(&transaction, None).await?;
         let mut metas = query_meta_observations(&transaction, None).await?;
         let legacy = wallet_assets(&transaction, None).await?;
-        let mut flows = custody::daily_flows(&transaction, first, &kinds).await?;
+        let mut flows = custody::daily_flows(&transaction, first).await?;
         let mut coverage =
             custody::session_coverage(&transaction, &federations, first, last).await?;
         let mut polled = HashMap::new();

@@ -318,15 +318,13 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
         &[&alpha],
     )
     .await?;
-    let kinds = ["wallet".to_owned(), "walletv2".to_owned()];
-
-    let flows = daily_flows(&tx, day(0), &kinds).await?;
+    let flows = daily_flows(&tx, day(0)).await?;
     assert_eq!(
         flows,
         HashMap::from([(
             alpha_id,
             BTreeMap::from([
-                (day(0), flow(300)),
+                (day(0), flow(500)),
                 (
                     day(2),
                     DailyFlow {
