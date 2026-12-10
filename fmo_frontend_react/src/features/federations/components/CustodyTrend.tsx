@@ -2,7 +2,7 @@ import { useState, type PointerEvent } from 'react';
 import type { CustodySnapshot } from '../../../types/api';
 import { formatBitcoinAmount } from '../../../utils/format';
 import { formatUtcDate } from '../../../utils/time';
-import { sampledCustody } from '../lib/summaryTrends';
+import { measuredCustody } from '../lib/summaryTrends';
 import { SummaryTrend } from './SummaryTrend';
 
 interface CustodyTrendProps {
@@ -35,7 +35,7 @@ export function CustodyTrend({ snapshots, className }: CustodyTrendProps) {
     <span aria-hidden="true" className={`relative mx-1 block ${className}`} onPointerMove={hover} onPointerLeave={() => setActive(null)}>
       <SummaryTrend
         className="pointer-events-none absolute inset-0 block"
-        values={snapshots.map(sampledCustody)}
+        values={snapshots.map(measuredCustody)}
         markers={{
           values: snapshots.map((snapshot) => snapshot?.assets ?? null),
           render: (index) => (
