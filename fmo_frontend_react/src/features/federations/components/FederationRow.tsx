@@ -89,10 +89,13 @@ export const FederationRow = memo(function FederationRow({
           {presumedSince !== null ? (
             <span
               title={`No guardian has answered since ${formatUtcDateTime(presumedSince * 1000)}; listed as shut down after 30 days without an answer`}
-              className="mt-2 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-surface-3 px-2 py-0.5 text-xs font-medium leading-4 text-ink-2 ring-1 ring-inset ring-line-strong/60"
+              className="mt-2 inline-flex max-w-full items-start gap-1.5 rounded-md bg-surface-3 px-2 py-0.5 text-xs font-medium leading-4 text-ink-2 ring-1 ring-inset ring-line-strong/60"
             >
-              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-ink-3" />
-              Presumed shut down · Silent since {formatUtcDate(presumedSince * 1000)}
+              <span aria-hidden="true" className="mt-[5px] size-1.5 shrink-0 rounded-full bg-ink-3" />
+              <span className="flex flex-wrap gap-x-1">
+                <span className="whitespace-nowrap">Presumed shut down ·</span>
+                <span className="whitespace-nowrap">Silent since {formatUtcDate(presumedSince * 1000)}</span>
+              </span>
             </span>
           ) : expiryTimestamp && successorId ? (
             <span className="mt-2 flex items-center gap-1 min-w-0">
