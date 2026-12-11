@@ -113,12 +113,11 @@ export function Home() {
         >
           <span className="font-semibold">Valid federation invite: </span>
           Federation <code className="font-mono">{unobservedFederationId.slice(0, 8)}…{unobservedFederationId.slice(-8)}</code> is outside this Observer’s public directory.
-          You can{' '}
-          <Link
+          {' '}<Link
             to="/nostr"
             className="underline font-medium hover:text-accent-ink"
           >
-            inspect active federations on the Nostr tab
+            Inspect it on the Nostr page
           </Link>
           .
         </div>
