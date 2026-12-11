@@ -10,7 +10,7 @@ use super::{
     active_assets, activity_scale, available_assets, config_outline, group_for, group_of,
     matches_search, nostr_group_of, nostr_sort_key, presumed_shut_down_since,
     rows_needing_session_ranges, sort_key, ActiveAssets, FederationGroup, FederationSort,
-    NostrGroup, SortDirection, PRESUMED_SHUT_DOWN_AFTER,
+    NostrGroup, Silence, SortDirection, MIN_POLLED_SILENT_HOURS, PRESUMED_SHUT_DOWN_AFTER,
 };
 use crate::pagination::keyset_page;
 
@@ -171,62 +171,65 @@ fn group_for_matches_group_of() {
 }
 
 #[test]
-fn a_federation_silent_for_thirty_days_is_presumed_shut_down() {
+fn only_thirty_days_of_unanswered_polls_presume_a_shut_down() {
     use FederationGroup::{Active, Offline, ShutDown};
     use FederationHealth::{Degraded, Offline as Silent, Online};
 
     let threshold = PRESUMED_SHUT_DOWN_AFTER.as_secs();
     let since = 1_000;
     let at = |elapsed: u64| since + elapsed;
+    let polled = Some(Silence {
+        since,
+        polled_hours: MIN_POLLED_SILENT_HOURS,
+    });
+    let collector_gap = Some(Silence {
+        since,
+        polled_hours: MIN_POLLED_SILENT_HOURS - 1,
+    });
 
     assert_eq!(
-        presumed_shut_down_since(None, Silent, Some(since), at(threshold - 1)),
+        presumed_shut_down_since(None, Silent, polled, at(threshold - 1)),
         None
     );
     assert_eq!(
-        presumed_shut_down_since(None, Silent, Some(since), at(threshold)),
+        presumed_shut_down_since(None, Silent, polled, at(threshold)),
         Some(since)
     );
     assert_eq!(
-        group_for(None, Silent, Some(since), at(threshold - 1)),
-        Offline
-    );
-    assert_eq!(
-        group_for(None, Silent, Some(since), at(threshold)),
-        ShutDown
-    );
-
-    assert_eq!(
-        presumed_shut_down_since(None, Online, Some(since), at(threshold)),
+        presumed_shut_down_since(None, Silent, collector_gap, at(threshold)),
         None
     );
     assert_eq!(
-        presumed_shut_down_since(None, Degraded, Some(since), at(threshold)),
+        presumed_shut_down_since(None, Online, polled, at(threshold)),
         None
     );
-    assert_eq!(group_for(None, Online, Some(since), at(threshold)), Active);
-
+    assert_eq!(
+        presumed_shut_down_since(None, Degraded, polled, at(threshold)),
+        None
+    );
     assert_eq!(
         presumed_shut_down_since(None, Silent, None, at(threshold)),
         None
     );
-    assert_eq!(group_for(None, Silent, None, at(threshold)), Offline);
 
     let expired = Some(since);
     assert_eq!(
-        presumed_shut_down_since(expired, Silent, Some(since), at(threshold)),
+        presumed_shut_down_since(expired, Silent, polled, at(threshold)),
         None
     );
-    assert_eq!(
-        group_for(expired, Silent, Some(since), at(threshold)),
-        ShutDown
-    );
-
     let future_expiry = Some(at(threshold) + 1);
     assert_eq!(
-        presumed_shut_down_since(future_expiry, Silent, Some(since), at(threshold)),
+        presumed_shut_down_since(future_expiry, Silent, polled, at(threshold)),
         Some(since)
     );
+
+    assert_eq!(
+        group_for(None, Silent, Some(since), at(threshold)),
+        ShutDown
+    );
+    assert_eq!(group_for(None, Silent, None, at(threshold)), Offline);
+    assert_eq!(group_for(None, Online, None, at(threshold)), Active);
+    assert_eq!(group_for(expired, Online, None, at(threshold)), ShutDown);
 }
 
 #[test]

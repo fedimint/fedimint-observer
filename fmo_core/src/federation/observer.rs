@@ -1124,6 +1124,7 @@ impl FederationObserver {
         &self,
         only: Option<FederationId>,
     ) -> anyhow::Result<Vec<FederationSummary>> {
+        let now = list::unix_now();
         let asset_snapshot = async {
             let mut connection = self.connection().await?;
             let transaction = connection
@@ -1135,11 +1136,11 @@ impl FederationObserver {
             let federations = query_federations(&transaction, only).await?;
             let health =
                 crate::federation::guardians::guardian_health_summary(&transaction, only).await?;
-            let silent = silent_offline(&transaction, &federations, &health).await?;
+            let metas = query_meta_observations(&transaction, only).await?;
+            let silent = silent_offline(&transaction, &federations, &health, &metas, now).await?;
             let assets =
                 covered_wallet_assets(&transaction, &federations, only, Some(&health)).await?;
             let snapshots = query_asset_snapshots(&transaction, only).await?;
-            let metas = query_meta_observations(&transaction, only).await?;
             transaction.commit().await?;
             anyhow::Ok((federations, health, silent, assets, snapshots, metas))
         };
@@ -1153,7 +1154,6 @@ impl FederationObserver {
             self.federation_ratings(only),
         )?;
 
-        let now = list::unix_now();
         let mut summaries = federations
             .into_iter()
             .map(|federation| {
@@ -2018,8 +2018,8 @@ impl FederationObserver {
             .await?;
         let federations = query_federations(&transaction, None).await?;
         let mut metas = query_meta_observations(&transaction, None).await?;
-        let silent = silent_offline(&transaction, &federations, health).await?;
         let now = list::unix_now();
+        let silent = silent_offline(&transaction, &federations, health, &metas, now).await?;
         let mut active_federations = 0_u64;
         let mut offline_group_federations = 0_u64;
         for federation in &federations {
@@ -2029,12 +2029,13 @@ impl FederationObserver {
                 .get(&federation.federation_id)
                 .copied()
                 .unwrap_or(FederationHealth::Offline);
-            match list::group_for(
+            let presumed = list::presumed_shut_down_since(
                 expiry,
                 fed_health,
                 silent.get(&federation.federation_id).copied(),
                 now,
-            ) {
+            );
+            match list::group_for(expiry, fed_health, presumed, now) {
                 list::FederationGroup::Active => active_federations += 1,
                 list::FederationGroup::Offline => offline_group_federations += 1,
                 list::FederationGroup::ShutDown => {}
@@ -2923,26 +2924,28 @@ pub(crate) fn federation_filter(only: Option<FederationId>) -> Option<Vec<u8>> {
     only.map(|federation_id| federation_id.consensus_encode_to_vec())
 }
 
-/// When each offline federation went silent, in Unix seconds; only offline
-/// federations can be presumed shut down, so only they are read
+/// Silence of offline federations not yet past their announced expiry
 async fn silent_offline(
     client: &impl GenericClient,
     federations: &[Federation],
     health: &BTreeMap<FederationId, FederationHealth>,
-) -> anyhow::Result<HashMap<FederationId, u64>> {
+    metas: &HashMap<FederationId, MetaFields>,
+    now: u64,
+) -> anyhow::Result<HashMap<FederationId, list::Silence>> {
     let offline = federations
         .iter()
-        .map(|federation| federation.federation_id)
-        .filter(|id| {
-            health.get(id).copied().unwrap_or(FederationHealth::Offline)
+        .filter(|federation| {
+            health
+                .get(&federation.federation_id)
+                .copied()
+                .unwrap_or(FederationHealth::Offline)
                 == FederationHealth::Offline
+                && expiry_timestamp(metas.get(&federation.federation_id), federation)
+                    .is_none_or(|expiry| expiry > now)
         })
+        .map(|federation| federation.federation_id)
         .collect::<Vec<_>>();
-    Ok(crate::federation::guardians::silent_since(client, &offline)
-        .await?
-        .into_iter()
-        .filter_map(|(id, since)| Some((id, u64::try_from(since.and_utc().timestamp()).ok()?)))
-        .collect())
+    crate::federation::guardians::silence(client, &offline, now).await
 }
 
 pub(crate) fn federation_id_from_db(bytes: &[u8]) -> anyhow::Result<FederationId> {

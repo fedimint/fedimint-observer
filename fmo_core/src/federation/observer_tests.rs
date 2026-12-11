@@ -568,10 +568,14 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     let offline = summary_test_config("wss://offline.example.com", None);
     let expired = summary_test_config("wss://expired.example.com", None);
     let silent = summary_test_config("wss://silent.example.com", None);
+    let gap = summary_test_config("wss://gap.example.com", None);
+    let replied = summary_test_config("wss://replied.example.com", None);
     let active_id = active.global.calculate_federation_id();
     let offline_id = offline.global.calculate_federation_id();
     let expired_id = expired.global.calculate_federation_id();
     let silent_id = silent.global.calculate_federation_id();
+    let gap_id = gap.global.calculate_federation_id();
+    let replied_id = replied.global.calculate_federation_id();
     let pool = crate::runtime::pool(&database, 1, false)?;
     let connection = pool.get().await?;
     connection
@@ -613,7 +617,7 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
         .await?;
     connection
         .execute(
-            "INSERT INTO federations VALUES ($1, $2), ($3, $4), ($5, $6), ($7, $8)",
+            "INSERT INTO federations VALUES ($1, $2), ($3, $4), ($5, $6), ($7, $8), ($9, $10), ($11, $12)",
             &[
                 &active_id.consensus_encode_to_vec(),
                 &active.consensus_encode_to_vec(),
@@ -623,17 +627,40 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
                 &expired.consensus_encode_to_vec(),
                 &silent_id.consensus_encode_to_vec(),
                 &silent.consensus_encode_to_vec(),
+                &gap_id.consensus_encode_to_vec(),
+                &gap.consensus_encode_to_vec(),
+                &replied_id.consensus_encode_to_vec(),
+                &replied.consensus_encode_to_vec(),
             ],
         )
         .await?;
     connection
         .execute(
-            "INSERT INTO guardian_health_hourly VALUES
-                 ($1, 0, date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '1 hour', 1),
-                 ($2, 0, date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '40 days', 1)",
+            "INSERT INTO guardian_health_hourly
+             SELECT $1::bytea, 0, date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '1 hour', 1
+             UNION ALL
+             SELECT federation_id, 0, date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '40 days', 1
+             FROM UNNEST($2::bytea[]) AS federation_id
+             UNION ALL
+             SELECT federation_id, guardian_id, hour,
+                    (federation_id = $3::bytea AND guardian_id = 1
+                     AND hour = date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '2 days')::int
+             FROM UNNEST($4::bytea[]) AS federation_id,
+                  generate_series(0, 1) AS guardian_id,
+                  generate_series(date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '30 days',
+                                  date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '1 hour',
+                                  INTERVAL '1 hour') AS hour",
             &[
                 &offline_id.consensus_encode_to_vec(),
-                &silent_id.consensus_encode_to_vec(),
+                &vec![
+                    silent_id.consensus_encode_to_vec(),
+                    gap_id.consensus_encode_to_vec(),
+                ],
+                &replied_id.consensus_encode_to_vec(),
+                &vec![
+                    silent_id.consensus_encode_to_vec(),
+                    replied_id.consensus_encode_to_vec(),
+                ],
             ],
         )
         .await?;
@@ -653,6 +680,8 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
         (offline_id, FederationHealth::Offline),
         (expired_id, FederationHealth::Online),
         (silent_id, FederationHealth::Offline),
+        (gap_id, FederationHealth::Offline),
+        (replied_id, FederationHealth::Offline),
     ]);
     let deadline = Duration::from_millis(50);
     let counters = |totals: &fmo_api_types::FedimintTotals| {
@@ -671,12 +700,12 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
     .await
     .expect("a stalled asset read must not hold back the counters")?;
     assert_eq!(counters(&stalled), expected);
-    assert_eq!(stalled.observed_federations, Some(4));
+    assert_eq!(stalled.observed_federations, Some(6));
     assert_eq!(stalled.active_federations, Some(1));
     assert_eq!(
         stalled.offline_federations,
-        Some(1),
-        "a federation silent for 40 days is presumed shut down, not offline"
+        Some(3),
+        "a month of unanswered polls presumes a shut down; a collector gap or one reply below quorum stays offline"
     );
     assert!(stalled.activity_pending);
     assert_eq!(stalled.recent_activity.len(), 14);
@@ -1031,21 +1060,24 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
             &[&bravo_key],
         )
         .await?;
+    let reference = connection
+        .query_one("SELECT date_trunc('hour', now() AT TIME ZONE 'UTC')", &[])
+        .await?
+        .get::<_, chrono::NaiveDateTime>(0);
     connection
         .execute(
-            "INSERT INTO guardian_health_hourly VALUES
-                 ($1, 0, date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '40 days', 1),
-                 ($1, 0, date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '39 days', 0)",
-            &[&bravo_key],
+            "INSERT INTO guardian_health_hourly
+             SELECT $1::bytea, 0, $2::timestamp - INTERVAL '40 days', 1
+             UNION ALL
+             SELECT $1::bytea, 0, hour, 0
+             FROM generate_series($2::timestamp - INTERVAL '30 days', $2::timestamp - INTERVAL '1 hour',
+                                  INTERVAL '1 hour') AS hour",
+            &[&bravo_key, &reference],
         )
         .await?;
-    let silent_since = connection
-        .query_one(
-            "SELECT extract(epoch FROM date_trunc('hour', now() AT TIME ZONE 'UTC') - INTERVAL '40 days' + INTERVAL '1 hour')::bigint",
-            &[],
-        )
-        .await?
-        .get::<_, i64>(0);
+    let silent_since = (reference - chrono::TimeDelta::days(40) + chrono::TimeDelta::hours(1))
+        .and_utc()
+        .timestamp();
     drop(connection);
     let listed = observer.list_federation_summaries().await?;
     let bravo_listed = listed
@@ -1071,8 +1103,12 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
 
 #[tokio::test]
 #[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
-async fn postgres_silence_starts_after_the_last_answer_or_at_the_first_poll() -> anyhow::Result<()>
-{
+async fn postgres_silence_needs_a_month_of_unanswered_polls() -> anyhow::Result<()> {
+    use fmo_api_types::FederationHealth;
+
+    use crate::federation::guardians::silence;
+    use crate::federation::list::{group_for, presumed_shut_down_since, FederationGroup, Silence};
+
     let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
@@ -1083,34 +1119,87 @@ async fn postgres_silence_starts_after_the_last_answer_or_at_the_first_poll() ->
     )
     .await?;
     let id = |n: u8| format!("{n:064x}").parse::<FederationId>();
-    let [answered, never, unpolled] = [id(1)?, id(2)?, id(3)?];
+    let [answered, never, unpolled, watched, replied, mute] =
+        [id(1)?, id(2)?, id(3)?, id(4)?, id(5)?, id(6)?];
     tx.execute(
         "INSERT INTO guardian_health_hourly VALUES
              ($1, 0, '2026-10-01 08:00', 1), ($1, 0, '2026-10-02 08:00', 0),
              ($1, 1, '2026-09-30 08:00', 0), ($1, 1, '2026-10-03 09:00', 1),
              ($1, 1, '2026-10-04 09:00', 0), ($1, 2, '2026-09-29 08:00', 0),
              ($2, 0, '2026-10-08 09:00', 0), ($2, 1, '2026-10-07 10:00', 0),
-             ($2, 1, '2026-11-07 10:00', 0)",
+             ($2, 1, '2026-11-07 10:00', 0), ($3, 0, '2026-09-01 12:00', 1),
+             ($4, 1, '2026-09-20 00:00', 0)",
         &[
             &answered.consensus_encode_to_vec(),
             &never.consensus_encode_to_vec(),
+            &watched.consensus_encode_to_vec(),
+            &mute.consensus_encode_to_vec(),
         ],
     )
     .await?;
-    let hour = |at: &str| {
-        chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M").expect("valid test time")
+    tx.execute(
+        "INSERT INTO guardian_health_hourly
+         SELECT federation_id, guardian_id, hour,
+                (federation_id = $2 AND guardian_id = 1 AND hour = '2026-11-01 05:00')::int
+         FROM UNNEST($1::bytea[]) AS federation_id,
+              generate_series(0, 1) AS guardian_id,
+              generate_series(TIMESTAMP '2026-10-09 00:00', TIMESTAMP '2026-11-07 23:00',
+                              INTERVAL '1 hour') AS hour",
+        &[
+            &vec![
+                watched.consensus_encode_to_vec(),
+                replied.consensus_encode_to_vec(),
+                mute.consensus_encode_to_vec(),
+            ],
+            &replied.consensus_encode_to_vec(),
+        ],
+    )
+    .await?;
+    let at = |time: &str| -> anyhow::Result<u64> {
+        Ok(u64::try_from(
+            chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%d %H:%M")?
+                .and_utc()
+                .timestamp(),
+        )?)
     };
+    let now = at("2026-11-08 00:30")?;
+    let silent = |since: &str, polled_hours: u32| -> anyhow::Result<Silence> {
+        Ok(Silence {
+            since: at(since)?,
+            polled_hours,
+        })
+    };
+    let found = silence(
+        &tx,
+        &[answered, never, unpolled, watched, replied, mute],
+        now,
+    )
+    .await?;
     assert_eq!(
-        crate::federation::guardians::silent_since(&tx, &[answered, never, unpolled]).await?,
+        found,
         std::collections::HashMap::from([
-            (answered, hour("2026-10-03 10:00")),
-            (never, hour("2026-10-07 10:00")),
-        ]),
-        "the hour after any guardian last answered, else the first polled hour; never polled is absent"
+            (watched, silent("2026-09-01 13:00", 720)?),
+            (mute, silent("2026-09-20 00:00", 720)?),
+        ])
     );
-    assert!(crate::federation::guardians::silent_since(&tx, &[])
-        .await?
-        .is_empty());
+    let presumed = |federation: FederationId| {
+        presumed_shut_down_since(
+            None,
+            FederationHealth::Offline,
+            found.get(&federation).copied(),
+            now,
+        )
+    };
+    assert_eq!(presumed(watched), Some(at("2026-09-01 13:00")?));
+    assert_eq!(presumed(mute), Some(at("2026-09-20 00:00")?));
+    assert_eq!(presumed(answered), None);
+    assert_eq!(presumed(never), None);
+    assert_eq!(presumed(replied), None);
+    assert_eq!(
+        group_for(None, FederationHealth::Offline, presumed(replied), now),
+        FederationGroup::Offline
+    );
+    assert!(silence(&tx, &[], now).await?.is_empty());
     tx.rollback().await?;
     Ok(())
 }

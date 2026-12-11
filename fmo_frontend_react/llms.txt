@@ -55,14 +55,15 @@ Monitoring statistics cover only the public federations listed by the current Ob
   `search` for a name, ID, or invite code, `sort=assets|volume|transactions|name`
   (default `assets`), and `dir=asc|desc`. Direction defaults to ascending for
   `name` and descending for the other sorts. `shut_down` holds federations
-  whose announced expiry has passed, and offline federations no guardian has
-  answered for 30 days; those carry `presumed_shut_down_since` (Unix seconds
-  since the silence began: the hour after the last answer, or when polling
-  began if none ever came) and return to `offline` or `active` once a guardian
-  answers again.
+  whose announced expiry has passed, and offline federations whose guardians
+  left the observer's polls unanswered for 30 days, polled in at least 90% of
+  those hours (a gap in the observer's own polling is not silence); those carry
+  `presumed_shut_down_since` (Unix seconds since the silence began: the hour
+  after the last answer, or when polling began if none ever came) and leave
+  `shut_down` as soon as any guardian answers, even below quorum.
 - `GET /federations/totals` returns `observed_federations` for the full public
   list, `active_federations` and `offline_federations` for public federations
-  that are not shut down (by expiry or 30 days of silence), from the same
+  that are not shut down (by expiry or 30 days of unanswered polls), from the same
   snapshot, and the legacy `federations` count
   excluding those classified offline.
   Lifetime `tx_count` and `tx_volume` cover the listed public federations.

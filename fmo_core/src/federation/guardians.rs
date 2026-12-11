@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use anyhow::anyhow;
+use anyhow::{anyhow, Context};
 use axum::extract::{Path, State};
 use axum::Json;
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use fedimint_api_client::api::{DynGlobalApi, FederationApiExt, StatusResponse};
 use fedimint_core::config::{ClientConfig, FederationId};
 use fedimint_core::core::ModuleInstanceId;
@@ -23,6 +23,7 @@ use postgres_from_row::FromRow;
 use tracing::info;
 
 use crate::federation::endpoints::verify_and_merge_announcements;
+use crate::federation::list::{Silence, MIN_POLLED_SILENT_HOURS, PRESUMED_SHUT_DOWN_AFTER};
 use crate::federation::observer::{federation_filter, federation_id_from_db, FederationObserver};
 use crate::util::{module_instance_id, query};
 
@@ -260,9 +261,20 @@ impl FederationObserver {
         &self,
         federation_id: FederationId,
     ) -> anyhow::Result<Option<NaiveDateTime>> {
-        Ok(silent_since(&self.connection().await?, &[federation_id])
+        Ok(self
+            .connection()
             .await?
-            .remove(&federation_id))
+            .query_one(
+                "SELECT COALESCE(
+                     MAX(hour) FILTER (WHERE online_samples > 0) + INTERVAL '1 hour',
+                     MIN(hour)
+                 )
+                 FROM guardian_health_hourly
+                 WHERE federation_id = $1",
+                &[&federation_id.consensus_encode_to_vec()],
+            )
+            .await?
+            .get(0))
     }
 
     pub async fn get_guardian_health(
@@ -402,25 +414,8 @@ impl FederationObserver {
     }
 }
 
-/// When each federation last stopped answering: the hour after any guardian
-/// last answered, or its first polled hour if none ever did (UTC); a
-/// federation never polled is absent
-pub(crate) async fn silent_since(
-    client: &impl deadpool_postgres::GenericClient,
-    federations: &[FederationId],
-) -> anyhow::Result<HashMap<FederationId, NaiveDateTime>> {
-    if federations.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let ids = federations
-        .iter()
-        .map(|id| id.consensus_encode_to_vec())
-        .collect::<Vec<_>>();
-    let mut silent = HashMap::with_capacity(federations.len());
-    for row in client
-        .query(
-            // The recursive CTE emulates PostgreSQL's missing index skip-scan.
-            "WITH RECURSIVE guardians AS (
+// The recursive CTE emulates PostgreSQL's missing index skip-scan.
+const GUARDIANS: &str = "WITH RECURSIVE guardians AS (
                      SELECT target.federation_id,
                             (SELECT hh.guardian_id
                              FROM guardian_health_hourly hh
@@ -438,14 +433,67 @@ pub(crate) async fn silent_since(
                              LIMIT 1)
                      FROM guardians g
                      WHERE g.guardian_id IS NOT NULL
-                 )
+                 )";
+
+/// Federations polled for 30 days without an answer, and since when
+pub(crate) async fn silence(
+    client: &impl deadpool_postgres::GenericClient,
+    federations: &[FederationId],
+    now: u64,
+) -> anyhow::Result<HashMap<FederationId, Silence>> {
+    if federations.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let window_end = DateTime::from_timestamp(i64::try_from(now - now % 3600)?, 0)
+        .context("Silence window out of range")?
+        .naive_utc();
+    let window_start = window_end - TimeDelta::from_std(PRESUMED_SHUT_DOWN_AFTER)?;
+    let ids = federations
+        .iter()
+        .map(|id| id.consensus_encode_to_vec())
+        .collect::<Vec<_>>();
+    let mut polled = HashMap::new();
+    for row in client
+        .query(
+            &format!(
+                "{GUARDIANS}
+                 SELECT g.federation_id, COUNT(DISTINCT recent.hour)
+                 FROM guardians g
+                 JOIN LATERAL (
+                     SELECT hh.hour, hh.online_samples FROM guardian_health_hourly hh
+                     WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
+                       AND hh.hour >= $2 AND hh.hour < $3
+                 ) recent ON true
+                 WHERE g.guardian_id IS NOT NULL
+                 GROUP BY g.federation_id
+                 HAVING NOT bool_or(recent.online_samples > 0)"
+            ),
+            &[&ids, &window_start, &window_end],
+        )
+        .await?
+    {
+        let hours = u32::try_from(row.get::<_, i64>(1))?;
+        if hours >= MIN_POLLED_SILENT_HOURS {
+            polled.insert(row.get::<_, Vec<u8>>(0), hours);
+        }
+    }
+    if polled.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let candidates = polled.keys().cloned().collect::<Vec<_>>();
+    let mut silent = HashMap::with_capacity(candidates.len());
+    for row in client
+        .query(
+            &format!(
+                "{GUARDIANS}
                  SELECT g.federation_id,
-                        COALESCE(MAX(answered.hour) + INTERVAL '1 hour', MIN(polled.hour))
+                        extract(epoch FROM COALESCE(MAX(answered.hour) + INTERVAL '1 hour',
+                                                    MIN(first.hour)))::bigint
                  FROM guardians g
                  LEFT JOIN LATERAL (
                      SELECT hh.hour FROM guardian_health_hourly hh
                      WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
-                       AND hh.online_samples > 0
+                       AND hh.online_samples > 0 AND hh.hour < $2
                      ORDER BY hh.hour DESC
                      LIMIT 1
                  ) answered ON true
@@ -454,16 +502,22 @@ pub(crate) async fn silent_since(
                      WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
                      ORDER BY hh.hour
                      LIMIT 1
-                 ) polled ON true
+                 ) first ON true
                  WHERE g.guardian_id IS NOT NULL
-                 GROUP BY g.federation_id",
-            &[&ids],
+                 GROUP BY g.federation_id"
+            ),
+            &[&candidates, &window_start],
         )
         .await?
     {
-        if let Some(since) = row.get::<_, Option<NaiveDateTime>>(1) {
-            silent.insert(federation_id_from_db(&row.get::<_, Vec<u8>>(0))?, since);
-        }
+        let id = row.get::<_, Vec<u8>>(0);
+        silent.insert(
+            federation_id_from_db(&id)?,
+            Silence {
+                since: u64::try_from(row.get::<_, i64>(1)).context("Silence starts before 1970")?,
+                polled_hours: polled[&id],
+            },
+        );
     }
     Ok(silent)
 }
