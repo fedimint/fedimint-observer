@@ -206,7 +206,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
   const breakdown = loadingTotals || searching ? null : federationRingCounts(totals);
   const observed = totals?.observed_federations;
   const federationCount = observed ?? totals?.federations;
-  const federationLabel = totals && observed == null ? 'Reachable Federations' : 'Federations';
+  const federationLabel = totals && observed == null ? 'Reachable Public Federations' : 'Public Federations';
   const publicScope: SummaryDetail = {
     id: `${id}-public`,
     label: 'Which federations are included',
@@ -218,7 +218,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
     label: 'About the custodied amount',
     align: 'end',
     content: estimatedCustody
-      ? <>{assets.title} Days this Observer did not measure are estimated from peg-ins and peg-outs and shown as hollow points.</>
+      ? <>{assets.title} Hollow points are estimated from peg-ins and peg-outs.</>
       : assets.title,
   };
   const custodyNote = changeDetail(`${id}-balance`, 'The observed subtotal', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out. The active federations can differ between the two days, so one going offline or returning moves this too.');
@@ -244,7 +244,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
     <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[auto_1.5fr_1fr_1fr]">
       <div className="col-span-full flex flex-wrap items-center gap-x-2 rounded-t-2xl border-b border-line bg-surface-2/50 px-4 py-1.5 sm:px-6 xl:col-span-1 xl:flex-col xl:flex-nowrap xl:items-start xl:gap-0 xl:rounded-t-none xl:rounded-l-2xl xl:border-r xl:border-b-0 xl:pt-4 xl:pb-3">
         <dt className="order-2 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm xl:order-none">
-          {breakdown ? 'Active Federations' : federationLabel}
+          {breakdown ? 'Public Federations' : federationLabel}
           <SummaryInfo detail={publicScope} disclosure={disclosure} />
         </dt>
         {breakdown ? (

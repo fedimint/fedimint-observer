@@ -1,6 +1,6 @@
 import type { FedimintTotals } from '../../../types/api';
 
-const SCOPE = 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it';
+const SCOPE = 'BTC reported by active public federations on this Observer. Offline and shut-down federations are left out, so this can drop without any BTC moving';
 
 export interface FederationRingCounts {
   active: number;
