@@ -398,8 +398,9 @@ BTC and transactions on its pages. Other pages, and any proxy without SSI,
 keep the generic tags.
 
 Give the include its own location inside `/api/`, so its cache is keyed by
-page path rather than by each query string, and a slow API holds the page for
-at most 3 seconds:
+upstream and page path rather than by each query string, and a slow API holds
+the page for at most 3 seconds. The upstream in the key keeps instances that
+share a cache zone, such as staging and production, apart:
 
 ```nginx
 # http context
@@ -412,7 +413,7 @@ map $arg_path $link_preview_page {
 location = /api/link-preview {
     internal;
     proxy_pass http://127.0.0.1:3000/link-preview$is_args$args;
-    proxy_cache_key link-preview$link_preview_page;
+    proxy_cache_key $proxy_host/link-preview$link_preview_page;
     proxy_read_timeout 3s;
 }
 ```
