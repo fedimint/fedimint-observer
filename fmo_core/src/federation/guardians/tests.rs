@@ -112,18 +112,6 @@ fn discovery_budget_rotates_instead_of_disabling_large_target_sets() {
 }
 
 #[test]
-fn announcement_admission_size_is_checked_without_a_copy() {
-    assert!(json_fits_admission_limit(
-        &serde_json::json!({"route": "ok"}),
-        32
-    ));
-    assert!(!json_fits_admission_limit(
-        &serde_json::json!({"padding": "x".repeat(128)}),
-        64
-    ));
-}
-
-#[test]
 fn unknown_announcements_cannot_suppress_a_known_rotation() {
     let config = discovery_config(1);
     let known_peer = PeerId::from(0);
@@ -170,28 +158,14 @@ fn one_oversized_announcement_cannot_block_other_routes() {
         "the valid member's rotation must still be admitted"
     );
     assert!(admit_announcements(serde_json::json!([1, 2]), &config).is_none());
-}
-
-#[test]
-fn large_federation_rotates_bounded_announcement_windows() {
-    let announcements = (0..70)
-        .map(|index| {
-            let peer_id = PeerId::from(index);
-            (peer_id, discovery_announcement(peer_id))
-        })
-        .collect::<BTreeMap<_, _>>();
-
-    let first = bounded_announcement_window(announcements.clone(), 0, 64);
-    let second = bounded_announcement_window(announcements, first.next_start, 64);
-    assert_eq!(first.announcements.len(), 64);
-    assert_eq!(second.announcements.len(), 64);
-    let covered = first
-        .announcements
-        .keys()
-        .chain(second.announcements.keys())
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(covered.len(), 70, "both windows must cover every member");
+    assert!(json_fits_admission_limit(
+        &serde_json::json!({"route": "ok"}),
+        32
+    ));
+    assert!(!json_fits_admission_limit(
+        &serde_json::json!({"padding": "x".repeat(128)}),
+        64
+    ));
 }
 
 #[test]
@@ -230,14 +204,6 @@ fn block_heights_from_either_wallet() {
 }
 
 #[test]
-fn reported_session_counts_are_clamped() {
-    assert_eq!(clamp_to_u32(5), 5);
-    assert_eq!(clamp_to_u32(-1), 0);
-    assert_eq!(clamp_to_u32(i64::from(i32::MAX) + 1), 2_147_483_648);
-    assert_eq!(clamp_to_u32(i64::MAX), u32::MAX);
-}
-
-#[test]
 fn short_replies_cannot_reset_another_sources_progress() {
     let full = (0..70)
         .map(|index| {
@@ -255,6 +221,8 @@ fn short_replies_cannot_reset_another_sources_progress() {
     let first = cursors.window(source(0), full.clone());
     cursors.window(source(1), short);
     let second = cursors.window(source(0), full);
+    assert_eq!(first.announcements.len(), 64);
+    assert_eq!(second.announcements.len(), 64);
     let covered = first
         .announcements
         .keys()

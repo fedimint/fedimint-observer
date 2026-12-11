@@ -40,11 +40,34 @@ This service is already used by [bitcoinmints.com](https://bitcoinmints.com/?tab
 be considered kinda stable.
 
 ## Development
-Fedimint Observer comes with a [nix](https://nixos.org/) development environment. You can enter it by running `nix develop`.
-In there you can run a variety of `just` commands (to be called as `just <COMMAND> <ARGS...>`), the most important ones are:
-* `check`: run `cargo check` on the entire workspace
-* `pg_start` and `pg_stop`: start/stop a postgresql instance for local testing in the background
-* `pg_backup` and `pg_restore`: in case you are building a DB migration it's useful to be able to reset the DB
+Fedimint Observer comes with a [Nix](https://nixos.org/) development environment (`nix develop`) providing Rust, `just`, and local PostgreSQL (`PGHOST`, `PGPORT`, and `PGUSER` are exported automatically).
+
+### Backend & local database
+```bash
+nix develop
+cp sample.env .env
+set -a; source .env; set +a
+
+just pg_start    # start local PostgreSQL in .pg_dev
+just run         # run fmo_server on http://127.0.0.1:3000 (use `just watch` to auto-reload)
+```
+
+Useful backend commands inside `nix develop`:
+* `just clippy` / `just check`: fast workspace compile and lint check
+* `just test`: run unit tests across all Rust crates
+* `just test-postgres`: on the `PGHOST`/`PGPORT`/`PGUSER` server (after `just pg_start`), create scratch databases, run the schema migration and `postgres_*` integration tests, then drop them
+* `just final-check`: run pre-commit checks, clippy, doc tests, and workspace unit tests before opening a PR
+* `just pg_stop`, `just pg_backup`, `just pg_restore BACKUP_FILE`: manage or reset the local `.pg_dev` database
+
+### Frontend
+Requires Node.js `>=22.12` (not included in the Nix dev shell). From `fmo_frontend_react/`:
+```bash
+npm ci
+VITE_FMO_API_BASE_URL=http://127.0.0.1:3000 npm run dev
+npm run lint && npm run build && npm test
+```
+
+See [fmo_frontend_react/README.md](fmo_frontend_react/README.md) for frontend structure and [AGENTS.md](AGENTS.md) for the crate, module, and database layout.
 
 ## Deployment
 

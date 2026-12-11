@@ -96,9 +96,9 @@ fn endpoint_test_config() -> (FederationId, ClientConfig, PeerId, Keypair, Publi
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_endpoint_restore_completes_with_one_database_connection() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = crate::runtime::pool(&database, 1, false)?;
     let connection = pool.get().await?;
     connection
@@ -215,10 +215,10 @@ async fn fenced_route_write(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_guardian_route_migration_fences_revisions() -> anyhow::Result<()> {
     const SCHEMA: &str = "fmo_test_guardian_route_fence";
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let (mut first, first_driver) =
         tokio_postgres::connect(&database, tokio_postgres::NoTls).await?;
     let first_driver = tokio::spawn(first_driver);
@@ -414,9 +414,9 @@ async fn stored_route_revision(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_worker_and_replica_share_rotations_without_downgrade() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = crate::runtime::pool(&database, 1, false)?;
     let (federation_id, config, peer_id, keypair, public_key) = endpoint_test_config();
     const SCHEMA: &str = "fmo_test_guardian_route_rotation";
@@ -555,7 +555,7 @@ async fn postgres_worker_and_replica_share_rotations_without_downgrade() -> anyh
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
 ) -> anyhow::Result<()> {
     use fedimint_core::Amount;
@@ -563,7 +563,7 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
 
     use crate::federation::list::ActiveAssets;
 
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let active = summary_test_config("wss://active.example.com", None);
     let offline = summary_test_config("wss://offline.example.com", None);
     let expired = summary_test_config("wss://expired.example.com", None);
@@ -716,9 +716,9 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_totals_report_each_of_the_last_twelve_completed_months() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = crate::runtime::pool(&database, 1, false)?;
     pool.get()
         .await?
@@ -788,13 +788,13 @@ fn summary_test_config(guardian_url: &str, name: Option<&str>) -> ClientConfig {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Result<()> {
     use fedimint_core::invite_code::InviteCode;
     use fedimint_core::Amount;
     use fmo_api_types::FederationHealth;
 
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = crate::runtime::pool(&database, 1, false)?;
     let alpha = summary_test_config("wss://alpha.example.com", None);
     let bravo = summary_test_config("wss://bravo.example.com", Some("Bravo"));
@@ -1002,10 +1002,10 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_failed_override_refresh_preserves_the_previous_observation() -> anyhow::Result<()>
 {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let services = crate::module::Services::new(endpoint_test_observer(pool).await?);
     services.connection().await?.batch_execute("CREATE TEMP TABLE federation_observations(federation_id bytea, kind text, data jsonb, observed_at timestamptz DEFAULT now(), PRIMARY KEY (federation_id, kind))").await?;
     let fed = endpoint_test_config().0;
@@ -1028,9 +1028,9 @@ async fn postgres_failed_override_refresh_preserves_the_previous_observation() -
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_invalid_votes_leave_the_session_transaction_usable() -> anyhow::Result<()> {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let mut db = pool.get().await?;
     let tx = db.transaction().await?;
     tx.batch_execute("CREATE TEMP TABLE sessions (federation_id bytea, session_index int, time_vote_ceiling bigint); CREATE TEMP TABLE unix_time_votes (federation_id bytea, session_index int, item_index int, proposer int, time_vote bigint, module_instance_id int, time_vote_ceiling bigint, PRIMARY KEY (federation_id,session_index,item_index)); CREATE TEMP TABLE block_height_votes (federation_id bytea, session_index int, item_index int, proposer int, height_vote int)").await?;
@@ -1170,14 +1170,14 @@ async fn custody_adds_polled_balances_only_where_history_shows_them() -> anyhow:
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_a_negative_ledger_balance_is_unknown_without_failing_the_others(
 ) -> anyhow::Result<()> {
     use fedimint_core::Amount;
 
     use crate::federation::list;
 
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let connection = pool.get().await?;
     connection
         .batch_execute(
@@ -1362,10 +1362,10 @@ async fn stored_custody(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_custody_estimates_leave_out_a_ledger_unresolved_before_the_window(
 ) -> anyhow::Result<()> {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date");
     let yesterday = today.pred_opt().expect("valid date");
     let health_at = today.and_hms_opt(12, 0, 0).expect("valid time");
@@ -1382,11 +1382,11 @@ async fn postgres_custody_estimates_leave_out_a_ledger_unresolved_before_the_win
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_custody_samples_count_an_unresolved_ledger_as_unknown() -> anyhow::Result<()> {
     use fmo_api_types::FederationHealth;
 
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let now = chrono::Utc::now();
     custody_coverage_fixture(&pool, now.date_naive(), now.naive_utc()).await?;
     let observer = endpoint_test_observer(pool.clone()).await?;
@@ -1407,14 +1407,14 @@ async fn postgres_custody_samples_count_an_unresolved_ledger_as_unknown() -> any
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> anyhow::Result<()> {
     use fedimint_core::Amount;
     use fmo_api_types::FederationHealth;
 
     use crate::federation::list::ActiveAssets;
 
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let caught_up = summary_test_config("wss://caught-up.example.com", None);
     let lagging_partial = summary_test_config("wss://lagging-partial.example.com", None);
     let lagging_empty = summary_test_config("wss://lagging-empty.example.com", None);
@@ -1534,9 +1534,9 @@ async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> any
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_custody_estimates_count_a_lagging_federation_as_unknown() -> anyhow::Result<()> {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date");
     let yesterday = today.pred_opt().expect("valid date");
     let two_days_ago = yesterday.pred_opt().expect("valid date");

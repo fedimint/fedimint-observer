@@ -4,7 +4,7 @@ React + TypeScript + Vite frontend of https://observer.fedimint.org.
 
 ## Development
 
-Requires Node.js `^20.19` or `>=22.12` (the Nix dev shell does not include Node).
+Requires Node.js `>=22.12` for `npm test` (`--experimental-strip-types`, matching CI; Vite builds also work on `^20.19`). The Nix dev shell does not include Node.
 
 ```bash
 npm ci
@@ -31,16 +31,17 @@ src/
   features/<x>/   everything for one part of the site
     components/   its components
     hooks/        its data loading and view state
-    lib/          pure functions and constants, no React: unit-testable with `node --test`
+    lib/          pure functions and constants, no React: unit-tested under `scripts/test-*.mjs`
   components/ui/  building blocks with no domain knowledge (Panel, Tabs, FilterChips, Modal, …)
   components/layout/  the app shell (NavBar)
   hooks/          shared hooks: useApiResource (one request tied to a component), useCursorPages (cursor-paged lists with auto-refresh), useTheme
   services/ types/ utils/   API client, API types, formatting and other helpers shared by features
 ```
 
-Features are `federations` (the home list), `federation` (a federation's page),
-`gateways` (Lightning v1), `gateways-v2`, `wallet-v2` and `nostr`. A feature may
-use `components/ui`, `hooks` and `utils`, and another feature's components
+Features are `federations` (the home list), `federation` (a federation's layout
+and tabs), `guardians`, `reliability`, `gateways` (Lightning v1),
+`gateways-v2`, `wallet-v2`, `nostr`, and `manifold`. A feature may use
+`components/ui`, `hooks` and `utils`, and another feature's components
 (the federation page embeds the wallet-v2 panel); `components/ui` never imports
 from a feature.
 
@@ -81,8 +82,12 @@ sense: a request the server rejected (4xx) fails the same way again, except
 ```bash
 npm run lint
 npm run build   # type-checks with `tsc -b`, then bundles into dist/
-npm run test:config && npm run test:pagination && npm run test:charts && npm run test:format && npm run test:gateways && npm run test:http && npm run test:guardians && npm run test:manifold && npm run test:lookups
+npm test        # runs all scripts/test-*.mjs unit tests
 ```
+
+To filter by test name, run Node directly with the option before the file glob,
+`node --experimental-strip-types --test --test-name-pattern="..." "scripts/test-*.mjs"`,
+or run one file with `node --experimental-strip-types --test scripts/<file>.mjs`.
 
 The API types in `src/types/api.ts` mirror the backend's `fmo_api_types` crate
 by hand; keep them in sync when an endpoint changes.

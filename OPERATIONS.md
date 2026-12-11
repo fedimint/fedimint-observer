@@ -388,23 +388,33 @@ Keep `/api/` proxy routing and its cache policy separate, and validate with
 ## Tests
 
 ```sh
-nix develop -c cargo test --workspace --locked
-cd fmo_frontend_react && npm ci && npm run lint && npm run build
+nix develop -c just final-check
+cd fmo_frontend_react && npm ci && npm run lint && npm run build && npm test
 ```
 
-The database regressions are ignored by default and run in CI. Each needs an
-empty, isolated database, rolls back its fixtures, and does not use
-`FO_DATABASE`:
+The database regressions are ignored by default and run in CI. They never use
+`FO_DATABASE`. Run them in a database you can drop. Only the wallet v2 and
+Lightning v2 regressions roll back their fixtures in one transaction, and the
+session-range check uses a temporary table. The others commit fixtures into a
+schema of their own and drop it only when they finish, so a failed run can
+leave schemas behind.
 
-| Variable | Command |
-| --- | --- |
-| `FMO_WORK_TEST_DATABASE` | `cargo test -p fmo_core postgres_ -- --ignored --test-threads=1` |
-| `FMO_MANIFOLD_TEST_DATABASE` | `cargo test -p fmo_core -- --ignored --test-threads=1 manifold::collector::tests::postgres_ manifold::seat_movements::tests::postgres_` |
-| `FMO_WALLETV2_TEST_DATABASE` | `cargo test -p fmo_module_walletv2 postgres_ -- --ignored` |
-| `FMO_LNV2_TEST_DATABASE` | `cargo test -p fmo_module_lnv2 postgres_ -- --ignored` |
+Locally, after `just pg_start`, run `just test-postgres` inside `nix develop`.
+It reads one target, the server in `PGHOST`, `PGPORT`, `PGUSER` and
+`PGPASSWORD`. On that server it creates a scratch database for the Rust
+regressions, runs `fmo_core/tests/run-session-time-repair.sh` (which creates
+and drops its own databases to check upgrades from v11), and drops everything
+when it exits. It refuses to start if `FMO_TEST_DATABASE` is already set.
 
-`fmo_core/tests/run-session-time-repair.sh` creates and drops its own database
-to check upgrades from v11; set `PGHOST`, `PGPORT`, and `PGUSER` to a disposable
-instance first. A read-only Iroh smoke test takes `FMO_LNV2_LIVE_FEDERATION` and
+To use an existing empty database for the Rust regressions, set
+`FMO_TEST_DATABASE` and run them directly. Run the shell suite separately, with
+`PG*` pointing at a server where it may create and drop databases:
+
+```sh
+FMO_TEST_DATABASE=postgresql://... cargo test --workspace postgres_ -- --ignored --test-threads=1
+PGHOST=... PGPORT=... PGUSER=... fmo_core/tests/run-session-time-repair.sh
+```
+
+A read-only Iroh smoke test takes `FMO_LNV2_LIVE_FEDERATION` and
 `FMO_LNV2_LIVE_GATEWAY`:
 `cargo test -p fmo_module_lnv2 public_gateway_routing_info -- --ignored --nocapture`.

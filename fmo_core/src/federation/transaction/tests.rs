@@ -115,7 +115,7 @@ fn moving_averages_include_empty_days_and_shrink_at_the_start() {
 }
 
 #[test]
-fn excluded_outliers_leave_averages_and_totals() {
+fn excluded_outliers_leave_averages_and_totals_and_threshold_is_inclusive() {
     let mut entries = (1..=20)
         .map(|day| entry(&format!("2024-01-{day:02}"), 1, 100))
         .collect::<Vec<_>>();
@@ -140,16 +140,13 @@ fn excluded_outliers_leave_averages_and_totals() {
     let histogram = build_histogram(&entries, date("2024-01-22"), options(0, false));
     assert!(histogram.days.iter().all(|day| !day.outlier));
     assert_eq!(histogram.total_volume_msat, 1_002_000);
-}
 
-#[test]
-fn outlier_threshold_is_inclusive_and_ignores_empty_days() {
-    let histogram = build_histogram(
+    let inclusive = build_histogram(
         &[entry("2024-01-01", 1, 0)],
         date("2024-01-03"),
         options(0, true),
     );
-    let flags = histogram
+    let flags = inclusive
         .days
         .iter()
         .map(|day| day.outlier)

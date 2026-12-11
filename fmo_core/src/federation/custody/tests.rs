@@ -216,7 +216,7 @@ fn inconsistent_rollbacks_keep_a_bounded_sample() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -> anyhow::Result<()>
 {
     use fedimint_core::config::{ClientConfig, GlobalClientConfig, PeerUrl};
@@ -225,7 +225,7 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
     use fedimint_core::util::SafeUrl;
     use fedimint_core::PeerId;
 
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(
@@ -410,7 +410,7 @@ async fn postgres_custody_estimates_date_wallet_flows_and_keep_recorded_days() -
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_custody_coverage_uses_reports_from_rounds_after_the_cutoff() -> anyhow::Result<()>
 {
     use fedimint_core::config::{ClientConfig, GlobalClientConfig, PeerUrl};
@@ -419,7 +419,7 @@ async fn postgres_custody_coverage_uses_reports_from_rounds_after_the_cutoff() -
     use fedimint_core::util::SafeUrl;
     use fedimint_core::PeerId;
 
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(

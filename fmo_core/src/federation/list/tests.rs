@@ -99,10 +99,20 @@ fn names(sort: FederationSort, dir: SortDirection) -> Vec<Option<String>> {
 
 #[test]
 fn groups_follow_the_home_page_rules() {
-    let groups: Vec<_> = list().iter().map(|f| group_of(f, 1_000)).collect();
+    let rows = list();
+    let groups: Vec<_> = rows.iter().map(|f| group_of(f, 1_000)).collect();
     use FederationGroup::*;
     assert_eq!(groups, [Active, Active, Active, Offline, ShutDown]);
-    assert_eq!(group_of(&list()[4], 99), Active);
+    assert_eq!(group_of(&rows[4], 99), Active);
+
+    for now in [99, 1_000] {
+        for f in &rows {
+            assert_eq!(
+                group_for(f.expiry_timestamp, f.health, now),
+                group_of(f, now)
+            );
+        }
+    }
 }
 
 fn grouped(now: u64) -> Vec<(FederationGroup, Option<Amount>)> {
@@ -124,24 +134,19 @@ fn only_shut_down_rows_get_session_ranges() {
 }
 
 #[test]
-fn active_assets_sum_only_the_active_list() {
-    assert_eq!(
-        active_assets(grouped(1_000)).unwrap(),
-        ActiveAssets {
-            held: Amount::from_msats(1_400),
-            reporting: 2,
-            unknown: 1,
-        }
-    );
+fn active_assets_sum_active_rows_preserve_unknowns_and_ignore_errors() {
+    use FederationGroup::*;
+    let expected = ActiveAssets {
+        held: Amount::from_msats(1_400),
+        reporting: 2,
+        unknown: 1,
+    };
+    assert_eq!(active_assets(grouped(1_000)).unwrap(), expected);
     assert_eq!(
         active_assets(grouped(99)).unwrap().held,
         Amount::from_msats(1_410)
     );
-}
 
-#[test]
-fn unknown_balances_never_read_as_a_measured_zero() {
-    use FederationGroup::*;
     let none_report = active_assets([(Active, None), (Active, None)]).unwrap();
     assert_eq!((none_report.reporting, none_report.unknown), (0, 2));
     assert_eq!(none_report.known_held(), None);
@@ -149,32 +154,12 @@ fn unknown_balances_never_read_as_a_measured_zero() {
     assert_eq!(zero.known_held(), Some(Amount::ZERO));
     let empty = active_assets([(Offline, None), (ShutDown, Some(Amount::from_msats(5)))]);
     assert_eq!(empty.unwrap().known_held(), Some(Amount::ZERO));
-}
 
-#[test]
-fn group_for_matches_group_of() {
-    for now in [99, 1_000] {
-        for f in list() {
-            assert_eq!(
-                group_for(f.expiry_timestamp, f.health, now),
-                group_of(&f, now)
-            );
-        }
-    }
-}
-
-#[test]
-fn unavailable_asset_data_leaves_the_kpi_empty_not_an_error() {
     assert_eq!(
         available_assets(Err(anyhow::anyhow!("Negative wallet balance"))),
         None
     );
-    let assets = ActiveAssets {
-        held: Amount::from_msats(1_400),
-        reporting: 2,
-        unknown: 1,
-    };
-    assert_eq!(available_assets(Ok(assets)), Some(assets));
+    assert_eq!(available_assets(Ok(expected)), Some(expected));
 }
 
 #[test]
@@ -203,7 +188,7 @@ fn unknown_values_sort_last_in_both_directions() {
 }
 
 #[test]
-fn search_matches_name_or_invite_and_scale_spans_every_federation() {
+fn search_matches_name_invite_or_id_and_scale_spans_every_federation() {
     let all = list();
     assert!(matches_search(&all[1], Some(" ALPHA ")));
     assert!(matches_search(&all[2], Some("invite3")));
@@ -213,10 +198,7 @@ fn search_matches_name_or_invite_and_scale_spans_every_federation() {
     let scale = activity_scale(&all);
     assert_eq!(scale.max_transactions, 9);
     assert_eq!(scale.max_volume_msat, 9000);
-}
 
-#[test]
-fn search_matches_federation_id_prefix_or_long_fragment() {
     let mut fed = federation(1, None, None, FederationHealth::Online, None, 0);
     fed.id = "245806c0fa1a9412e8477ee3a4a7536d5b00c3c52a921d7b3da27d2c3df440e8"
         .parse()
@@ -352,23 +334,17 @@ fn config_outline_reads_module_kinds_and_the_wallet_network() {
         ])
     );
     assert_eq!(network.as_deref(), Some("bitcoin"));
-}
 
-#[test]
-fn config_outline_takes_the_walletv2_network_without_a_wallet_module() {
-    let config = serde_json::json!({"modules": {
+    let v2 = serde_json::json!({"modules": {
         "0": {"kind": "lnv2", "network": "signet"},
         "1": {"kind": "walletv2", "network": "bitcoin"},
     }});
-    assert_eq!(config_outline(&config).1.as_deref(), Some("bitcoin"));
-}
+    assert_eq!(config_outline(&v2).1.as_deref(), Some("bitcoin"));
 
-#[test]
-fn config_outline_has_no_network_without_a_wallet_module() {
-    let config =
+    let partial =
         serde_json::json!({"modules": {"0": {"kind": "mint"}, "1": {}, "x": {"kind": "ln"}}});
     assert_eq!(
-        config_outline(&config),
+        config_outline(&partial),
         (
             BTreeMap::from([(0, "mint".to_owned()), (1, "unknown".to_owned())]),
             None

@@ -18,10 +18,10 @@ async fn notification_during_query_is_retained_and_scoped() {
 }
 
 #[tokio::test]
-#[ignore = "requires an empty isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an empty isolated FMO_TEST_DATABASE"]
 async fn postgres_commit_notifications_and_block_arrival() -> anyhow::Result<()> {
     use std::time::Duration;
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let notifications = WorkNotifications::default();
     let tasks = fedimint_core::task::TaskGroup::default();
     let lease =
