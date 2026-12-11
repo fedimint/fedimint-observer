@@ -63,6 +63,7 @@ export function Home() {
   return (
     <div className="pb-4">
       <div className="mb-6 sm:mb-8">
+        <p className="mb-2 text-sm font-medium text-ink-2">Public federations on this Observer</p>
         <Totals {...totals} searching={Boolean(search)} />
       </div>
 

@@ -146,7 +146,7 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
       <ul aria-label="Point types" className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-xs text-ink-2">
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Measured</li>
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
-        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Partial: some active federations did not report</li>
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Partial: some active public federations did not report</li>
       </ul>
       <CustodyTable snapshots={snapshots} />
     </>

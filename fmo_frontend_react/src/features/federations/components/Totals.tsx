@@ -206,7 +206,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
   const breakdown = loadingTotals || searching ? null : federationRingCounts(totals);
   const observed = totals?.observed_federations;
   const federationCount = observed ?? totals?.federations;
-  const federationLabel = totals && observed == null ? 'Reachable Public Federations' : 'Public Federations';
+  const federationLabel = totals && observed == null ? 'Reachable Federations' : 'Federations';
   const publicScope: SummaryDetail = {
     id: `${id}-public`,
     label: 'Which federations are included',
@@ -268,7 +268,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
       <SummaryNote label="Coverage details" details={[publicScope, publicNote]} disclosure={disclosure} />
       <div className="relative col-span-2 flex min-w-0 flex-col px-5 pt-3 pb-3 sm:px-6 lg:pt-4 xl:col-span-1 xl:border-r xl:border-line">
         <dt className="flex items-center gap-1.5 text-sm font-medium text-ink-2 sm:text-base">
-          BTC Reported by Active Federations
+          BTC Reported
           <SummaryInfo detail={custodyScope} disclosure={disclosure} />
         </dt>
         <dd className={`${valueClass} mt-1 flex items-center gap-2 text-4xl`}>

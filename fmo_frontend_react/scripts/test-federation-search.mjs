@@ -73,7 +73,7 @@ test('activeAssetsStat never shows unknown balances as zero', () => {
   const base = { federations: 3, tx_count: 1, tx_volume: 0 };
   const none = activeAssetsStat({ ...base, active_assets: null, active_assets_unknown: 2, active_assets_reporting: 0 });
   assert.equal(none.kind, 'unavailable');
-  assert.match(none.title, /no active federation has reported/);
+  assert.match(none.title, /no active public federation has reported/);
   assert.equal(activeAssetsStat({ ...base, active_assets: null }).kind, 'unavailable');
   assert.equal(activeAssetsStat(base).kind, 'unavailable');
   assert.deepEqual(
@@ -82,7 +82,7 @@ test('activeAssetsStat never shows unknown balances as zero', () => {
       kind: 'held',
       msat: 0,
       title: 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it.',
-      coverage: '1 active federation',
+      coverage: '1 active public federation',
     },
   );
   assert.equal(activeAssetsStat({ ...base, active_assets: 5, active_assets_unknown: 0 }).coverage, null);

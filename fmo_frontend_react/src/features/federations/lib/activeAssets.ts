@@ -28,13 +28,13 @@ export function activeAssetsStat(totals: FedimintTotals | null | undefined): Act
   if (held == null) {
     const reason =
       totals?.active_assets_unknown != null && unknown > 0
-        ? 'no active federation has reported a balance yet'
+        ? 'no active public federation has reported a balance yet'
         : 'asset data could not be read';
     return { kind: 'unavailable', title: `${SCOPE}. Unavailable because ${reason}.` };
   }
   const reporting = totals?.active_assets_reporting;
   if (unknown === 0) {
-    const coverage = reporting == null ? null : `${reporting} active ${reporting === 1 ? 'federation' : 'federations'}`;
+    const coverage = reporting == null ? null : `${reporting} active public ${reporting === 1 ? 'federation' : 'federations'}`;
     return { kind: 'held', msat: held, title: `${SCOPE}.`, coverage };
   }
   const coverage = reporting == null
