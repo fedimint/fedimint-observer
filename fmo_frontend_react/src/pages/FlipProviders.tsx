@@ -123,13 +123,13 @@ export function FlipProviders() {
         badges={<>
           <StatusPill tone="manifold" icon="flask" size="md">Preview</StatusPill>
         </>}
-        description="Liquidity providers that announce a FLIP service on Nostr (kind 37702)."
+        description="Announced on Nostr; none is confirmed to serve a federation yet."
         actions={head && <DataStamp kind="live" at={head.observed_at} staleAfterSeconds={900} />}
       />
       <div className="space-y-4 sm:space-y-5">
         {head && (
           <CollectorNote relays={head.relays}>
-            FLIP advertisements never state capacity or balances, so nothing here is available liquidity, and no provider is confirmed to serve any federation yet.
+            Advertisements state no capacity or balances, so none of this is available liquidity.
           </CollectorNote>
         )}
         {pages.error && !pages.page ? (

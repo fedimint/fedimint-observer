@@ -8,7 +8,7 @@ export function Attribution({ gateway }: { gateway: GatewayV2 }) {
     const keys = gateway.contested_keys === 1 ? 'key is' : `${gateway.contested_keys} keys are`;
     return <p className="mt-2 text-warn-ink">Contested: its module {keys} also claimed by another gateway, so that activity is credited to neither.</p>;
   }
-  if (gateway.attribution === 'self_reported') return <p className={`mt-2 ${muted}`}>Attributed by a self-reported key (unverified).</p>;
+  if (gateway.attribution === 'self_reported') return <p className={`mt-2 ${muted}`}>Attributed by a self-reported key.</p>;
   return null;
 }
 
@@ -49,9 +49,9 @@ export function GatewayV2Row({ gateway, timeWindow, onSelect }: { gateway: Gatew
             <span className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize ${STATUS_COLORS[gateway.status]}`}>{gateway.status}</span>
             <span className={`text-xs ${muted}`}>{gateway.latency_ms === null ? '—' : `${gateway.latency_ms} ms`}</span>
           </div>
-          <p className="mt-2 text-sm font-semibold">{gateway.samples ? `${(gateway.online_samples / gateway.samples * 100).toFixed(1)}% successful checks` : 'No probe history'}</p>
+          <p className="mt-2 text-sm font-semibold">{gateway.samples ? `${(gateway.online_samples / gateway.samples * 100).toFixed(1)}% successful` : 'No probe history'}</p>
           <ProbeStrip gateway={gateway} timeWindow={timeWindow} />
-          <p className={`mt-1 text-xs ${muted}`}>{gateway.samples.toLocaleString()} probes · Oldest → newest</p>
+          <p className={`mt-1 text-xs ${muted}`}>{gateway.samples.toLocaleString()} checks · Oldest → newest</p>
         </div>
         <div className="text-xs">
           <p className={`mb-2 ${muted}`}>Routing fees</p>
