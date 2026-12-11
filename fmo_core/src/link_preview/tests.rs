@@ -245,7 +245,9 @@ fn a_public_origin_adds_absolute_page_and_image_urls() {
         "<meta property=\"og:url\" content=\"https://observer.example.com/federations/{ID}\" />"
     )));
     assert!(tags.contains(
-        "<meta property=\"og:image\" content=\"https://observer.example.com/fedimint.png\" />"
+        "<meta property=\"og:image\" content=\"https://observer.example.com/og-image.png\" />\n\
+         <meta property=\"og:image:width\" content=\"1200\" />\n\
+         <meta property=\"og:image:height\" content=\"630\" />"
     ));
 }
 

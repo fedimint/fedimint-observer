@@ -31,7 +31,9 @@ const ASSET_DEADLINE: Duration = Duration::from_secs(1);
 const MAX_NAME_CHARS: usize = 80;
 const SITE_TITLE: &str = "Fedimint Observer";
 const UNNAMED_FEDERATION: &str = "Unnamed federation";
-const SITE_IMAGE: &str = "/fedimint.png";
+const SITE_IMAGE: &str = "/og-image.png";
+const SITE_IMAGE_WIDTH: &str = "1200";
+const SITE_IMAGE_HEIGHT: &str = "630";
 const MSAT_PER_TEN_THOUSANDTH_BTC: u64 = 10_000_000;
 const TEN_THOUSANDTHS_PER_BTC: u64 = 10_000;
 
@@ -268,6 +270,8 @@ fn render(preview: &Preview, public_origin: Option<&str>) -> String {
             &format!("{origin}{}", preview.canonical_path),
         ));
         tags.push(meta_tag("og:image", &format!("{origin}{SITE_IMAGE}")));
+        tags.push(meta_tag("og:image:width", SITE_IMAGE_WIDTH));
+        tags.push(meta_tag("og:image:height", SITE_IMAGE_HEIGHT));
     }
     tags.concat()
 }
