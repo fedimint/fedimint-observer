@@ -1,6 +1,7 @@
-import { useId } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { EChartsOption } from 'echarts';
 import type { LineSeriesOption } from 'echarts/charts';
+import type { EChartsInstance } from 'echarts-for-react/lib/types';
 import { Chart } from '../../components/ui/Chart';
 import { Panel } from '../../components/ui/Panel';
 import { ErrorState, Skeleton } from '../../components/ui/States';
@@ -36,8 +37,7 @@ function pointText(label: string, point: CustodySnapshot | undefined) {
   return `${label}\n${formatBitcoinAmount(point.assets)}\n${coverageText(point)}\n${sourceText(point)}`;
 }
 
-function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
-  const { isDark } = useTheme();
+function custodyChart(snapshots: CustodySnapshot[], isDark: boolean) {
   const theme = chartTheme(isDark);
   const first = snapshots[0];
   const last = snapshots.at(-1);
@@ -104,10 +104,52 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
     },
     series: [measured, estimated, incomplete],
   };
+  return { periods, daily, option };
+}
+
+function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
+  const { isDark } = useTheme();
+  const { periods, daily, option } = useMemo(() => custodyChart(snapshots, isDark), [snapshots, isDark]);
+  const chart = useRef<EChartsInstance | null>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const last = periods.length - 1;
+
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance) return;
+    if (active === null) instance.dispatchAction({ type: 'hideTip' });
+    else instance.dispatchAction({ type: 'showTip', x: instance.convertToPixel({ xAxisIndex: 0 }, active), y: instance.getHeight() / 2 });
+  }, [active]);
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const current = active ?? last;
+    const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setActive(Math.min(Math.max(next, 0), last));
+  };
 
   return (
     <>
-      <Chart label="Daily reported BTC subtotals for active public federations" option={option} height={220} />
+      <div
+        role="group"
+        tabIndex={0}
+        aria-label="Daily reported BTC subtotals. Use the arrow keys to read each day."
+        onKeyDown={onKeyDown}
+        onFocus={() => setActive((value) => value ?? last)}
+        onBlur={() => setActive(null)}
+        className="rounded-lg outline-offset-4"
+      >
+        <Chart
+          label="Daily reported BTC subtotals for active public federations"
+          option={option}
+          height={220}
+          onChartReady={(instance) => { chart.current = instance; }}
+        />
+      </div>
+      <p aria-live="polite" className="sr-only">
+        {active === null ? '' : pointText(periods[active]?.label ?? '', daily[active]).replaceAll('\n', ', ')}
+      </p>
       <ul aria-label="Point types" className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-xs text-ink-2">
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Measured</li>
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
