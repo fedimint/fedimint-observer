@@ -24,13 +24,6 @@ export function formatUtcDateTime(value: DateInput, fallback = 'N/A'): string {
   return `${text} UTC`;
 }
 
-/** "19:20:05 UTC" */
-export function formatUtcTime(value: DateInput, fallback = 'N/A'): string {
-  const date = toDate(value);
-  if (!date) return fallback;
-  return `${date.toLocaleTimeString('en-US', { hourCycle: 'h23', timeZone: 'UTC' })} UTC`;
-}
-
 /** "Nov 7, 2026" for the UTC day of an instant, or of a "YYYY-MM-DD" day as written */
 export function formatUtcDate(value: DateInput, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' }, fallback = 'N/A'): string {
   const date = toDate(value);
