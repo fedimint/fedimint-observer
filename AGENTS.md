@@ -54,9 +54,10 @@ npm run build
 npm test
 ```
 
-The frontend unit tests live in `scripts/test-*.mjs` and run via `npm test`
-(pass `-- --test-name-pattern="..."` or run a single file with
-`node --experimental-strip-types --test scripts/<file>.mjs`).
+The frontend unit tests live in `scripts/test-*.mjs` and run via `npm test`.
+To filter by name, put the option before the glob:
+`node --experimental-strip-types --test --test-name-pattern="..." "scripts/test-*.mjs"`;
+to run one file, `node --experimental-strip-types --test scripts/<file>.mjs`.
 
 Environment (`sample.env` is a template; the server doesn't load `.env`, so
 export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
@@ -148,7 +149,7 @@ export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
 
 ### Database
 
-PostgreSQL. Core migrations are `fmo_core/schema/v0.sql` to `v14.sql`; some
+PostgreSQL. Core migrations are `fmo_core/schema/v0.sql` to `v15.sql`; some
 modules also keep SQL in `fmo_modules/<module>/schema/`. A populated database
 upgrades only from v11 or newer (`MIN_UPGRADE_VERSION`); older ones need the
 previous release's backfills. Old migrations stay for fresh setups.

@@ -85,8 +85,9 @@ npm run build   # type-checks with `tsc -b`, then bundles into dist/
 npm test        # runs all scripts/test-*.mjs unit tests
 ```
 
-Filter by test name with `npm test -- --test-name-pattern="..."`, or run one file
-with `node --experimental-strip-types --test scripts/<file>.mjs`.
+To filter by test name, run Node directly with the option before the file glob,
+`node --experimental-strip-types --test --test-name-pattern="..." "scripts/test-*.mjs"`,
+or run one file with `node --experimental-strip-types --test scripts/<file>.mjs`.
 
 The API types in `src/types/api.ts` mirror the backend's `fmo_api_types` crate
 by hand; keep them in sync when an endpoint changes.

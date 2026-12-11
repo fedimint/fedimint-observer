@@ -55,7 +55,7 @@ just run         # run fmo_server on http://127.0.0.1:3000 (use `just watch` to 
 Useful backend commands inside `nix develop`:
 * `just clippy` / `just check`: fast workspace compile and lint check
 * `just test`: run unit tests across all Rust crates
-* `just test-postgres`: create a disposable database, run schema migration and `postgres_*` integration tests, then drop it (requires `just pg_start`)
+* `just test-postgres`: on the `PGHOST`/`PGPORT`/`PGUSER` server (after `just pg_start`), create scratch databases, run the schema migration and `postgres_*` integration tests, then drop them
 * `just final-check`: run pre-commit checks, clippy, doc tests, and workspace unit tests before opening a PR
 * `just pg_stop`, `just pg_backup`, `just pg_restore BACKUP_FILE`: manage or reset the local `.pg_dev` database
 

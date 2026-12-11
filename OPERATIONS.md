@@ -392,18 +392,29 @@ nix develop -c just final-check
 cd fmo_frontend_react && npm ci && npm run lint && npm run build && npm test
 ```
 
-The database regressions are ignored by default and run in CI. Each needs an
-empty, isolated database (`FMO_TEST_DATABASE`), rolls back its fixtures, and
-does not use `FO_DATABASE`. Locally, after `just pg_start`, run `just test-postgres`
-inside `nix develop` (which creates and drops a temporary database automatically),
-or target an explicit database:
+The database regressions are ignored by default and run in CI. They never use
+`FO_DATABASE`. Run them in a database you can drop. Only the wallet v2 and
+Lightning v2 regressions roll back their fixtures in one transaction, and the
+session-range check uses a temporary table. The others commit fixtures into a
+schema of their own and drop it only when they finish, so a failed run can
+leave schemas behind.
+
+Locally, after `just pg_start`, run `just test-postgres` inside `nix develop`.
+It reads one target, the server in `PGHOST`, `PGPORT`, `PGUSER` and
+`PGPASSWORD`. On that server it creates a scratch database for the Rust
+regressions, runs `fmo_core/tests/run-session-time-repair.sh` (which creates
+and drops its own databases to check upgrades from v11), and drops everything
+when it exits. It refuses to start if `FMO_TEST_DATABASE` is already set.
+
+To use an existing empty database for the Rust regressions, set
+`FMO_TEST_DATABASE` and run them directly. Run the shell suite separately, with
+`PG*` pointing at a server where it may create and drop databases:
 
 ```sh
 FMO_TEST_DATABASE=postgresql://... cargo test --workspace postgres_ -- --ignored --test-threads=1
+PGHOST=... PGPORT=... PGUSER=... fmo_core/tests/run-session-time-repair.sh
 ```
 
-`fmo_core/tests/run-session-time-repair.sh` creates and drops its own database
-to check upgrades from v11; set `PGHOST`, `PGPORT`, and `PGUSER` to a disposable
-instance first. A read-only Iroh smoke test takes `FMO_LNV2_LIVE_FEDERATION` and
+A read-only Iroh smoke test takes `FMO_LNV2_LIVE_FEDERATION` and
 `FMO_LNV2_LIVE_GATEWAY`:
 `cargo test -p fmo_module_lnv2 public_gateway_routing_info -- --ignored --nocapture`.
