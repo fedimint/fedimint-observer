@@ -30,9 +30,9 @@ export function FederationDetail() {
 
   return (
     <div>
-      {federation.presumed_shut_down_since
-        ? <PresumedShutDownNotice since={federation.presumed_shut_down_since} />
-        : expiry && <ExpiryNotice federation={federation} expiry={expiry} successor={successor} />}
+      {expiry && <ExpiryNotice federation={federation} expiry={expiry} successor={successor} />}
+      {federation.presumed_shut_down_since != null
+        && <PresumedShutDownNotice since={federation.presumed_shut_down_since} announced={expiry !== null} />}
 
       <div className="space-y-4 sm:space-y-5">
         <InfrastructureHealth federationId={id} observability={observability} onSelectGuardian={selectGuardian} />

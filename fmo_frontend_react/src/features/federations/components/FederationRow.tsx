@@ -86,18 +86,7 @@ export const FederationRow = memo(function FederationRow({
             {showWarning && <Badge level={badgeLevel} tooltip={healthMessage} showIcon />}
           </div>
           {/* Always on its own line under the name, never broken, so every row and screen width shows it the same way */}
-          {presumedSince !== null ? (
-            <span
-              title={`No guardian has answered since ${formatUtcDateTime(presumedSince * 1000)}; listed as shut down after 30 days without an answer`}
-              className="mt-2 inline-flex max-w-full items-start gap-1.5 rounded-md bg-surface-3 px-2 py-0.5 text-xs font-medium leading-4 text-ink-2 ring-1 ring-inset ring-line-strong/60"
-            >
-              <span aria-hidden="true" className="mt-[5px] size-1.5 shrink-0 rounded-full bg-ink-3" />
-              <span className="flex flex-wrap gap-x-1">
-                <span className="whitespace-nowrap">Presumed shut down ·</span>
-                <span className="whitespace-nowrap">Silent since {formatUtcDate(presumedSince * 1000)}</span>
-              </span>
-            </span>
-          ) : expiryTimestamp && successorId ? (
+          {expiryTimestamp && successorId ? (
             <span className="mt-2 flex items-center gap-1 min-w-0">
               <span
                 title={`${isShutDown ? 'Moved' : 'Migrating'} to ${successorName ?? 'a new federation'}; ${isShutDown ? 'shut down' : 'shuts down'} on ${formatUtcDateTime(expiryTimestamp * 1000)}`}
@@ -142,6 +131,18 @@ export const FederationRow = memo(function FederationRow({
               {isShutDown ? 'Shut down' : `Shuts down ${formatUtcDate(expiryTimestamp * 1000)}`}
             </span>
           ) : null}
+          {presumedSince !== null && (
+            <span
+              title={`No guardian has answered the observer's polls since ${formatUtcDateTime(presumedSince * 1000)}; listed as shut down after 30 days of unanswered polls`}
+              className="mt-2 flex w-fit max-w-full items-start gap-1.5 rounded-md bg-surface-3 px-2 py-0.5 text-xs font-medium leading-4 text-ink-2 ring-1 ring-inset ring-line-strong/60"
+            >
+              <span aria-hidden="true" className="mt-[5px] size-1.5 shrink-0 rounded-full bg-ink-3" />
+              <span className="flex flex-wrap gap-x-1">
+                <span className="whitespace-nowrap">Presumed shut down ·</span>
+                <span className="whitespace-nowrap">Silent since {formatUtcDate(presumedSince * 1000)}</span>
+              </span>
+            </span>
+          )}
         </div>
 
         {/* Assets for live lists; observed operating range for shut-down federations */}
