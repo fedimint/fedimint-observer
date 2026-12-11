@@ -1,6 +1,21 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Explore the public Fedimint federations listed by this Observer, including guardian health, Bitcoin custody, transaction activity and Lightning gateway availability." />
+    <meta property="og:site_name" content="Fedimint Observer" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- Nginx SSI swaps the generic preview for the page's own; see "Frontend delivery" in OPERATIONS.md -->
+    <!--# block name="link_preview" -->
+    <meta property="og:title" content="Fedimint Observer" />
+    <meta property="og:description" content="Explore the public Fedimint federations listed by this Observer, including guardian health, Bitcoin custody, transaction activity and Lightning gateway availability." />
+    <!--# endblock -->
+    <!--# include virtual="/api/link-preview?path=$request_uri" stub="link_preview" -->
+    <title>Fedimint Observer · Public federations</title>
+    <link rel="icon" type="image/png" href="/fedimint.png" />
+    <link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <script>
       // Apply the saved or system theme before the first paint (same rules as useTheme.tsx)
       try {
@@ -10,12 +25,6 @@
         }
       } catch (e) {}
     </script>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/fedimint.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Explore the public Fedimint federations listed by this Observer, including guardian health, Bitcoin custody, transaction activity and Lightning gateway availability." />
-    <title>Fedimint Observer · Public federations</title>
-    <link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
     <div id="root"></div>

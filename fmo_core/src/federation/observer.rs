@@ -1957,8 +1957,16 @@ impl FederationObserver {
     }
 
     pub async fn totals(&self) -> anyhow::Result<FedimintTotals> {
+        self.totals_within(ACTIVE_ASSETS_DEADLINE).await
+    }
+
+    /// The totals; the asset sum only if it is ready within `asset_deadline`
+    pub(crate) async fn totals_within(
+        &self,
+        asset_deadline: Duration,
+    ) -> anyhow::Result<FedimintTotals> {
         let health = self.get_guardian_health_summary(None).await?;
-        self.totals_with(&health, self.active_assets(&health), ACTIVE_ASSETS_DEADLINE)
+        self.totals_with(&health, self.active_assets(&health), asset_deadline)
             .await
     }
 
