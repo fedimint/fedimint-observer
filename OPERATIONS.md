@@ -370,6 +370,8 @@ false `304` between two builds. For Nginx:
 location = /robots.txt { try_files $uri =404; }
 location = /llms.txt { try_files $uri =404; }
 location = /index.html {
+    ssi on;
+    ssi_silent_errors on;
     add_header Cache-Control "no-cache" always;
     etag off;
     if_modified_since off;
@@ -384,6 +386,42 @@ location / {
 
 Keep `/api/` proxy routing and its cache policy separate, and validate with
 `nginx -t` before reloading.
+
+### Link previews
+
+Chat apps and social sites build a shared link's preview from the page's HTML
+without running its JavaScript. `index.html` carries generic Open Graph tags;
+with the `ssi on` above, Nginx swaps them for the page's own from
+`GET /link-preview?path=<page path>`: the federation count, reported BTC and
+transactions on the home page, and a federation's status, guardians, reported
+BTC and transactions on its pages. Other pages, and any proxy without SSI,
+keep the generic tags.
+
+Give the include its own location inside `/api/`, so its cache is keyed by
+page path rather than by each query string, and a slow API holds the page for
+at most 3 seconds:
+
+```nginx
+# http context
+map $arg_path $link_preview_page {
+    ~^(?<page>[^?]*) $page;
+}
+
+# inside location /api/, which must send Accept-Encoding "" upstream:
+# SSI includes the response as it arrives, so it can't be compressed
+location = /api/link-preview {
+    internal;
+    proxy_pass http://127.0.0.1:3000/link-preview$is_args$args;
+    proxy_cache_key link-preview$link_preview_page;
+    proxy_read_timeout 3s;
+}
+```
+
+The endpoint answers within 2 seconds or fails, and Nginx then serves the last
+cached preview or keeps the generic tags, so the page itself never fails. Set
+`FO_PUBLIC_URL` to the site's origin, such as `https://observer.fedimint.org`,
+to add absolute `og:url` and `og:image` links; the server refuses to start if
+it is not an `http` or `https` origin.
 
 ## Tests
 

@@ -23,6 +23,7 @@ mod error;
 mod federation;
 mod guardian_api;
 mod http;
+mod link_preview;
 mod manifold;
 mod meta;
 pub mod module;
@@ -53,6 +54,9 @@ struct Args {
         default_value = "https://mempool.space/api"
     )]
     mempool_url: String,
+
+    #[arg(long, env = "FO_PUBLIC_URL")]
+    public_url: Option<String>,
     #[command(flatten)]
     runtime: runtime::RuntimeOptions,
 }
@@ -65,6 +69,7 @@ struct AppState {
     federation_observer: FederationObserver,
     http_metrics: Arc<http::HttpMetrics>,
     activity_cache: Arc<ActivityCache>,
+    public_origin: Option<Arc<str>>,
 }
 
 pub struct FedimintObserver;
@@ -96,6 +101,12 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let args = Args::parse();
     args.runtime.validate()?;
+    let public_origin = args
+        .public_url
+        .as_deref()
+        .map(link_preview::public_origin)
+        .transpose()?
+        .map(Arc::<str>::from);
 
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer())
@@ -133,6 +144,7 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
         .route("/live", get(|| async { "alive" }))
         .route("/ready", get(http::ready))
         .route("/metrics", get(http::metrics))
+        .route("/link-preview", get(link_preview::link_preview))
         .nest("/config", get_config_routes())
         .nest("/federations", get_federations_routes())
         .nest("/manifold", manifold::routes())
@@ -167,6 +179,7 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
             federation_observer,
             http_metrics,
             activity_cache: Default::default(),
+            public_origin,
         });
 
     let listener = tokio::net::TcpListener::bind(&args.bind)
