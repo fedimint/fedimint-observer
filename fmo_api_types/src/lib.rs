@@ -11,9 +11,11 @@ pub struct FedimintTotals {
     pub federations: u64,
     /// All listed federations, including offline and shut-down federations.
     pub observed_federations: Option<u64>,
-    /// Non-expired federations active by recent guardian health.
+    /// Federations not shut down (by expiry or 30 days of silence), active
+    /// by recent guardian health.
     pub active_federations: Option<u64>,
-    /// Non-expired federations offline by recent guardian health.
+    /// Federations not shut down (by expiry or 30 days of silence), offline
+    /// by recent guardian health.
     pub offline_federations: Option<u64>,
     pub tx_volume: Amount,
     pub tx_count: u64,
@@ -104,6 +106,12 @@ pub struct FederationSummary {
     pub nostr_votes: FederationRating,
     pub health: FederationHealth,
     pub expiry_timestamp: Option<u64>,
+    /// Set when no guardian has answered for 30 days and no announced expiry
+    /// has passed: when the silence began (the hour after the last answer, or
+    /// when polling began if none ever came), in Unix seconds. Such a
+    /// federation is listed as shut down until a guardian answers again.
+    #[serde(default)]
+    pub presumed_shut_down_since: Option<u64>,
     pub successor: Option<String>,
     pub successor_id: Option<FederationId>,
     #[serde(default)]

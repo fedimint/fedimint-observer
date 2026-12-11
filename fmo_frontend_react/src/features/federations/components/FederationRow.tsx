@@ -18,6 +18,7 @@ interface FederationRowProps {
   secondaryColumn: 'assets' | 'operational';
   health: FederationHealth;
   expiryTimestamp?: number | null;
+  presumedShutDownSince?: number | null;
 
   successorId?: string | null;
   successorName?: string | null;
@@ -44,6 +45,7 @@ export const FederationRow = memo(function FederationRow({
   secondaryColumn,
   health,
   expiryTimestamp,
+  presumedShutDownSince,
   successorId,
   successorName,
   activityData,
@@ -64,6 +66,7 @@ export const FederationRow = memo(function FederationRow({
   const badgeLevel = health === 'degraded' ? 'warning' : 'error';
   const healthMessage = showWarning ? HEALTH_MESSAGES[health] : '';
   const isShutDown = !!expiryTimestamp && expiryTimestamp * 1000 <= Date.now();
+  const presumedSince = isShutDown ? null : presumedShutDownSince ?? null;
   const sessionSpan = observedSessionSpan(firstSessionTimestamp, lastSessionTimestamp);
   const shutDown = secondaryColumn === 'operational';
 
@@ -83,7 +86,15 @@ export const FederationRow = memo(function FederationRow({
             {showWarning && <Badge level={badgeLevel} tooltip={healthMessage} showIcon />}
           </div>
           {/* Always on its own line under the name, never broken, so every row and screen width shows it the same way */}
-          {expiryTimestamp && successorId ? (
+          {presumedSince !== null ? (
+            <span
+              title={`No guardian has answered since ${formatUtcDateTime(presumedSince * 1000)}; listed as shut down after 30 days without an answer`}
+              className="mt-2 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-surface-3 px-2 py-0.5 text-xs font-medium leading-4 text-ink-2 ring-1 ring-inset ring-line-strong/60"
+            >
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-ink-3" />
+              Presumed shut down · Silent since {formatUtcDate(presumedSince * 1000)}
+            </span>
+          ) : expiryTimestamp && successorId ? (
             <span className="mt-2 flex items-center gap-1 min-w-0">
               <span
                 title={`${isShutDown ? 'Moved' : 'Migrating'} to ${successorName ?? 'a new federation'}; ${isShutDown ? 'shut down' : 'shuts down'} on ${formatUtcDateTime(expiryTimestamp * 1000)}`}

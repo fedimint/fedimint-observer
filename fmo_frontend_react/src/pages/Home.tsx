@@ -167,7 +167,7 @@ export function Home() {
       <CollapsibleFederations
         id="shut-down-federations"
         title="Shut-Down Public Federations"
-        description="Federations whose guardians announced an expiry date that has passed"
+        description="Federations whose announced expiry date has passed, or whose guardians have not answered the observer for 30 days"
         emptyText={search ? 'No shut-down public federations match your search' : 'No shut-down public federations'}
         federations={shutDown.federations}
         total={shutDown.total}

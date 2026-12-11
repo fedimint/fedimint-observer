@@ -1,5 +1,6 @@
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { ExpiryNotice } from '../features/federation/components/ExpiryNotice';
+import { PresumedShutDownNotice } from '../features/federation/components/PresumedShutDownNotice';
 import { FederationInfoPanel } from '../features/federation/components/FederationInfoPanel';
 import { useFederation } from '../features/federation/hooks/useFederation';
 import { InfrastructureHealth } from '../features/guardians/components/InfrastructureHealth';
@@ -29,7 +30,9 @@ export function FederationDetail() {
 
   return (
     <div>
-      {expiry && <ExpiryNotice federation={federation} expiry={expiry} successor={successor} />}
+      {federation.presumed_shut_down_since
+        ? <PresumedShutDownNotice since={federation.presumed_shut_down_since} />
+        : expiry && <ExpiryNotice federation={federation} expiry={expiry} successor={successor} />}
 
       <div className="space-y-4 sm:space-y-5">
         <InfrastructureHealth federationId={id} observability={observability} onSelectGuardian={selectGuardian} />

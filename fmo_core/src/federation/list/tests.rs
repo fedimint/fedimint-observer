@@ -8,8 +8,9 @@ use fmo_api_types::{
 
 use super::{
     active_assets, activity_scale, available_assets, config_outline, group_for, group_of,
-    matches_search, nostr_group_of, nostr_sort_key, rows_needing_session_ranges, sort_key,
-    ActiveAssets, FederationGroup, FederationSort, NostrGroup, SortDirection,
+    matches_search, nostr_group_of, nostr_sort_key, presumed_shut_down_since,
+    rows_needing_session_ranges, sort_key, ActiveAssets, FederationGroup, FederationSort,
+    NostrGroup, SortDirection, PRESUMED_SHUT_DOWN_AFTER,
 };
 use crate::pagination::keyset_page;
 
@@ -38,6 +39,7 @@ fn federation(
         },
         health,
         expiry_timestamp: expiry,
+        presumed_shut_down_since: None,
         successor: None,
         successor_id: None,
         successor_name: None,
@@ -156,11 +158,75 @@ fn group_for_matches_group_of() {
     for now in [99, 1_000] {
         for f in list() {
             assert_eq!(
-                group_for(f.expiry_timestamp, f.health, now),
+                group_for(
+                    f.expiry_timestamp,
+                    f.health,
+                    f.presumed_shut_down_since,
+                    now
+                ),
                 group_of(&f, now)
             );
         }
     }
+}
+
+#[test]
+fn a_federation_silent_for_thirty_days_is_presumed_shut_down() {
+    use FederationGroup::{Active, Offline, ShutDown};
+    use FederationHealth::{Degraded, Offline as Silent, Online};
+
+    let threshold = PRESUMED_SHUT_DOWN_AFTER.as_secs();
+    let since = 1_000;
+    let at = |elapsed: u64| since + elapsed;
+
+    assert_eq!(
+        presumed_shut_down_since(None, Silent, Some(since), at(threshold - 1)),
+        None
+    );
+    assert_eq!(
+        presumed_shut_down_since(None, Silent, Some(since), at(threshold)),
+        Some(since)
+    );
+    assert_eq!(
+        group_for(None, Silent, Some(since), at(threshold - 1)),
+        Offline
+    );
+    assert_eq!(
+        group_for(None, Silent, Some(since), at(threshold)),
+        ShutDown
+    );
+
+    assert_eq!(
+        presumed_shut_down_since(None, Online, Some(since), at(threshold)),
+        None
+    );
+    assert_eq!(
+        presumed_shut_down_since(None, Degraded, Some(since), at(threshold)),
+        None
+    );
+    assert_eq!(group_for(None, Online, Some(since), at(threshold)), Active);
+
+    assert_eq!(
+        presumed_shut_down_since(None, Silent, None, at(threshold)),
+        None
+    );
+    assert_eq!(group_for(None, Silent, None, at(threshold)), Offline);
+
+    let expired = Some(since);
+    assert_eq!(
+        presumed_shut_down_since(expired, Silent, Some(since), at(threshold)),
+        None
+    );
+    assert_eq!(
+        group_for(expired, Silent, Some(since), at(threshold)),
+        ShutDown
+    );
+
+    let future_expiry = Some(at(threshold) + 1);
+    assert_eq!(
+        presumed_shut_down_since(future_expiry, Silent, Some(since), at(threshold)),
+        Some(since)
+    );
 }
 
 #[test]
