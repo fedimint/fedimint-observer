@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  availabilityLevel,
   buildGuardianRows,
   connectivityIssues,
   connectivityMatrix,
@@ -141,7 +142,7 @@ const history = {
   ],
 };
 
-test('history slots fill unpolled buckets, merge groups, and sum guardian reachability', () => {
+test('history slots fill unpolled buckets, merge groups, sum guardian reachability, and grade availability', () => {
   const slots = guardianSlots(history, 1);
   assert.equal(slots.length, 6);
   assert.equal(slots[5].polledS, 0);
@@ -157,6 +158,9 @@ test('history slots fill unpolled buckets, merge groups, and sum guardian reacha
   assert.equal(series[3].answering, 1);
   assert.equal(series[5].answering, 1);
   assert.equal(series[5].polledGuardians, 1);
+
+  const levels = [null, 0, 0.1, 89.9, 90, 97.9, 98, 100].map(availabilityLevel);
+  assert.deepEqual(levels, ['none', 'down', 'major', 'major', 'minor', 'minor', 'ok', 'ok']);
 });
 
 test('offline periods need consecutive polled silence; unpolled time ends a run', () => {

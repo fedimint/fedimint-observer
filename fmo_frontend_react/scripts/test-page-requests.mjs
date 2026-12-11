@@ -160,9 +160,12 @@ test('query changes return to page 1 and stale loaded or failed responses are ig
   s = step(s, { type: 'query', key: 'q2' });
   assert.equal(shownPageNumber(s), 1);
   assert.deepEqual(requestedCursors(s), []);
-  s = step(s, fromOldQuery);
-  s = step(s, staleFailed);
-  assert.equal(s.data, 'q1 p1');
-  s = step(s, loaded(s, 'q2 p1'));
-  assert.equal(s.data, 'q2 p1');
+  assert.equal(step(s, fromOldQuery), s);
+  assert.equal(step(s, staleFailed), s);
+  s = step(s, loaded(s, 'q2 p1'), { type: 'next', cursor: 'c2' });
+  assert.deepEqual(s.pending, ['c2']);
+  assert.equal(step(s, staleFailed), s);
+  s = step(s, loaded(s, 'q2 p2'));
+  assert.equal(s.data, 'q2 p2');
+  assert.equal(shownPageNumber(s), 2);
 });

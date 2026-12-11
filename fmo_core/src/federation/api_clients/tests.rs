@@ -103,7 +103,8 @@ async fn selection_limit_bounds_federations_sharing_urls() -> anyhow::Result<()>
     .await?;
     let shared = peers(&["ws://shared/"]);
     clients.selected(federation(1), &shared, &shared)?;
-    clients.selected(federation(2), &shared, &shared)?;
+    clients.canonical(federation(2), &shared)?;
+    assert_eq!(clients.selections[&federation(2)].peers, shared);
 
     let rotated = peers(&["ws://rotated/"]);
     assert!(clients.selected(federation(3), &shared, &rotated).is_err());

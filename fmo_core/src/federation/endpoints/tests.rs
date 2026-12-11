@@ -192,7 +192,7 @@ fn forged_announcements_are_ignored_without_blocking_valid_peers() {
     let mut updated = GuardianEndpointsMap::new();
     let mut any_changed = false;
     for response in [
-        BTreeMap::from([(p0, forged_high)]),
+        BTreeMap::from([(p0, forged_high.clone())]),
         BTreeMap::from([
             (
                 p0,
@@ -213,6 +213,21 @@ fn forged_announcements_are_ignored_without_blocking_valid_peers() {
     assert!(any_changed);
     assert_eq!(updated.get(&p0).map(VerifiedRoute::url), Some(&url0_v2));
     assert_eq!(updated.get(&p1).map(VerifiedRoute::url), Some(&url1_v5));
+
+    let (after_forged, forged_changed) = verify_and_merge_announcements(
+        fed_id,
+        &config,
+        &updated,
+        &BTreeMap::from([(p0, forged_high)]),
+    );
+    assert!(!forged_changed);
+    let route = after_forged.get(&p0).unwrap();
+    assert_eq!(route.url(), &url0_v2);
+    assert_eq!(route.nonce(), 2);
+    assert_eq!(
+        latest_api_peers(&config, Some(&after_forged)).get(&p0),
+        Some(&url0_v2)
+    );
 }
 
 #[test]

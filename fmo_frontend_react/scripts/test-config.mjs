@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { instancesOf, kindsByInstance, parseConfig } from '../src/utils/config.ts';
+import { configSource, instancesOf, kindsByInstance, parseConfig } from '../src/utils/config.ts';
 
 test('parseConfig reads wallet v2 without v1 finality, keeps v1 in mixed federations, and handles missing wallets', () => {
   const v2Only = parseConfig({ modules: { 3: { kind: 'walletv2', network: 'signet' } } });
@@ -23,4 +23,11 @@ test('module instances are found by kind, from the summary outline or the config
   assert.deepEqual(instancesOf(kinds, 'lnv2'), [1, 4]);
   assert.deepEqual(instancesOf({ 2: 'walletv2' }, 'walletv2'), [2]);
   assert.deepEqual(instancesOf(kindsByInstance(undefined), 'lnv2'), []);
+});
+
+test('a failed stored config falls back to the invite only when there is one, and each Retry tries the stored one first', () => {
+  const shown = (storedAttempt) => configSource(storedAttempt === 'failed', 'fed1invite');
+  const storedAttempts = ['loading', 'failed', 'loading', 'failed', 'loading', 'loaded'];
+  assert.deepEqual(storedAttempts.map(shown), ['stored', 'invite', 'stored', 'invite', 'stored', 'stored']);
+  assert.equal(configSource(true, undefined), 'stored');
 });

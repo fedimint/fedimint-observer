@@ -221,6 +221,8 @@ fn short_replies_cannot_reset_another_sources_progress() {
     let first = cursors.window(source(0), full.clone());
     cursors.window(source(1), short);
     let second = cursors.window(source(0), full);
+    assert_eq!(first.announcements.len(), 64);
+    assert_eq!(second.announcements.len(), 64);
     let covered = first
         .announcements
         .keys()
