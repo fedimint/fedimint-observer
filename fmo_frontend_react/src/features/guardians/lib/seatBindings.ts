@@ -19,7 +19,7 @@ export function seatBindingsExplanation(report: ManifoldSeatBindingsReport | nul
   if (!report) return 'The observer could not check the Manifold Guardian assignments.';
   switch (report.status) {
     case 'verified':
-      return `Each assignment is signed by its Manifold Guardian and matches the federation's config. ${report.distinct_guardians} distinct Manifold Guardian ${report.distinct_guardians === 1 ? 'identity operates' : 'identities operate'} the federation's guardians. Trust credentials are checked separately.`;
+      return `Assignments are signed and match the federation's config: ${report.distinct_guardians} Manifold Guardian ${report.distinct_guardians === 1 ? 'identity runs' : 'identities run'} its guardians. Trust credentials are checked separately.`;
     case 'invalid':
       return `The published assignments failed verification. ${report.error ?? 'Observer could not verify the Manifold Guardian identities.'}`;
     case 'not_published':

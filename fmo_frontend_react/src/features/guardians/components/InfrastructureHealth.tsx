@@ -75,8 +75,8 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
             <Kpi
               label="Reachability vs threshold"
               value={<StatusPill tone={state.tone} size="md">{state.label}</StatusPill>}
-              detail={`Consensus needs ${res.threshold} of ${res.total} · ${resilienceDetail(res)}`}
-              help={`How many guardians answer the observer, against the ${res.threshold} of ${res.total} that consensus needs. It is the observer's view only: guardians the observer cannot reach may still reach each other, and guardians that answer it may still fail to make progress.`}
+              detail={`Needs ${res.threshold} of ${res.total} · ${resilienceDetail(res)}`}
+              help="Guardians answering the observer against the consensus threshold; spare is how many more can stop answering. The observer's view only, not proof the federation is up or down."
             />
             <Kpi
               label="Manifold Guardian assignments"
@@ -84,7 +84,7 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
                 ? <span className="tabular text-manifold-ink">{seatBindings.data.distinct_guardians}<span className="text-ink-3"> MG {seatBindings.data.distinct_guardians === 1 ? 'identity' : 'identities'}</span></span>
                 : <StatusPill tone={binding.tone} size="md">{binding.tone === 'warn' ? 'Failed' : 'None'}</StatusPill>}
               detail={seatBindings.data?.status === 'verified' ? `Verified for ${res.total} ${res.total === 1 ? 'guardian' : 'guardians'}` : binding.label}
-              help={`${seatBindingsExplanation(seatBindings.data)} One Manifold Guardian identity may operate several of the federation's guardians, and one operator may control several Manifold Guardian identities.`}
+              help={`${seatBindingsExplanation(seatBindings.data)} One identity can run several guardians, and one operator several identities.`}
             />
             <Kpi
               label="Last answer"

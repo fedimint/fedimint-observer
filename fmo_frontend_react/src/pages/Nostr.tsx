@@ -90,7 +90,7 @@ export function Nostr() {
             {online.total !== null && <span className="ml-2 text-sm font-normal text-ink-3">({online.total})</span>}
           </h1>
           <p className="mt-0.5 text-xs sm:text-sm font-normal text-ink-3">
-            Online federations in this Observer’s public directory with Nostr announcements
+            Listed on this Observer and announced on Nostr
           </p>
         </div>
         <GroupList
@@ -106,7 +106,7 @@ export function Nostr() {
       <CollapsibleGroup
         id="offline-nostr-federations"
         title="Offline Nostr federations"
-        description="Publicly listed Nostr federations where fewer guardians answered the Observer in the last 5 minutes than consensus needs"
+        description="Fewer guardians answered in the last 5 minutes than consensus needs"
         group={offline}
         onOpenChange={setOfflineOpen}
         label="Offline Nostr federation pages"
@@ -119,7 +119,7 @@ export function Nostr() {
       <CollapsibleGroup
         id="unobserved-nostr-federations"
         title="Unlisted Nostr federations"
-        description="Public announcements outside this Observer’s monitoring list. Names come from guardians when available."
+        description="Announced on Nostr but not monitored here. Names come from guardians when available."
         group={unobserved}
         onOpenChange={setUnobservedOpen}
         label="Unlisted Nostr federation pages"

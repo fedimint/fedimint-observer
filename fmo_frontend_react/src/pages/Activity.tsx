@@ -177,7 +177,7 @@ export function Activity() {
             <div className="ml-auto flex items-center gap-2">
               {data && <span className="text-xs text-ink-3" aria-live="polite">{data.federations} public {data.federations === 1 ? 'federation' : 'federations'} matched</span>}
               <InfoTip label="How activity is counted" align="end" icon="info">
-                Federation activity counts each recorded transaction once, under its primary module: Lightning, then wallet, then stability pool, then mint. Its volume is the sum of the transaction's inputs. User activity counts operations users start, such as deposits, withdrawals and Lightning contract fundings. Operations are not distinct users or payments: one person or one payment can account for several. Volume uses known amounts. Dates are in UTC.
+                Federation activity counts each transaction once, under its main module (Lightning, then wallet, stability pool, mint); volume is the sum of its inputs. User activity counts operations such as deposits, withdrawals and Lightning fundings; one person or payment can make several. Volume uses known amounts. Dates are UTC.
               </InfoTip>
             </div>
           </div>

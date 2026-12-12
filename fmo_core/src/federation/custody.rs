@@ -105,7 +105,7 @@ pub(crate) fn estimate(
             } else {
                 FederationHealth::Offline
             };
-            let group = list::group_for(source.expiry, health, end);
+            let group = list::group_for(source.expiry, health, None, end);
             let balance = match anchor.filter(|_| source.covered_days.contains(&day)) {
                 Some(now) => {
                     let msats = i128::from(now.msats) - later;

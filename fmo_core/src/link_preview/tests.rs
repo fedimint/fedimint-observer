@@ -54,6 +54,7 @@ fn summary(name: Option<&str>, health: FederationHealth, expiry: Option<u64>) ->
         },
         health,
         expiry_timestamp: expiry,
+        presumed_shut_down_since: None,
         successor: None,
         successor_id: None,
         successor_name: None,

@@ -802,7 +802,7 @@ async fn postgres_existing_advertisements_are_derived_after_migration() -> anyho
 async fn postgres_credential_evidence_is_reused() -> anyhow::Result<()> {
     let (mut client, driver, schema) = test_schema("reuse").await?;
     let ad = credentialed_advertisement();
-    sync(&mut client, &[&ad], unix_now(), Retention::DEFAULT).await?;
+    sync(&mut client, &[&ad], ad.created_at, Retention::DEFAULT).await?;
     let mut marked = evaluate_credential(&ad.payload);
     marked.schema = Some("marked".to_owned());
     client

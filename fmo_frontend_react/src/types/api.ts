@@ -161,6 +161,14 @@ export interface FederationSummary {
   invite: string;
   health: FederationHealth;
   expiry_timestamp: number | null;
+  /**
+   * Set while no guardian has answered for 30 days, the observer polled in at
+   * least 90% of those hours, and no announced expiry has passed: Unix seconds
+   * since the silence began, at most a year before those 30 days. The
+   * federation is listed as shut down until a guardian answers or a gap in the
+   * observer's own polling breaks the 90%.
+   */
+  presumed_shut_down_since?: number | null;
 
   successor: string | null;
 

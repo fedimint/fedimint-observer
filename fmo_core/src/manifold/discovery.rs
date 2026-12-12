@@ -641,7 +641,7 @@ pub fn assess_credential(
     } else if not_run.is_none() && sdk_accepts {
         (
             CredentialState::Verified,
-            "Verified as the Fedi app verifies it: a trusted issuer issued this badge to the key that authorized this advertiser, and had not revoked it at the last revocation check.".to_owned(),
+            "Verified the same way the Fedi app does.".to_owned(),
         )
     } else if !trusted {
         (

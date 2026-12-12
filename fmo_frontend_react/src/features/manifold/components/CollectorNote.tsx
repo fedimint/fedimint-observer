@@ -15,7 +15,7 @@ export function CollectorNote({ relays, children }: { relays: readonly string[];
               {i < relays.length - 2 ? ', ' : i === relays.length - 2 ? ' and ' : ''}
             </span>
           ))}
-          . Every advertisement shown passed its signature checks, but its contents are the publisher's own claims.
+          . Signatures are checked; contents are the publisher's own claims.
         </p>
         {children && <p className="opacity-90">{children}</p>}
       </div>

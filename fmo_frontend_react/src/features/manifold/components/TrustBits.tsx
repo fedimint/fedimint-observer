@@ -137,7 +137,7 @@ export function TrustEvidence({ credential }: { credential: TrustCredential }) {
           <dd className="min-w-0">{credential.holder_pubkey ? <KeyChip value={credential.holder_pubkey} label="credential holder key" /> : '—'}</dd>
           <dt className="text-ink-3">Trust level</dt>
           <dd className="text-ink tabular">
-            {credential.trust_level ?? '—'} <span className="text-ink-3">(at least {credential.required_trust_level} required)</span>
+            {credential.trust_level ?? '—'} <span className="text-ink-3">(minimum {credential.required_trust_level})</span>
           </dd>
           <dt className="text-ink-3">Schema</dt>
           <dd className="font-mono text-ink-2">{credential.schema ?? '—'}</dd>

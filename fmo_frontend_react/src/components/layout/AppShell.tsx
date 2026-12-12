@@ -102,14 +102,14 @@ function SidebarFooter({ theme, onToggleTheme, collapsed = false }: { theme: The
       <button
         type="button"
         onClick={onToggleTheme}
-        title={collapsed ? `${THEME_LABEL[theme]} theme` : undefined}
+        title={collapsed ? THEME_LABEL[theme] : undefined}
         className={`inline-flex h-8 items-center gap-2 rounded-lg text-xs text-ink-2 hover:bg-surface-2 hover:text-ink ${
           collapsed ? 'size-8 justify-center' : 'flex-1 px-2'
         }`}
         aria-label={`Theme: ${THEME_LABEL[theme]}. Switch theme`}
       >
         <Icon name={THEME_ICON[theme]} className="size-4" />
-        {!collapsed && `${THEME_LABEL[theme]} theme`}
+        {!collapsed && THEME_LABEL[theme]}
       </button>
       <a
         href="https://github.com/fedimint/fedimint-observer"
