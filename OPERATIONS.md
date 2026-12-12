@@ -433,6 +433,9 @@ location = /api/link-preview {
 
     proxy_cache link-previews;
     proxy_cache_key $proxy_host$link_preview_page;
+    # The API varies by origin and encoding, which would split the cache by the
+    # visitor's request headers
+    proxy_ignore_headers Vary;
     proxy_cache_valid 200 1m;
     proxy_cache_valid 500 502 503 504 10s;
     proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
