@@ -1137,7 +1137,15 @@ impl FederationObserver {
             let health =
                 crate::federation::guardians::guardian_health_summary(&transaction, only).await?;
             let metas = query_meta_observations(&transaction, only).await?;
-            let silent = silent_offline(&transaction, &federations, &health, &metas, now).await?;
+            let silent = silent_offline(
+                &transaction,
+                &federations,
+                &health,
+                &metas,
+                now,
+                list::SILENCE_LOOKBACK,
+            )
+            .await?;
             let assets =
                 covered_wallet_assets(&transaction, &federations, only, Some(&health)).await?;
             let snapshots = query_asset_snapshots(&transaction, only).await?;
@@ -2019,7 +2027,15 @@ impl FederationObserver {
         let federations = query_federations(&transaction, None).await?;
         let mut metas = query_meta_observations(&transaction, None).await?;
         let now = list::unix_now();
-        let silent = silent_offline(&transaction, &federations, health, &metas, now).await?;
+        let silent = silent_offline(
+            &transaction,
+            &federations,
+            health,
+            &metas,
+            now,
+            Duration::ZERO,
+        )
+        .await?;
         let mut active_federations = 0_u64;
         let mut offline_group_federations = 0_u64;
         for federation in &federations {
@@ -2931,6 +2947,7 @@ async fn silent_offline(
     health: &BTreeMap<FederationId, FederationHealth>,
     metas: &HashMap<FederationId, MetaFields>,
     now: u64,
+    lookback: Duration,
 ) -> anyhow::Result<HashMap<FederationId, list::Silence>> {
     let offline = federations
         .iter()
@@ -2945,7 +2962,7 @@ async fn silent_offline(
         })
         .map(|federation| federation.federation_id)
         .collect::<Vec<_>>();
-    crate::federation::guardians::silence(client, &offline, now).await
+    crate::federation::guardians::silence(client, &offline, now, lookback).await
 }
 
 pub(crate) fn federation_id_from_db(bytes: &[u8]) -> anyhow::Result<FederationId> {

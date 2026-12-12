@@ -106,10 +106,12 @@ pub struct FederationSummary {
     pub nostr_votes: FederationRating,
     pub health: FederationHealth,
     pub expiry_timestamp: Option<u64>,
-    /// Set when no guardian has answered for 30 days and no announced expiry
-    /// has passed: when the silence began (the hour after the last answer, or
-    /// when polling began if none ever came), in Unix seconds. Such a
-    /// federation is listed as shut down until a guardian answers again.
+    /// Set while no guardian has answered for 30 days, the observer polled in
+    /// at least 90% of those hours, and no announced expiry has passed: when
+    /// the silence began, in Unix seconds (the hour after the last answer, or
+    /// when polling began if none ever came, at most a year before those 30
+    /// days). The federation is listed as shut down until a guardian answers
+    /// or a gap in the observer's own polling breaks the 90%.
     #[serde(default)]
     pub presumed_shut_down_since: Option<u64>,
     pub successor: Option<String>,

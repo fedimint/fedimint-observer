@@ -60,9 +60,12 @@ pub(crate) struct FederationListQuery {
 /// Silence after which an offline federation is presumed shut down
 pub(crate) const PRESUMED_SHUT_DOWN_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// Polled hours that make a silence evidence, not a collector outage
+/// Hours polled in the last 30 days that make a silence evidence, not an outage
 pub(crate) const MIN_POLLED_SILENT_HOURS: u32 =
     (PRESUMED_SHUT_DOWN_AFTER.as_secs() / 3600 * 9 / 10) as u32;
+
+/// How far before those 30 days the start of a silence is looked up
+pub(crate) const SILENCE_LOOKBACK: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Silence {

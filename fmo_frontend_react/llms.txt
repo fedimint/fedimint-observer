@@ -59,8 +59,10 @@ Monitoring statistics cover only the public federations listed by the current Ob
   left the observer's polls unanswered for 30 days, polled in at least 90% of
   those hours (a gap in the observer's own polling is not silence); those carry
   `presumed_shut_down_since` (Unix seconds since the silence began: the hour
-  after the last answer, or when polling began if none ever came) and leave
-  `shut_down` as soon as any guardian answers, even below quorum.
+  after the last answer, or when polling began if none ever came, at most a year
+  before those 30 days). They leave `shut_down` for `offline` as soon as any
+  guardian answers, even below quorum, or when a gap in the observer's own
+  polling takes the last 30 days below 90%.
 - `GET /federations/totals` returns `observed_federations` for the full public
   list, `active_federations` and `offline_federations` for public federations
   that are not shut down (by expiry or 30 days of unanswered polls), from the same

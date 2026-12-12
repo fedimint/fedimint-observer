@@ -435,19 +435,21 @@ const GUARDIANS: &str = "WITH RECURSIVE guardians AS (
                      WHERE g.guardian_id IS NOT NULL
                  )";
 
-/// Federations polled for 30 days without an answer, and since when
+/// Federations unanswered for 30 days; `lookback` bounds the search for `since`
 pub(crate) async fn silence(
     client: &impl deadpool_postgres::GenericClient,
     federations: &[FederationId],
     now: u64,
+    lookback: Duration,
 ) -> anyhow::Result<HashMap<FederationId, Silence>> {
     if federations.is_empty() {
         return Ok(HashMap::new());
     }
-    let window_end = DateTime::from_timestamp(i64::try_from(now - now % 3600)?, 0)
+    let current_hour = DateTime::from_timestamp(i64::try_from(now - now % 3600)?, 0)
         .context("Silence window out of range")?
         .naive_utc();
-    let window_start = window_end - TimeDelta::from_std(PRESUMED_SHUT_DOWN_AFTER)?;
+    let window_start = current_hour - TimeDelta::from_std(PRESUMED_SHUT_DOWN_AFTER)?;
+    let search_start = window_start - TimeDelta::from_std(lookback)?;
     let ids = federations
         .iter()
         .map(|id| id.consensus_encode_to_vec())
@@ -457,18 +459,19 @@ pub(crate) async fn silence(
         .query(
             &format!(
                 "{GUARDIANS}
-                 SELECT g.federation_id, COUNT(DISTINCT recent.hour)
+                 SELECT g.federation_id,
+                        COUNT(DISTINCT recent.hour) FILTER (WHERE recent.hour < $3)
                  FROM guardians g
                  JOIN LATERAL (
                      SELECT hh.hour, hh.online_samples FROM guardian_health_hourly hh
                      WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
-                       AND hh.hour >= $2 AND hh.hour < $3
+                       AND hh.hour >= $2
                  ) recent ON true
                  WHERE g.guardian_id IS NOT NULL
                  GROUP BY g.federation_id
                  HAVING NOT bool_or(recent.online_samples > 0)"
             ),
-            &[&ids, &window_start, &window_end],
+            &[&ids, &window_start, &current_hour],
         )
         .await?
     {
@@ -488,12 +491,12 @@ pub(crate) async fn silence(
                 "{GUARDIANS}
                  SELECT g.federation_id,
                         extract(epoch FROM COALESCE(MAX(answered.hour) + INTERVAL '1 hour',
-                                                    MIN(first.hour)))::bigint
+                                                    GREATEST(MIN(first.hour), $3)))::bigint
                  FROM guardians g
                  LEFT JOIN LATERAL (
                      SELECT hh.hour FROM guardian_health_hourly hh
                      WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
-                       AND hh.online_samples > 0 AND hh.hour < $2
+                       AND hh.online_samples > 0 AND hh.hour < $2 AND hh.hour >= $3
                      ORDER BY hh.hour DESC
                      LIMIT 1
                  ) answered ON true
@@ -506,7 +509,7 @@ pub(crate) async fn silence(
                  WHERE g.guardian_id IS NOT NULL
                  GROUP BY g.federation_id"
             ),
-            &[&candidates, &window_start],
+            &[&candidates, &window_start, &search_start],
         )
         .await?
     {

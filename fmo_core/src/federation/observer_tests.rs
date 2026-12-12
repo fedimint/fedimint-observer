@@ -1098,29 +1098,79 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
         .find(|summary| summary.id == alpha_id)
         .expect("the list has every federation");
     assert_eq!(alpha_listed.presumed_shut_down_since, None);
+
+    let connection = observer.connection().await?;
+    connection
+        .execute(
+            "WITH polls AS (
+                 INSERT INTO guardian_health
+                 SELECT $1::bytea, now() AT TIME ZONE 'UTC', guardian_id,
+                        CASE WHEN guardian_id = 1 THEN '{\"federation\": {\"session_count\": 5}}'::jsonb END
+                 FROM generate_series(0, 3) AS guardian_id
+                 RETURNING federation_id, guardian_id, time, status
+             )
+             INSERT INTO guardian_health_hourly
+             SELECT federation_id, guardian_id, date_trunc('hour', time), (status IS NOT NULL)::int FROM polls",
+            &[&bravo_key],
+        )
+        .await?;
+    drop(connection);
+    let listed = observer.list_federation_summaries().await?;
+    let bravo_listed = listed
+        .iter()
+        .find(|summary| summary.id == bravo_id)
+        .expect("the list has every federation");
+    assert_eq!(bravo_listed.health, FederationHealth::Offline);
+    assert_eq!(bravo_listed.presumed_shut_down_since, None);
+    assert_eq!(
+        crate::federation::list::group_of(bravo_listed, crate::federation::list::unix_now()),
+        crate::federation::list::FederationGroup::Offline,
+        "one reply of four guardians moves it to offline at once, not to active"
+    );
     Ok(())
+}
+
+const HOURLY_HEALTH_TABLE: &str = "CREATE TEMP TABLE guardian_health_hourly(
+     federation_id BYTEA NOT NULL, guardian_id INTEGER NOT NULL, hour TIMESTAMP NOT NULL,
+     online_samples INTEGER NOT NULL, PRIMARY KEY (federation_id, guardian_id, hour))";
+
+fn utc_time(time: &str) -> anyhow::Result<chrono::NaiveDateTime> {
+    Ok(chrono::NaiveDateTime::parse_from_str(
+        time,
+        "%Y-%m-%d %H:%M",
+    )?)
+}
+
+fn utc_seconds(time: &str) -> anyhow::Result<u64> {
+    Ok(u64::try_from(utc_time(time)?.and_utc().timestamp())?)
 }
 
 #[tokio::test]
 #[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
 async fn postgres_silence_needs_a_month_of_unanswered_polls() -> anyhow::Result<()> {
+    use std::collections::HashMap;
+
     use fmo_api_types::FederationHealth;
 
     use crate::federation::guardians::silence;
-    use crate::federation::list::{group_for, presumed_shut_down_since, FederationGroup, Silence};
+    use crate::federation::list::{presumed_shut_down_since, Silence, SILENCE_LOOKBACK};
 
     let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
-    tx.batch_execute(
-        "CREATE TEMP TABLE guardian_health_hourly(
-             federation_id BYTEA NOT NULL, guardian_id INTEGER NOT NULL, hour TIMESTAMP NOT NULL,
-             online_samples INTEGER NOT NULL, PRIMARY KEY (federation_id, guardian_id, hour))",
-    )
-    .await?;
+    tx.batch_execute(HOURLY_HEALTH_TABLE).await?;
     let id = |n: u8| format!("{n:064x}").parse::<FederationId>();
-    let [answered, never, unpolled, watched, replied, mute] =
-        [id(1)?, id(2)?, id(3)?, id(4)?, id(5)?, id(6)?];
+    let everyone = [
+        id(1)?,
+        id(2)?,
+        id(3)?,
+        id(4)?,
+        id(5)?,
+        id(6)?,
+        id(7)?,
+        id(8)?,
+    ];
+    let [answered, never, _unpolled, watched, replied, mute, ancient, recent] = everyone;
     tx.execute(
         "INSERT INTO guardian_health_hourly VALUES
              ($1, 0, '2026-10-01 08:00', 1), ($1, 0, '2026-10-02 08:00', 0),
@@ -1128,12 +1178,13 @@ async fn postgres_silence_needs_a_month_of_unanswered_polls() -> anyhow::Result<
              ($1, 1, '2026-10-04 09:00', 0), ($1, 2, '2026-09-29 08:00', 0),
              ($2, 0, '2026-10-08 09:00', 0), ($2, 1, '2026-10-07 10:00', 0),
              ($2, 1, '2026-11-07 10:00', 0), ($3, 0, '2026-09-01 12:00', 1),
-             ($4, 1, '2026-09-20 00:00', 0)",
+             ($4, 1, '2026-09-20 00:00', 0), ($5, 0, '2024-05-10 08:00', 1)",
         &[
             &answered.consensus_encode_to_vec(),
             &never.consensus_encode_to_vec(),
             &watched.consensus_encode_to_vec(),
             &mute.consensus_encode_to_vec(),
+            &ancient.consensus_encode_to_vec(),
         ],
     )
     .await?;
@@ -1144,62 +1195,153 @@ async fn postgres_silence_needs_a_month_of_unanswered_polls() -> anyhow::Result<
          FROM UNNEST($1::bytea[]) AS federation_id,
               generate_series(0, 1) AS guardian_id,
               generate_series(TIMESTAMP '2026-10-09 00:00', TIMESTAMP '2026-11-07 23:00',
-                              INTERVAL '1 hour') AS hour",
+                              INTERVAL '1 hour') AS hour
+         WHERE federation_id <> $3 OR hour >= '2026-10-11 00:00'",
         &[
             &vec![
                 watched.consensus_encode_to_vec(),
                 replied.consensus_encode_to_vec(),
                 mute.consensus_encode_to_vec(),
+                ancient.consensus_encode_to_vec(),
+                recent.consensus_encode_to_vec(),
             ],
             &replied.consensus_encode_to_vec(),
+            &recent.consensus_encode_to_vec(),
         ],
     )
     .await?;
-    let at = |time: &str| -> anyhow::Result<u64> {
-        Ok(u64::try_from(
-            chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%d %H:%M")?
-                .and_utc()
-                .timestamp(),
-        )?)
-    };
-    let now = at("2026-11-08 00:30")?;
+    let now = utc_seconds("2026-11-08 00:30")?;
     let silent = |since: &str, polled_hours: u32| -> anyhow::Result<Silence> {
         Ok(Silence {
-            since: at(since)?,
+            since: utc_seconds(since)?,
             polled_hours,
         })
     };
-    let found = silence(
-        &tx,
-        &[answered, never, unpolled, watched, replied, mute],
-        now,
+    let dated = silence(&tx, &everyone, now, SILENCE_LOOKBACK).await?;
+    assert_eq!(
+        dated,
+        HashMap::from([
+            (watched, silent("2026-09-01 13:00", 720)?),
+            (mute, silent("2026-09-20 00:00", 720)?),
+            (ancient, silent("2025-10-09 00:00", 720)?),
+            (recent, silent("2026-10-11 00:00", 672)?),
+        ])
+    );
+    let undated = silence(&tx, &everyone, now, Duration::ZERO).await?;
+    assert_eq!(
+        undated,
+        HashMap::from([
+            (watched, silent("2026-10-09 00:00", 720)?),
+            (mute, silent("2026-10-09 00:00", 720)?),
+            (ancient, silent("2026-10-09 00:00", 720)?),
+            (recent, silent("2026-10-11 00:00", 672)?),
+        ])
+    );
+    for silences in [dated, undated] {
+        let presumed = everyone
+            .into_iter()
+            .filter(|federation| {
+                let silence = silences.get(federation).copied();
+                presumed_shut_down_since(None, FederationHealth::Offline, silence, now).is_some()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(presumed, [watched, mute, ancient]);
+    }
+    assert!(silence(&tx, &[], now, SILENCE_LOOKBACK).await?.is_empty());
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+async fn postgres_a_presumed_shut_down_ends_with_one_reply_or_a_polling_gap() -> anyhow::Result<()>
+{
+    use fmo_api_types::FederationHealth;
+
+    use crate::federation::guardians::silence;
+    use crate::federation::list::{
+        group_for, presumed_shut_down_since, FederationGroup, SILENCE_LOOKBACK,
+    };
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let mut connection = pool.get().await?;
+    let tx = connection.transaction().await?;
+    tx.batch_execute(HOURLY_HEALTH_TABLE).await?;
+    let federation = format!("{:064x}", 1).parse::<FederationId>()?;
+    let key = federation.consensus_encode_to_vec();
+    let failed_polls = "INSERT INTO guardian_health_hourly
+         SELECT $1::bytea, guardian_id, hour, 0
+         FROM generate_series(0, 3) AS guardian_id,
+              generate_series($2::timestamp, $3::timestamp, INTERVAL '1 hour') AS hour";
+    let group_at = |time: &'static str| {
+        let tx = &tx;
+        async move {
+            let now = utc_seconds(time)?;
+            let silent = silence(tx, &[federation], now, SILENCE_LOOKBACK).await?;
+            let presumed = presumed_shut_down_since(
+                None,
+                FederationHealth::Offline,
+                silent.get(&federation).copied(),
+                now,
+            );
+            anyhow::Ok(group_for(None, FederationHealth::Offline, presumed, now))
+        }
+    };
+
+    tx.execute(
+        failed_polls,
+        &[
+            &key,
+            &utc_time("2026-10-09 00:00")?,
+            &utc_time("2026-11-07 23:00")?,
+        ],
     )
     .await?;
     assert_eq!(
-        found,
-        std::collections::HashMap::from([
-            (watched, silent("2026-09-01 13:00", 720)?),
-            (mute, silent("2026-09-20 00:00", 720)?),
-        ])
+        group_at("2026-11-08 00:30").await?,
+        FederationGroup::ShutDown
     );
-    let presumed = |federation: FederationId| {
-        presumed_shut_down_since(
-            None,
-            FederationHealth::Offline,
-            found.get(&federation).copied(),
-            now,
-        )
-    };
-    assert_eq!(presumed(watched), Some(at("2026-09-01 13:00")?));
-    assert_eq!(presumed(mute), Some(at("2026-09-20 00:00")?));
-    assert_eq!(presumed(answered), None);
-    assert_eq!(presumed(never), None);
-    assert_eq!(presumed(replied), None);
+
     assert_eq!(
-        group_for(None, FederationHealth::Offline, presumed(replied), now),
+        group_at("2026-11-11 00:30").await?,
+        FederationGroup::ShutDown,
+        "three days without polls leave 90% of the month polled"
+    );
+    assert_eq!(
+        group_at("2026-11-11 01:30").await?,
+        FederationGroup::Offline,
+        "a longer polling gap ends it although nobody replied"
+    );
+
+    tx.execute(
+        failed_polls,
+        &[
+            &key,
+            &utc_time("2026-11-12 00:00")?,
+            &utc_time("2026-12-08 23:00")?,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        group_at("2026-12-08 23:30").await?,
         FederationGroup::Offline
     );
-    assert!(silence(&tx, &[], now).await?.is_empty());
+    assert_eq!(
+        group_at("2026-12-09 00:30").await?,
+        FederationGroup::ShutDown,
+        "27 days of unanswered polls after the gap presume it again"
+    );
+
+    tx.execute(
+        "INSERT INTO guardian_health_hourly VALUES ($1, 2, $2, 1)",
+        &[&key, &utc_time("2026-12-09 00:00")?],
+    )
+    .await?;
+    assert_eq!(
+        group_at("2026-12-09 00:30").await?,
+        FederationGroup::Offline,
+        "one reply ends it within the same hour, below the quorum that makes it active"
+    );
     tx.rollback().await?;
     Ok(())
 }
