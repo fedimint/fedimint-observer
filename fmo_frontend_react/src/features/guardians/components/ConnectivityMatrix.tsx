@@ -1,4 +1,3 @@
-import { Icon } from '../../../components/ui/Icon';
 import { EmptyState } from '../../../components/ui/States';
 import type { ConnectivityMatrix as Matrix, PeerCell } from '../lib/guardianModel';
 
@@ -23,7 +22,7 @@ export function ConnectivityMatrix({ matrix }: { matrix: Matrix }) {
     <div>
       <div className="overflow-x-auto scrollbar-thin">
         <table className="text-xs">
-          <caption className="sr-only">Peer connectivity as each answering guardian reports it. Rows are the reporting guardians, columns the peers.</caption>
+          <caption className="sr-only">Rows are the reporting guardians, columns their peers.</caption>
           <thead>
             <tr>
               <th scope="col" className="px-2 py-1.5 text-left font-medium text-ink-3">Reporter ↓ / Peer →</th>
@@ -60,10 +59,6 @@ export function ConnectivityMatrix({ matrix }: { matrix: Matrix }) {
           </li>
         ))}
       </ul>
-      <p className="mt-2 flex items-start gap-1.5 text-xs text-ink-3">
-        <Icon name="info" className="mt-px size-3" />
-        Reported by the guardians themselves. The observer cannot see the P2P network, only what each guardian says about it.
-      </p>
     </div>
   );
 }

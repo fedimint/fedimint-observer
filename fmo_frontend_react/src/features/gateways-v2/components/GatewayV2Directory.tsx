@@ -64,10 +64,10 @@ export function GatewayV2Directory({ id, instance, timeWindow }: GatewayV2Direct
     <>
       {error && <p role="alert" className="mb-4 rounded-lg bg-warn-soft p-4 text-sm text-warn-ink">{error}. <button type="button" className="underline" onClick={pages.restart}>Try again</button></p>}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Registered gateways" value={totals ? totals.registered.toLocaleString() : '—'} detail={registry?.next_after || pages.onLaterPage ? 'Across all pages; use the arrows for more' : 'Registered with the federation'} />
+        <StatTile label="Registered gateways" value={totals ? totals.registered.toLocaleString() : '—'} detail={registry?.next_after || pages.onLaterPage ? 'Across all pages' : 'With this federation'} />
         <StatTile label="Online now" value={totals ? totals.online.toLocaleString() : '—'} detail={totals ? `${totals.degraded} degraded · ${totals.offline} offline · ${totals.unknown} unknown` : '—'} />
-        <StatTile label={`${timeWindow.toUpperCase()} probe success`} value={samples ? `${(successful / samples * 100).toFixed(1)}%` : '—'} detail={samples ? `${samples.toLocaleString()} recorded checks` : 'History starts with the first probe'} />
-        <StatTile label="Median response" value={medianLatency === null ? '—' : `${medianLatency.toLocaleString()} ms`} detail="Latest successful API checks" />
+        <StatTile label={`${timeWindow.toUpperCase()} probe success`} value={samples ? `${(successful / samples * 100).toFixed(1)}%` : '—'} detail={samples ? `${samples.toLocaleString()} checks` : 'History starts with the first probe'} />
+        <StatTile label="Median response" value={medianLatency === null ? '—' : `${medianLatency.toLocaleString()} ms`} detail="Latest successful checks" />
       </div>
       {registry && !registry.activity_caught_up && <p role="status" className={`mb-3 text-xs ${muted}`}>Historical contract activity is being indexed. Totals may increase as the backfill catches up.</p>}
       <GatewayV2AvailabilityTrend trend={registry?.availability_trend ?? []} timeWindow={timeWindow} />
@@ -84,7 +84,7 @@ export function GatewayV2Directory({ id, instance, timeWindow }: GatewayV2Direct
           <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
             <div>
               <h2 className="text-base font-medium text-ink">Gateway directory</h2>
-              <p className={`mt-1 text-xs ${muted}`}>{visible.length} of {gateways.length} gateways on this page · {timeWindow.toUpperCase()} observed history · Search, sort and filters apply to this page; the counts on the filters cover all pages · Select a gateway for its keys, fees and activity</p>
+              <p className={`mt-1 text-xs ${muted}`}>{visible.length} of {gateways.length} {gateways.length === 1 ? 'gateway' : 'gateways'} · {timeWindow.toUpperCase()} history{(pages.hasNext || pages.onLaterPage) && ' · Search, sort and filters cover this page only'} · Select one for keys, fees and activity</p>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
               <SearchInput value={search} onChange={setSearch} label="Search gateways" placeholder="Search this page" className="sm:w-56" />
@@ -116,7 +116,7 @@ export function GatewayV2Directory({ id, instance, timeWindow }: GatewayV2Direct
           </div>
         )}
       </section>
-      <p className={`mt-3 text-xs ${muted}`}>Online means the gateway answered a routing-info check and supports this federation. Contract counts describe public federation activity, not payment routing capacity.</p>
+      <p className={`mt-3 text-xs ${muted}`}>Online: answered a routing-info check and supports this federation. Contract counts show federation activity, not routing capacity.</p>
       {selected && <GatewayV2Detail gateway={selected} timeWindow={timeWindow} onClose={() => selectGateway(null)} />}
       {pages.onLaterPage && <button type="button" onClick={pages.restart} className="mt-2 text-sm text-accent-ink">Back to page 1 and resume refresh</button>}
     </>

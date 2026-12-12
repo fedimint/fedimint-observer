@@ -113,12 +113,11 @@ export function Home() {
         >
           <span className="font-semibold">Valid federation invite: </span>
           Federation <code className="font-mono">{unobservedFederationId.slice(0, 8)}…{unobservedFederationId.slice(-8)}</code> is outside this Observer’s public directory.
-          You can{' '}
-          <Link
+          {' '}<Link
             to="/nostr"
             className="underline font-medium hover:text-accent-ink"
           >
-            inspect active federations on the Nostr tab
+            Inspect it on the Nostr page
           </Link>
           .
         </div>
@@ -167,7 +166,7 @@ export function Home() {
       <CollapsibleFederations
         id="shut-down-federations"
         title="Shut-Down Public Federations"
-        description="Federations whose guardians announced an expiry date that has passed"
+        description="Federations whose announced expiry date has passed, or whose guardians have not answered the observer for 30 days"
         emptyText={search ? 'No shut-down public federations match your search' : 'No shut-down public federations'}
         federations={shutDown.federations}
         total={shutDown.total}

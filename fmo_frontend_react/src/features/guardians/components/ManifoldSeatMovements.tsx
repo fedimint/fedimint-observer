@@ -24,7 +24,7 @@ export function ManifoldSeatMovements({ federationId }: { federationId: string }
       <CardHeader
         id="seat-movements-title"
         title="Manifold Guardian changes"
-        description="From verified assignments in the federation's consensus metadata"
+        description="History of the verified assignments"
       />
       {pages.error && (
         <ErrorState
