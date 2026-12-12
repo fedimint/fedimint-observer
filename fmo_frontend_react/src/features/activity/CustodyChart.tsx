@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import type { LineSeriesOption } from 'echarts/charts';
 import type { EChartsInstance } from 'echarts-for-react/lib/types';
@@ -11,7 +11,7 @@ import type { CustodySnapshot } from '../../types/api';
 import { errorMessage } from '../../utils/errors';
 import { formatBitcoinAmount, MSATS_PER_BTC } from '../../utils/format';
 import { axisStyle, chartTheme, tooltipStyle } from '../reliability/lib/chartTheme';
-import { activityPeriods, CUSTODY_HISTORY_ID } from './view';
+import { activityPeriods, CUSTODY_HISTORY_ID, custodyDayText } from './view';
 
 const axisNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 
@@ -111,45 +111,48 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
   const { isDark } = useTheme();
   const { periods, daily, option } = useMemo(() => custodyChart(snapshots, isDark), [snapshots, isDark]);
   const chart = useRef<EChartsInstance | null>(null);
-  const [active, setActive] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const dayId = useId();
   const last = periods.length - 1;
+  const day = Math.min(picked ?? last, last);
+  const readout = custodyDayText(periods[day].key, daily[day]);
 
-  useEffect(() => {
+  // Marks the day on the chart without its tooltip, which would repeat the readout
+  const markDay = (index: number) => {
     const instance = chart.current;
     if (!instance) return;
-    if (active === null) instance.dispatchAction({ type: 'hideTip' });
-    else instance.dispatchAction({ type: 'showTip', x: instance.convertToPixel({ xAxisIndex: 0 }, active), y: instance.getHeight() / 2 });
-  }, [active]);
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    const current = active ?? last;
-    const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: last }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    setActive(Math.min(Math.max(next, 0), last));
+    const x = instance.convertToPixel({ xAxisIndex: 0 }, index);
+    instance.dispatchAction({ type: 'hideTip' });
+    instance.dispatchAction({ type: 'updateAxisPointer', x, y: instance.getHeight() / 2, tooltipOption: { showContent: false } });
   };
 
   return (
     <>
-      <div
-        role="group"
-        tabIndex={0}
-        aria-label="Daily reported BTC subtotals. Use the arrow keys to read each day."
-        onKeyDown={onKeyDown}
-        onFocus={() => setActive((value) => value ?? last)}
-        onBlur={() => setActive(null)}
-        className="rounded-lg outline-offset-4"
-      >
-        <Chart
-          label="Daily reported BTC subtotals for active public federations"
-          option={option}
-          height={220}
-          onChartReady={(instance) => { chart.current = instance; }}
+      <Chart
+        label="Daily reported BTC subtotals for active public federations"
+        option={option}
+        height={220}
+        onChartReady={(instance) => { chart.current = instance; }}
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
+        <label htmlFor={dayId} className="font-medium">Day</label>
+        <input
+          id={dayId}
+          type="range"
+          min={0}
+          max={last}
+          step={1}
+          value={day}
+          aria-valuetext={readout.replaceAll(' · ', ', ')}
+          onChange={({ target }) => {
+            setPicked(target.valueAsNumber);
+            markDay(target.valueAsNumber);
+          }}
+          onFocus={() => markDay(day)}
+          className="h-7 min-w-0 flex-1 cursor-pointer rounded-md accent-accent"
         />
+        <p className="tabular w-full md:w-104">{readout}</p>
       </div>
-      <p aria-live="polite" className="sr-only">
-        {active === null ? '' : pointText(periods[active]?.label ?? '', daily[active]).replaceAll('\n', ', ')}
-      </p>
       <ul aria-label="Point types" className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-xs text-ink-2">
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Measured</li>
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
