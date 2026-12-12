@@ -403,32 +403,76 @@ transactions on the home page, and a federation's status, guardians, reported
 BTC and transactions on its pages. Other pages, and any proxy without SSI,
 keep the generic tags.
 
-Give the include its own location inside `/api/`, so its cache is keyed by
-upstream and page path rather than by each query string, and a slow API holds
-the page for at most 3 seconds. The upstream in the key keeps instances that
-share a cache zone, such as staging and production, apart:
+The include needs its own location with its own cache, next to `/api/` in the
+same server. The block is complete, so it doesn't rely on settings from other
+locations. Instances can share the zone, such as staging and production,
+because the key includes the upstream:
 
 ```nginx
 # http context
-map $arg_path $link_preview_page {
-    ~^(?<page>[^?]*) $page;
+proxy_cache_path /var/cache/nginx-link-previews keys_zone=link-previews:1m
+                 inactive=10m max_size=50m;
+
+# The page a preview belongs to, for both the request and the cache key:
+# without query strings and subpages, and empty for pages without a preview
+map $request_uri $link_preview_page {
+    "~^/(?:[?#]|$)" /;
+    "~^(?<federation_page>/federations/[0-9a-f]{64})(?:[/?#]|$)" $federation_page;
 }
 
-# inside location /api/, which must send Accept-Encoding "" upstream:
-# SSI includes the response as it arrives, so it can't be compressed
+# server context
 location = /api/link-preview {
     internal;
-    proxy_pass http://127.0.0.1:3000/link-preview$is_args$args;
-    proxy_cache_key $proxy_host/link-preview$link_preview_page;
+    if ($link_preview_page = "") { return 204; }
+
+    proxy_pass http://127.0.0.1:3000/link-preview?path=$link_preview_page;
+    # SSI includes the response as it arrives, so it can't be compressed
+    proxy_set_header Accept-Encoding "";
+    proxy_connect_timeout 1s;
     proxy_read_timeout 3s;
+
+    proxy_cache link-previews;
+    proxy_cache_key $proxy_host$link_preview_page;
+    proxy_cache_valid 200 1m;
+    proxy_cache_valid 500 502 503 504 10s;
+    proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+    proxy_cache_background_update on;
+    proxy_cache_lock on;
+    proxy_cache_lock_timeout 3s;
+
+    # SSI would put an error's body in the page: answer with nothing instead,
+    # which keeps the generic tags
+    proxy_intercept_errors on;
+    error_page 400 404 500 502 503 504 = @no_link_preview;
+}
+location @no_link_preview {
+    return 204;
 }
 ```
 
-The endpoint answers within 2 seconds or fails, and Nginx then serves the last
-cached preview or keeps the generic tags, so the page itself never fails. Set
-`FO_PUBLIC_URL` to the site's origin, such as `https://observer.fedimint.org`,
-to add absolute `og:url` and `og:image` links; the server refuses to start if
-it is not an `http` or `https` origin.
+Page loads rarely wait for the API:
+
+- A cached preview is served at once. After a minute it is refreshed in the
+  background, so visitors don't wait for that either.
+- Only the first load of a page that nobody opened for 10 minutes (`inactive`)
+  waits. Others arriving meanwhile wait for that one request instead of
+  sending their own.
+- While lookups fail, Nginx serves the last cached preview, or the generic
+  tags if there is none. It remembers a failure for 10 seconds, so an
+  uncached page doesn't retry on every load.
+
+The endpoint bounds the wait: it answers within 2 seconds, or fails with `503`
+and no body. `proxy_read_timeout` is not a total deadline. It only limits the
+time between two reads, so it covers an API that stops answering, not one that
+sends its response slowly.
+
+Set `FO_PUBLIC_URL` to the site's origin, such as
+`https://observer.fedimint.org`, to add absolute `og:url` and `og:image` links;
+the server refuses to start if it is not an `http` or `https` origin.
+
+After a change, check the raw HTML with `curl -s <page URL> | grep og:`: once
+with the API up, and once with the API stopped or answering `503`. Neither may
+show error text.
 
 ## Tests
 

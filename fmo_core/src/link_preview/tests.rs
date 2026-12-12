@@ -1,5 +1,6 @@
 use std::str::FromStr;
 
+use axum::body::to_bytes;
 use fedimint_core::config::FederationId;
 use fedimint_core::encoding::Encodable;
 use fedimint_core::Amount;
@@ -102,8 +103,49 @@ fn other_paths_keep_the_generic_preview() {
     ] {
         assert_eq!(page(path), None, "{path}");
     }
-    let long = format!("/federations/{ID}/{}", "a".repeat(MAX_PATH_BYTES));
-    assert_eq!(page(&long), None);
+}
+
+#[test]
+fn a_long_query_or_subpage_keeps_the_page_identity() {
+    let long = "a".repeat(5_000);
+    assert_eq!(page(&format!("/?utm={long}")), Some(Page::Home));
+    for path in [
+        format!("/federations/{ID}?utm={long}"),
+        format!("/federations/{ID}/{long}"),
+    ] {
+        assert_eq!(page(&path), Some(Page::Federation(federation_id())));
+    }
+}
+
+async fn status_and_body(response: Response) -> (StatusCode, String) {
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a complete body");
+    (
+        status,
+        String::from_utf8(body.to_vec()).expect("UTF-8 tags"),
+    )
+}
+
+#[tokio::test]
+async fn a_failed_lookup_answers_503_without_a_body() {
+    let failed = respond(Page::Home, Err(anyhow::anyhow!("connection refused")), None);
+    assert_eq!(
+        status_and_body(failed).await,
+        (StatusCode::SERVICE_UNAVAILABLE, String::new())
+    );
+
+    let unobserved = respond(Page::Federation(federation_id()), Ok(None), None);
+    assert_eq!(
+        status_and_body(unobserved).await,
+        (StatusCode::OK, String::new())
+    );
+
+    let home = home_preview(&totals(None));
+    let tags = render(&home, None);
+    let found = respond(Page::Home, Ok(Some(home)), None);
+    assert_eq!(status_and_body(found).await, (StatusCode::OK, tags));
 }
 
 #[test]
@@ -200,6 +242,20 @@ fn a_federation_preview_gives_status_size_funds_and_activity() {
     assert_eq!(
         shut_down.description,
         "Shut down · 6 guardians · 321 transactions · 1.5 BTC volume"
+    );
+
+    let presumed = federation_preview(
+        &FederationSummary {
+            presumed_shut_down_since: Some(NOW - 1),
+            ..summary(Some("Odin Federation"), FederationHealth::Offline, None)
+        },
+        6,
+        lifetime(321, 1.5),
+        NOW,
+    );
+    assert_eq!(
+        presumed.description,
+        "Presumed shut down · 6 guardians · 321 transactions · 1.5 BTC volume"
     );
 }
 

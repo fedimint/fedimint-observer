@@ -4,9 +4,10 @@
 use std::time::Duration;
 
 use anyhow::Context;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::http::header;
-use axum::response::IntoResponse;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use deadpool_postgres::GenericClient;
 use fedimint_core::config::FederationId;
 use fedimint_core::encoding::Encodable;
@@ -15,17 +16,15 @@ use fedimint_core::Amount;
 use fmo_api_types::{FederationActivity, FederationHealth, FederationSummary, FedimintTotals};
 use postgres_from_row::FromRow;
 use serde::Deserialize;
-use tracing::warn;
+use tracing::{debug, warn};
 
-use crate::error::ClientError;
-use crate::federation::list;
+use crate::federation::list::{self, FederationGroup};
 use crate::util::query_opt;
 use crate::AppState;
 
 #[cfg(test)]
 mod tests;
 
-const MAX_PATH_BYTES: usize = 512;
 const PREVIEW_DEADLINE: Duration = Duration::from_secs(2);
 const ASSET_DEADLINE: Duration = Duration::from_secs(1);
 const MAX_NAME_CHARS: usize = 80;
@@ -58,24 +57,52 @@ struct Preview {
 /// The page's tags as an HTML fragment, empty when the generic ones fit
 pub(crate) async fn link_preview(
     State(state): State<AppState>,
-    Query(params): Query<PreviewParams>,
-) -> crate::error::Result<impl IntoResponse> {
-    let preview = match params.path.as_deref().and_then(page) {
-        None => None,
-        Some(page) => tokio::time::timeout(PREVIEW_DEADLINE, describe(&state, page))
-            .await
-            .map_err(|_| {
-                warn!(
-                    ?page,
-                    "Link preview took too long; the generic one is shown"
-                );
-                ClientError::unavailable("The link preview took too long")
-            })??,
+    params: Result<Query<PreviewParams>, QueryRejection>,
+) -> Response {
+    let path = match params {
+        Ok(Query(params)) => params.path,
+        Err(rejection) => {
+            debug!(status = %rejection.status(), "Unreadable link preview query");
+            return fragment(StatusCode::BAD_REQUEST, String::new());
+        }
     };
-    let body = preview
-        .map(|preview| render(&preview, state.public_origin.as_deref()))
-        .unwrap_or_default();
-    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body))
+    let Some(page) = path.as_deref().and_then(page) else {
+        return fragment(StatusCode::OK, String::new());
+    };
+    let preview = tokio::time::timeout(PREVIEW_DEADLINE, describe(&state, page))
+        .await
+        .context("The link preview took too long")
+        .and_then(|preview| preview);
+    respond(page, preview, state.public_origin.as_deref())
+}
+
+/// Failures get an empty body, since Nginx would put any text in the page
+fn respond(
+    page: Page,
+    preview: anyhow::Result<Option<Preview>>,
+    public_origin: Option<&str>,
+) -> Response {
+    match preview {
+        Ok(preview) => fragment(
+            StatusCode::OK,
+            preview
+                .map(|preview| render(&preview, public_origin))
+                .unwrap_or_default(),
+        ),
+        Err(error) => {
+            warn!(?page, ?error, "Link preview failed");
+            fragment(StatusCode::SERVICE_UNAVAILABLE, String::new())
+        }
+    }
+}
+
+fn fragment(status: StatusCode, tags: String) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        tags,
+    )
+        .into_response()
 }
 
 async fn describe(state: &AppState, page: Page) -> anyhow::Result<Option<Preview>> {
@@ -136,9 +163,6 @@ pub(crate) async fn lifetime_activity(
 
 /// The page a request path shows, if that page has a preview of its own
 fn page(request_path: &str) -> Option<Page> {
-    if request_path.len() > MAX_PATH_BYTES {
-        return None;
-    }
     let path = request_path
         .find(['?', '#'])
         .map_or(request_path, |end| &request_path[..end]);
@@ -147,7 +171,13 @@ fn page(request_path: &str) -> Option<Page> {
     }
     let federation = path.strip_prefix("/federations/")?;
     let id = federation.split('/').next()?;
-    id.parse().ok().map(Page::Federation)
+    match id.parse() {
+        Ok(id) => Some(Page::Federation(id)),
+        Err(error) => {
+            debug!(%error, "Link preview path has no valid federation ID");
+            None
+        }
+    }
 }
 
 fn home_preview(totals: &FedimintTotals) -> Preview {
@@ -177,8 +207,10 @@ fn federation_preview(
     lifetime: FederationActivity,
     now: u64,
 ) -> Preview {
-    let shut_down = summary.expiry_timestamp.is_some_and(|expiry| expiry <= now);
-    let status = if shut_down {
+    let shut_down = list::group_of(summary, now) == FederationGroup::ShutDown;
+    let status = if summary.presumed_shut_down_since.is_some() {
+        "Presumed shut down"
+    } else if shut_down {
         "Shut down"
     } else {
         match summary.health {
