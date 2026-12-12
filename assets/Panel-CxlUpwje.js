@@ -1,0 +1,1 @@
+import{j as r}from"./index-CndPX7vd.js";import{C as m}from"./Card-Biw0cP8R.js";function o({title:s,padding:e,className:t="",children:a}){return r.jsxs(m,{as:"div",padding:e,className:t,children:[s&&r.jsx("h2",{className:"mb-4 text-base font-medium text-ink",children:s}),a]})}export{o as P};
