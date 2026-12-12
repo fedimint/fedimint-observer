@@ -73,7 +73,7 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
               help="Guardians that answered the observer's status request in the last 5 minutes."
             />
             <Kpi
-              label="Consensus"
+              label="Reachability vs threshold"
               value={<StatusPill tone={state.tone} size="md">{state.label}</StatusPill>}
               detail={`Needs ${res.threshold} of ${res.total} · ${resilienceDetail(res)}`}
               help="Guardians answering the observer against the consensus threshold; spare is how many more can stop answering. The observer's view only, not proof the federation is up or down."
