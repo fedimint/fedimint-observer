@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use anyhow::Context;
 use axum::extract::{Path, Query, State};
@@ -56,16 +57,56 @@ pub(crate) struct FederationListQuery {
     pub limit: Option<u16>,
 }
 
+/// Silence after which an offline federation is presumed shut down
+pub(crate) const PRESUMED_SHUT_DOWN_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Hours polled in the last 30 days that make a silence evidence, not an outage
+pub(crate) const MIN_POLLED_SILENT_HOURS: u32 =
+    (PRESUMED_SHUT_DOWN_AFTER.as_secs() / 3600 * 9 / 10) as u32;
+
+/// How far before those 30 days the start of a silence is looked up
+pub(crate) const SILENCE_LOOKBACK: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Silence {
+    pub since: u64,
+    pub polled_hours: u32,
+}
+
 pub(crate) fn group_of(federation: &FederationSummary, now: u64) -> FederationGroup {
-    group_for(federation.expiry_timestamp, federation.health, now)
+    group_for(
+        federation.expiry_timestamp,
+        federation.health,
+        federation.presumed_shut_down_since,
+        now,
+    )
+}
+
+/// The silence start once 30 days of the observer's polls went unanswered
+pub(crate) fn presumed_shut_down_since(
+    expiry_timestamp: Option<u64>,
+    health: FederationHealth,
+    silence: Option<Silence>,
+    now: u64,
+) -> Option<u64> {
+    if expiry_timestamp.is_some_and(|expiry| expiry <= now) || health != FederationHealth::Offline {
+        return None;
+    }
+    silence
+        .filter(|silence| {
+            silence.polled_hours >= MIN_POLLED_SILENT_HOURS
+                && now.saturating_sub(silence.since) >= PRESUMED_SHUT_DOWN_AFTER.as_secs()
+        })
+        .map(|silence| silence.since)
 }
 
 pub(crate) fn group_for(
     expiry_timestamp: Option<u64>,
     health: FederationHealth,
+    presumed_shut_down_since: Option<u64>,
     now: u64,
 ) -> FederationGroup {
-    if expiry_timestamp.is_some_and(|expiry| expiry <= now) {
+    if expiry_timestamp.is_some_and(|expiry| expiry <= now) || presumed_shut_down_since.is_some() {
         FederationGroup::ShutDown
     } else if health == FederationHealth::Offline {
         FederationGroup::Offline

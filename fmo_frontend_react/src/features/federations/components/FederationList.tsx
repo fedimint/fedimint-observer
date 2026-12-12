@@ -87,6 +87,7 @@ export function FederationList({ federations, loading, failed, emptyText, scale,
               secondaryColumn={secondaryColumn}
               health={fed.health}
               expiryTimestamp={fed.expiry_timestamp}
+              presumedShutDownSince={fed.presumed_shut_down_since ?? null}
               successorId={fed.successor_id}
               successorName={fed.successor_name ?? null}
               activityData={fed.last_7d_activity}

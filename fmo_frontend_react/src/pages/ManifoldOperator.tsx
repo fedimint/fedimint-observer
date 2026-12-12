@@ -48,7 +48,7 @@ function Summary({ profile }: { profile: ManifoldGuardianProfile }) {
       <Kpi
         label="Seats"
         value={profile.seat_count.toLocaleString('en-US')}
-        detail={profile.seat_count === 0 ? 'No verified bindings' : `In ${plural(profile.federation_count, 'public federation')}`}
+        detail={profile.seat_count === 0 ? 'In no public federation' : `In ${plural(profile.federation_count, 'public federation')}`}
         help="Verified seat bindings from this Observer’s public federation directory."
       />
       <Kpi
@@ -75,9 +75,7 @@ function Summary({ profile }: { profile: ManifoldGuardianProfile }) {
 function FederationsOperated({ profile }: { profile: ManifoldGuardianProfile }) {
   if (profile.seats.length === 0) {
     return (
-      <EmptyState icon="key" title="No verified seats">
-        No listed public federation has a verified seat binding for this Manifold Guardian.
-      </EmptyState>
+      <EmptyState icon="key" title="No verified seats" />
     );
   }
   return (
@@ -129,7 +127,7 @@ function PresenceHistory({ profile }: { profile: ManifoldGuardianProfile }) {
         <span>Today</span>
       </div>
       <p className="mt-3 text-xs text-ink-3">
-        Polled since {formatUtcDate(presence.firstPolled, { month: 'short', day: 'numeric' })}; hatched days were not polled. This shows the guardian kept offering seats, not how its federations' guardians performed.
+        Polled since {formatUtcDate(presence.firstPolled, { month: 'short', day: 'numeric' })}; hatched days were not polled. Not a measure of its guardians' uptime.
       </p>
     </div>
   );
@@ -180,7 +178,6 @@ function AdvertisedOffer({ profile }: { profile: ManifoldGuardianProfile }) {
           {uptime && uptimeKeys.length > 0 ? (
             <span className="tabular">
               {uptimeKeys.map((key) => `${key} ${(uptime[key]! / 10).toFixed(1)}%`).join(' · ')}
-              <span className="block text-ink-3">Asserted by the guardian; not measured by the observer</span>
             </span>
           ) : <span className="text-ink-3">Not reported</span>}
         </OfferRow>
@@ -263,7 +260,7 @@ export function ManifoldOperator() {
               <CardHeader
                 id="operated-title"
                 title="Public federations operated"
-                description="Verified seat bindings and guardian seat shares for federations listed on this Observer"
+                description="Verified seats in federations listed on this Observer"
               />
               <FederationsOperated profile={profile} />
             </Card>
@@ -277,7 +274,7 @@ export function ManifoldOperator() {
               <CardHeader
                 id="presence-title"
                 title="Advertisement presence"
-                description="Share of the observer's relay polls each day that found a fresh advertisement"
+                description="Daily share of relay polls that found a fresh advertisement"
                 meta={<DataStamp kind="historical" at={resource.data!.observed_at} scope="30 days" />}
               />
               <PresenceHistory profile={profile} />
@@ -286,7 +283,7 @@ export function ManifoldOperator() {
 
           <div className="contents lg:flex lg:min-w-0 lg:flex-col">
             <Card aria-labelledby="credential-title" className="order-2 min-w-0 lg:flex-1">
-              <CardHeader id="credential-title" title="Trust credential" description="PeerBadge credential presented in the advertisement" />
+              <CardHeader id="credential-title" title="Trust credential" description="PeerBadge from the advertisement" />
               <TrustEvidence credential={profile.credential} />
             </Card>
           </div>

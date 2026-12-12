@@ -12,8 +12,9 @@ export interface ChartCanvasProps {
   height: number;
   notMerge?: boolean;
   onEvents?: EChartsReactProps['onEvents'];
+  onChartReady?: EChartsReactProps['onChartReady'];
 }
 
-export function ChartCanvas({ option, height, notMerge = true, onEvents }: ChartCanvasProps) {
-  return <ReactEChartsCore echarts={echarts} option={option} style={{ height, width: '100%' }} notMerge={notMerge} lazyUpdate onEvents={onEvents} />;
+export function ChartCanvas({ option, height, notMerge = true, onEvents, onChartReady }: ChartCanvasProps) {
+  return <ReactEChartsCore echarts={echarts} option={option} style={{ height, width: '100%' }} notMerge={notMerge} lazyUpdate onEvents={onEvents} onChartReady={onChartReady} />;
 }

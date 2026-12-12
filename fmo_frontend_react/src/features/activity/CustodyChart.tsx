@@ -1,8 +1,8 @@
-import { useId } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import type { LineSeriesOption } from 'echarts/charts';
+import type { EChartsInstance } from 'echarts-for-react/lib/types';
 import { Chart } from '../../components/ui/Chart';
-import { Icon } from '../../components/ui/Icon';
 import { Panel } from '../../components/ui/Panel';
 import { ErrorState, Skeleton } from '../../components/ui/States';
 import { InfoTip } from '../../components/ui/Tooltip';
@@ -11,7 +11,7 @@ import type { CustodySnapshot } from '../../types/api';
 import { errorMessage } from '../../utils/errors';
 import { formatBitcoinAmount, MSATS_PER_BTC } from '../../utils/format';
 import { axisStyle, chartTheme, tooltipStyle } from '../reliability/lib/chartTheme';
-import { activityPeriods, CUSTODY_HISTORY_ID } from './view';
+import { activityPeriods, CUSTODY_HISTORY_ID, custodyDayText } from './view';
 
 const axisNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 
@@ -37,42 +37,7 @@ function pointText(label: string, point: CustodySnapshot | undefined) {
   return `${label}\n${formatBitcoinAmount(point.assets)}\n${coverageText(point)}\n${sourceText(point)}`;
 }
 
-function CustodyTable({ snapshots }: { snapshots: CustodySnapshot[] }) {
-  return (
-    <details className="group mt-3 border-t border-line pt-3">
-      <summary className="flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-ink-2 hover:text-ink">
-        <Icon name="chevronRight" className="size-3.5 transition-transform group-open:rotate-90" />
-        Daily values
-      </summary>
-      <div className="mt-3 max-h-80 overflow-auto">
-        <table className="w-full text-left text-xs">
-          <caption className="sr-only">Daily reported BTC subtotals, newest first</caption>
-          <thead className="text-ink-3">
-            <tr>
-              <th scope="col" className="py-1 pr-3 font-medium">Day (UTC)</th>
-              <th scope="col" className="py-1 pr-3 font-medium">Subtotal</th>
-              <th scope="col" className="py-1 pr-3 font-medium">Coverage</th>
-              <th scope="col" className="py-1 font-medium">Source</th>
-            </tr>
-          </thead>
-          <tbody className="text-ink-2">
-            {[...snapshots].reverse().map((point) => (
-              <tr key={point.day} className="border-t border-line">
-                <th scope="row" className="py-1 pr-3 font-normal whitespace-nowrap">{point.day}</th>
-                <td className="py-1 pr-3 whitespace-nowrap tabular-nums">{formatBitcoinAmount(point.assets)}</td>
-                <td className="py-1 pr-3">{coverageText(point)}</td>
-                <td className="py-1">{point.estimated ? 'Estimated' : 'Measured'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  );
-}
-
-function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
-  const { isDark } = useTheme();
+function custodyChart(snapshots: CustodySnapshot[], isDark: boolean) {
   const theme = chartTheme(isDark);
   const first = snapshots[0];
   const last = snapshots.at(-1);
@@ -139,16 +104,60 @@ function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
     },
     series: [measured, estimated, incomplete],
   };
+  return { periods, daily, option };
+}
+
+function CustodyLine({ snapshots }: { snapshots: CustodySnapshot[] }) {
+  const { isDark } = useTheme();
+  const { periods, daily, option } = useMemo(() => custodyChart(snapshots, isDark), [snapshots, isDark]);
+  const chart = useRef<EChartsInstance | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const dayId = useId();
+  const last = periods.length - 1;
+  const day = Math.min(picked ?? last, last);
+  const readout = custodyDayText(periods[day].key, daily[day]);
+
+  // Marks the day on the chart without its tooltip, which would repeat the readout
+  const markDay = (index: number) => {
+    const instance = chart.current;
+    if (!instance) return;
+    const x = instance.convertToPixel({ xAxisIndex: 0 }, index);
+    instance.dispatchAction({ type: 'hideTip' });
+    instance.dispatchAction({ type: 'updateAxisPointer', x, y: instance.getHeight() / 2, tooltipOption: { showContent: false } });
+  };
 
   return (
     <>
-      <Chart label="Daily reported BTC subtotals for active public federations" option={option} height={220} />
+      <Chart
+        label="Daily reported BTC subtotals for active public federations"
+        option={option}
+        height={220}
+        onChartReady={(instance) => { chart.current = instance; }}
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
+        <label htmlFor={dayId} className="font-medium">Day</label>
+        <input
+          id={dayId}
+          type="range"
+          min={0}
+          max={last}
+          step={1}
+          value={day}
+          aria-valuetext={readout.replaceAll(' · ', ', ')}
+          onChange={({ target }) => {
+            setPicked(target.valueAsNumber);
+            markDay(target.valueAsNumber);
+          }}
+          onFocus={() => markDay(day)}
+          className="h-7 min-w-0 flex-1 cursor-pointer rounded-md accent-accent"
+        />
+        <p className="tabular w-full md:w-104">{readout}</p>
+      </div>
       <ul aria-label="Point types" className="mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3 text-xs text-ink-2">
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-accent" />Measured</li>
         <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full border border-accent" />Estimated</li>
-        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Partial: some active federations did not report</li>
+        <li className="flex items-center gap-2"><span aria-hidden="true" className="size-2 rounded-full bg-warn" />Partial: some active public federations did not report</li>
       </ul>
-      <CustodyTable snapshots={snapshots} />
     </>
   );
 }

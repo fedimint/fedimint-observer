@@ -113,7 +113,7 @@ export function FederationGuardians() {
             <CardHeader
               id="connectivity-title"
               title="Peer connectivity"
-              description="Each answering guardian's own report of its P2P connections"
+              description="As each answering guardian reports it; the observer cannot see the P2P network itself"
             />
             {live.data ? <ConnectivityMatrix matrix={matrix} /> : <LoadingBlock label="Loading peer connectivity" rows={3} />}
           </Card>
@@ -122,7 +122,7 @@ export function FederationGuardians() {
             <CardHeader
               id="bindings-title"
               title="Manifold Guardian assignments"
-              description="Verified against the federation's consensus metadata"
+              description="From the federation's consensus metadata"
               meta={seatBindings.data?.observed_at ? <DataStamp kind="live" at={seatBindings.data.observed_at} staleAfterSeconds={2 * 3600} /> : undefined}
             />
             {seatBindings.failed ? (

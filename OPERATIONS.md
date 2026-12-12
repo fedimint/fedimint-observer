@@ -339,6 +339,12 @@ FROM module_cursors c JOIN federation_session_counts s USING (federation_id);
 Also alert on disk usage: raw guardian samples are pruned gradually, so a large
 backlog takes time to drain.
 
+An offline federation that is not past an announced expiry is presumed shut down
+while no guardian has answered for 30 days and the collector polled it in at
+least 90% of those hours. A collector outage of more than three days therefore
+moves presumed federations back to the offline list, although none of them
+answered; they return after 27 days of polling.
+
 The v14 upgrade queues session timestamp and daily activity repairs for
 federations with stored Unix time votes. Repairs run in the background; watch
 `pending_timestamp_repairs` as the queue drains. The observer keeps each

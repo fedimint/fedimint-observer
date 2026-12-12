@@ -218,7 +218,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
     label: 'About the custodied amount',
     align: 'end',
     content: estimatedCustody
-      ? <>{assets.title} Days this Observer did not measure are estimated from peg-ins and peg-outs and shown as hollow points.</>
+      ? <>{assets.title} Hollow points are estimated from peg-ins and peg-outs.</>
       : assets.title,
   };
   const custodyNote = changeDetail(`${id}-balance`, 'The observed subtotal', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out. The active federations can differ between the two days, so one going offline or returning moves this too.');
@@ -244,7 +244,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
     <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[auto_1.5fr_1fr_1fr]">
       <div className="col-span-full flex flex-wrap items-center gap-x-2 rounded-t-2xl border-b border-line bg-surface-2/50 px-4 py-1.5 sm:px-6 xl:col-span-1 xl:flex-col xl:flex-nowrap xl:items-start xl:gap-0 xl:rounded-t-none xl:rounded-l-2xl xl:border-r xl:border-b-0 xl:pt-4 xl:pb-3">
         <dt className="order-2 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm xl:order-none">
-          {breakdown ? 'Active Federations' : federationLabel}
+          {breakdown ? 'Public Federations' : federationLabel}
           <SummaryInfo detail={publicScope} disclosure={disclosure} />
         </dt>
         {breakdown ? (
@@ -268,7 +268,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
       <SummaryNote label="Coverage details" details={[publicScope, publicNote]} disclosure={disclosure} />
       <div className="relative col-span-2 flex min-w-0 flex-col px-5 pt-3 pb-3 sm:px-6 lg:pt-4 xl:col-span-1 xl:border-r xl:border-line">
         <dt className="flex items-center gap-1.5 text-sm font-medium text-ink-2 sm:text-base">
-          BTC Reported by Active Federations
+          BTC Reported
           <SummaryInfo detail={custodyScope} disclosure={disclosure} />
         </dt>
         <dd className={`${valueClass} mt-1 flex items-center gap-2 text-4xl`}>

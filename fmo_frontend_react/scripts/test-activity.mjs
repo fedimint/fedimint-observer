@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activityGrid, activityParams, activityViewParams, readActivityView } from '../src/features/activity/view.ts';
+import { activityGrid, activityParams, activityViewParams, custodyDayText, readActivityView } from '../src/features/activity/view.ts';
 
 const TODAY = '2026-12-08';
 const ALPHA = 'aa'.repeat(32);
@@ -68,6 +68,17 @@ test('the share URL is normalized before it reaches the API', () => {
   const unselected = readActivityView(new URLSearchParams({ scope: 'all', ids: ALPHA }), TODAY);
   assert.deepEqual(unselected.ids, []);
   assert.equal(activityParams(unselected).has('ids'), false);
+});
+
+test('a custody day reads out its subtotal, coverage and source', () => {
+  const day = '2026-12-12';
+  const measured = { day, assets: 266_730_000_000, reporting: 14, unknown: 0, observed_federations: 23, estimated: false };
+  assert.equal(custodyDayText(day, measured), 'Dec 12, 2026 · 2.6673 BTC · 14 reporting · Measured');
+  assert.equal(
+    custodyDayText(day, { ...measured, reporting: 12, unknown: 2, estimated: true }),
+    'Dec 12, 2026 · 2.6673 BTC · Partial: 12 of 14 reported · Estimated',
+  );
+  assert.equal(custodyDayText(day, undefined), 'Dec 12, 2026 · No snapshot');
 });
 
 test('sparse buckets fill every UTC period whatever the local time zone', () => {

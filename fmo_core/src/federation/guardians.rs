@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use anyhow::anyhow;
+use anyhow::{anyhow, Context};
 use axum::extract::{Path, State};
 use axum::Json;
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use fedimint_api_client::api::{DynGlobalApi, FederationApiExt, StatusResponse};
 use fedimint_core::config::{ClientConfig, FederationId};
 use fedimint_core::core::ModuleInstanceId;
@@ -23,7 +23,8 @@ use postgres_from_row::FromRow;
 use tracing::info;
 
 use crate::federation::endpoints::verify_and_merge_announcements;
-use crate::federation::observer::{federation_filter, FederationObserver};
+use crate::federation::list::{Silence, MIN_POLLED_SILENT_HOURS, PRESUMED_SHUT_DOWN_AFTER};
+use crate::federation::observer::{federation_filter, federation_id_from_db, FederationObserver};
 use crate::util::{module_instance_id, query};
 
 mod history;
@@ -411,6 +412,117 @@ impl FederationObserver {
     ) -> anyhow::Result<BTreeMap<FederationId, FederationHealth>> {
         guardian_health_summary(&self.connection().await?, only).await
     }
+}
+
+// The recursive CTE emulates PostgreSQL's missing index skip-scan.
+const GUARDIANS: &str = "WITH RECURSIVE guardians AS (
+                     SELECT target.federation_id,
+                            (SELECT hh.guardian_id
+                             FROM guardian_health_hourly hh
+                             WHERE hh.federation_id = target.federation_id
+                             ORDER BY hh.guardian_id
+                             LIMIT 1) AS guardian_id
+                     FROM UNNEST($1::bytea[]) AS target(federation_id)
+                   UNION ALL
+                     SELECT g.federation_id,
+                            (SELECT hh.guardian_id
+                             FROM guardian_health_hourly hh
+                             WHERE hh.federation_id = g.federation_id
+                               AND hh.guardian_id > g.guardian_id
+                             ORDER BY hh.guardian_id
+                             LIMIT 1)
+                     FROM guardians g
+                     WHERE g.guardian_id IS NOT NULL
+                 )";
+
+/// Federations unanswered for 30 days; `lookback` bounds the search for `since`
+pub(crate) async fn silence(
+    client: &impl deadpool_postgres::GenericClient,
+    federations: &[FederationId],
+    now: u64,
+    lookback: Duration,
+) -> anyhow::Result<HashMap<FederationId, Silence>> {
+    if federations.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let current_hour = DateTime::from_timestamp(i64::try_from(now - now % 3600)?, 0)
+        .context("Silence window out of range")?
+        .naive_utc();
+    let window_start = current_hour - TimeDelta::from_std(PRESUMED_SHUT_DOWN_AFTER)?;
+    let search_start = window_start - TimeDelta::from_std(lookback)?;
+    let ids = federations
+        .iter()
+        .map(|id| id.consensus_encode_to_vec())
+        .collect::<Vec<_>>();
+    let mut polled = HashMap::new();
+    for row in client
+        .query(
+            &format!(
+                "{GUARDIANS}
+                 SELECT g.federation_id,
+                        COUNT(DISTINCT recent.hour) FILTER (WHERE recent.hour < $3)
+                 FROM guardians g
+                 JOIN LATERAL (
+                     SELECT hh.hour, hh.online_samples FROM guardian_health_hourly hh
+                     WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
+                       AND hh.hour >= $2
+                 ) recent ON true
+                 WHERE g.guardian_id IS NOT NULL
+                 GROUP BY g.federation_id
+                 HAVING NOT bool_or(recent.online_samples > 0)"
+            ),
+            &[&ids, &window_start, &current_hour],
+        )
+        .await?
+    {
+        let hours = u32::try_from(row.get::<_, i64>(1))?;
+        if hours >= MIN_POLLED_SILENT_HOURS {
+            polled.insert(row.get::<_, Vec<u8>>(0), hours);
+        }
+    }
+    if polled.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let candidates = polled.keys().cloned().collect::<Vec<_>>();
+    let mut silent = HashMap::with_capacity(candidates.len());
+    for row in client
+        .query(
+            &format!(
+                "{GUARDIANS}
+                 SELECT g.federation_id,
+                        extract(epoch FROM COALESCE(MAX(answered.hour) + INTERVAL '1 hour',
+                                                    GREATEST(MIN(first.hour), $3)))::bigint
+                 FROM guardians g
+                 LEFT JOIN LATERAL (
+                     SELECT hh.hour FROM guardian_health_hourly hh
+                     WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
+                       AND hh.online_samples > 0 AND hh.hour < $2 AND hh.hour >= $3
+                     ORDER BY hh.hour DESC
+                     LIMIT 1
+                 ) answered ON true
+                 LEFT JOIN LATERAL (
+                     SELECT hh.hour FROM guardian_health_hourly hh
+                     WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
+                     ORDER BY hh.hour
+                     LIMIT 1
+                 ) first ON true
+                 WHERE g.guardian_id IS NOT NULL
+                 GROUP BY g.federation_id"
+            ),
+            &[&candidates, &window_start, &search_start],
+        )
+        .await?
+    {
+        let id = row.get::<_, Vec<u8>>(0);
+        silent.insert(
+            federation_id_from_db(&id)?,
+            Silence {
+                since: u64::try_from(row.get::<_, i64>(1)).context("Silence starts before 1970")?,
+                polled_hours: polled[&id],
+            },
+        );
+    }
+    Ok(silent)
 }
 
 pub(crate) async fn guardian_health_summary(

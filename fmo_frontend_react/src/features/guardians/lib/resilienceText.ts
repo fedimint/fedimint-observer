@@ -8,12 +8,12 @@ export const RESILIENCE: Record<Resilience['level'], { tone: Tone; label: string
   unknown: { tone: 'neutral', label: 'Not determined' },
 };
 
-/** The sentence under the reachability figure: answers to the observer against the consensus threshold */
+/** How far answers to the observer are from the consensus threshold */
 export function resilienceDetail(res: Resilience): string {
-  if (res.level === 'unknown') return 'Not enough recent polls to tell';
-  if (res.total === 1) return 'Single-guardian federation';
+  if (res.level === 'unknown') return 'Not enough recent polls';
+  if (res.total === 1) return 'Single guardian';
   const spare = res.online - res.threshold;
-  if (spare > 0) return `${spare} more can stop answering before it drops below`;
-  if (spare === 0) return 'One more not answering drops it below';
-  return `${res.threshold - res.online} short of the threshold`;
+  if (spare > 0) return `${spare} spare`;
+  if (spare === 0) return 'No spare';
+  return `${res.threshold - res.online} short`;
 }

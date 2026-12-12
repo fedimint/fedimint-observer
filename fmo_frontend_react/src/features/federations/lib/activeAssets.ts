@@ -1,6 +1,6 @@
 import type { FedimintTotals } from '../../../types/api';
 
-const SCOPE = 'The balances reported by the active public federations listed on this Observer. Offline and shut-down federations are left out, so a federation going offline lowers this total without any BTC leaving it';
+const SCOPE = 'BTC reported by active public federations on this Observer. Offline and shut-down federations are left out, so this can drop without any BTC moving';
 
 export interface FederationRingCounts {
   active: number;
@@ -28,13 +28,13 @@ export function activeAssetsStat(totals: FedimintTotals | null | undefined): Act
   if (held == null) {
     const reason =
       totals?.active_assets_unknown != null && unknown > 0
-        ? 'no active federation has reported a balance yet'
+        ? 'no active public federation has reported a balance yet'
         : 'asset data could not be read';
     return { kind: 'unavailable', title: `${SCOPE}. Unavailable because ${reason}.` };
   }
   const reporting = totals?.active_assets_reporting;
   if (unknown === 0) {
-    const coverage = reporting == null ? null : `${reporting} active ${reporting === 1 ? 'federation' : 'federations'}`;
+    const coverage = reporting == null ? null : `${reporting} active public ${reporting === 1 ? 'federation' : 'federations'}`;
     return { kind: 'held', msat: held, title: `${SCOPE}.`, coverage };
   }
   const coverage = reporting == null

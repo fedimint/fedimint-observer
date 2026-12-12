@@ -1,4 +1,6 @@
-import type { ActivityBucket, ActivityInterval, ActivityModule, ActivityScope, ActivitySeries } from '../../types/api';
+import type { ActivityBucket, ActivityInterval, ActivityModule, ActivityScope, ActivitySeries, CustodySnapshot } from '../../types/api';
+import { formatBitcoinAmount } from '../../utils/format.ts';
+import { formatUtcDate } from '../../utils/time.ts';
 
 const DAY_MS = 86_400_000;
 const DEFAULT_ACTIVITY_DAYS = 90;
@@ -127,6 +129,14 @@ export function activityPeriods({ from, to, interval }: Pick<ActivitySeries, 'fr
 export function bucketValue(bucket: ActivityBucket, { grain, measure }: Pick<ActivityView, 'grain' | 'measure'>) {
   if (grain === 'user') return measure === 'volume' ? bucket.user_volume_msat : bucket.user_count;
   return measure === 'volume' ? bucket.federation_volume_msat : bucket.federation_count;
+}
+
+/** "Dec 12, 2026 · 2.6673 BTC · 14 reporting · Measured" */
+export function custodyDayText(day: string, snapshot: CustodySnapshot | undefined) {
+  if (!snapshot) return `${formatUtcDate(day)} · No snapshot`;
+  const { assets, reporting, unknown, estimated } = snapshot;
+  const coverage = unknown > 0 ? `Partial: ${reporting} of ${reporting + unknown} reported` : `${reporting} reporting`;
+  return [formatUtcDate(day), formatBitcoinAmount(assets), coverage, estimated ? 'Estimated' : 'Measured'].join(' · ');
 }
 
 /** Every UTC period of the range with each module's value, zero where the sparse response has no bucket */
