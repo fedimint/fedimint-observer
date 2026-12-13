@@ -94,7 +94,9 @@ fn other_paths_keep_the_generic_preview() {
     for path in [
         "",
         "/index.html",
-        "/activity",
+        "/activities",
+        "/manifold",
+        "/manifold/guardians/02ab",
         "/federations",
         "/federations/",
         "/federations/4b13a146",
@@ -102,6 +104,17 @@ fn other_paths_keep_the_generic_preview() {
         "//federations/x",
     ] {
         assert_eq!(page(path), None, "{path}");
+    }
+}
+
+#[test]
+fn pages_without_figures_have_a_preview_of_their_own() {
+    for section in &SECTIONS {
+        assert_eq!(page(section.path), Some(Page::Section(section)));
+        assert_eq!(
+            page(&format!("{}?from=2026-01-01", section.path)),
+            Some(Page::Section(section))
+        );
     }
 }
 
@@ -180,13 +193,13 @@ fn the_home_preview_sums_up_the_public_federations() {
         home_preview(&totals(Some(btc_msat(2.6797)))),
         Preview {
             title: "Fedimint Observer".to_owned(),
-            description: "14 active public federations · 2.6797 BTC reported · 1,194,532 transactions · 147.4462 BTC volume".to_owned(),
+            description: "14 active public federations · 2.6797 BTC reported · 1,194,532 transactions worth 147.4462 BTC".to_owned(),
             canonical_path: "/".to_owned(),
         }
     );
     assert_eq!(
         home_preview(&totals(None)).description,
-        "14 active public federations · 1,194,532 transactions · 147.4462 BTC volume"
+        "14 active public federations · 1,194,532 transactions worth 147.4462 BTC"
     );
     let older = FedimintTotals {
         active_federations: None,
@@ -194,7 +207,7 @@ fn the_home_preview_sums_up_the_public_federations() {
     };
     assert_eq!(
         home_preview(&older).description,
-        "23 public federations · 1,194,532 transactions · 147.4462 BTC volume"
+        "23 public federations · 1,194,532 transactions worth 147.4462 BTC"
     );
 }
 
@@ -209,9 +222,9 @@ fn a_federation_preview_gives_status_size_funds_and_activity() {
     assert_eq!(
         online,
         Preview {
-            title: "Odin Federation".to_owned(),
+            title: "Odin Federation · Fedimint federation".to_owned(),
             description:
-                "Online · 4 guardians · 0.5234 BTC reported · 12,345 transactions · 3.21 BTC volume"
+                "Online · 4 guardians · 0.5234 BTC reported · 12,345 transactions worth 3.21 BTC"
                     .to_owned(),
             canonical_path: format!("/federations/{ID}"),
         }
@@ -220,13 +233,13 @@ fn a_federation_preview_gives_status_size_funds_and_activity() {
     let degraded = federation_preview(
         &summary(None, FederationHealth::Degraded, Some(NOW + 1)),
         1,
-        lifetime(1, 0.0),
+        lifetime(0, 0.0),
         NOW,
     );
-    assert_eq!(degraded.title, "Unnamed federation");
+    assert_eq!(degraded.title, "Unnamed Fedimint federation");
     assert_eq!(
         degraded.description,
-        "Degraded · 1 guardian · 0.5234 BTC reported · 1 transaction · 0 BTC volume"
+        "Degraded · 1 guardian · 0.5234 BTC reported · No transactions yet"
     );
 
     let shut_down = federation_preview(
@@ -241,7 +254,7 @@ fn a_federation_preview_gives_status_size_funds_and_activity() {
     );
     assert_eq!(
         shut_down.description,
-        "Shut down · 6 guardians · 321 transactions · 1.5 BTC volume"
+        "Shut down · 6 guardians · 321 transactions worth 1.5 BTC"
     );
 
     let presumed = federation_preview(
@@ -255,7 +268,7 @@ fn a_federation_preview_gives_status_size_funds_and_activity() {
     );
     assert_eq!(
         presumed.description,
-        "Presumed shut down · 6 guardians · 321 transactions · 1.5 BTC volume"
+        "Presumed shut down · 6 guardians · 321 transactions worth 1.5 BTC"
     );
 }
 
@@ -304,7 +317,8 @@ fn a_public_origin_adds_absolute_page_and_image_urls() {
     assert!(tags.contains(
         "<meta property=\"og:image\" content=\"https://observer.example.com/og-image.png\" />\n\
          <meta property=\"og:image:width\" content=\"1200\" />\n\
-         <meta property=\"og:image:height\" content=\"630\" />"
+         <meta property=\"og:image:height\" content=\"630\" />\n\
+         <meta property=\"og:image:alt\" content=\"Fedimint Observer, public federation monitor\" />"
     ));
 }
 

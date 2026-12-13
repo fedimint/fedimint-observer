@@ -399,9 +399,10 @@ Chat apps and social sites build a shared link's preview from the page's HTML
 without running its JavaScript. `index.html` carries generic Open Graph tags;
 with the `ssi on` above, Nginx swaps them for the page's own from
 `GET /link-preview?path=<page path>`: the federation count, reported BTC and
-transactions on the home page, and a federation's status, guardians, reported
-BTC and transactions on its pages. Other pages, and any proxy without SSI,
-keep the generic tags.
+transactions on the home page, a federation's status, guardians, reported BTC
+and transactions on its pages, and a fixed text on the Activity, Nostr and
+Manifold list pages. Other pages, and any proxy without SSI, keep the generic
+tags.
 
 The include needs its own location with its own cache, next to `/api/` in the
 same server. The block is complete, so it doesn't rely on settings from other
@@ -417,6 +418,7 @@ proxy_cache_path /var/cache/nginx-link-previews keys_zone=link-previews:1m
 # without query strings and subpages, and empty for pages without a preview
 map $request_uri $link_preview_page {
     "~^/(?:[?#]|$)" /;
+    "~^(?<section>/(?:activity|nostr|manifold/guardians|manifold/flip))(?:[?#]|$)" $section;
     "~^(?<federation_page>/federations/[0-9a-f]{64})(?:[/?#]|$)" $federation_page;
 }
 

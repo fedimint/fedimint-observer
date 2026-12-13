@@ -29,10 +29,12 @@ const PREVIEW_DEADLINE: Duration = Duration::from_secs(2);
 const ASSET_DEADLINE: Duration = Duration::from_secs(1);
 const MAX_NAME_CHARS: usize = 80;
 const SITE_TITLE: &str = "Fedimint Observer";
-const UNNAMED_FEDERATION: &str = "Unnamed federation";
+const FEDERATION_SUFFIX: &str = "Fedimint federation";
+const UNNAMED_FEDERATION: &str = "Unnamed Fedimint federation";
 const SITE_IMAGE: &str = "/og-image.png";
 const SITE_IMAGE_WIDTH: &str = "1200";
 const SITE_IMAGE_HEIGHT: &str = "630";
+const SITE_IMAGE_ALT: &str = "Fedimint Observer, public federation monitor";
 const MSAT_PER_TEN_THOUSANDTH_BTC: u64 = 10_000_000;
 const TEN_THOUSANDTHS_PER_BTC: u64 = 10_000;
 
@@ -41,9 +43,41 @@ pub(crate) struct PreviewParams {
     path: Option<String>,
 }
 
+/// A page whose preview needs no figures
+#[derive(Debug, PartialEq, Eq)]
+struct Section {
+    path: &'static str,
+    title: &'static str,
+    description: &'static str,
+}
+
+const SECTIONS: [Section; 4] = [
+    Section {
+        path: "/activity",
+        title: "Public federation activity",
+        description: "Transactions, volume and reported BTC over time across the public Fedimint federations on this Observer.",
+    },
+    Section {
+        path: "/nostr",
+        title: "Fedimint federations on Nostr",
+        description: "Federations announced on Nostr: which are online, which are offline, and which are not monitored here.",
+    },
+    Section {
+        path: "/manifold/guardians",
+        title: "Manifold Guardian directory",
+        description: "Manifold Guardians that announce themselves on Nostr as available to operate federation seats.",
+    },
+    Section {
+        path: "/manifold/flip",
+        title: "FLIP liquidity providers",
+        description: "Liquidity providers announced on Nostr. None is confirmed to serve a federation yet.",
+    },
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Home,
+    Section(&'static Section),
     Federation(FederationId),
 }
 
@@ -111,6 +145,11 @@ async fn describe(state: &AppState, page: Page) -> anyhow::Result<Option<Preview
         Page::Home => Ok(Some(home_preview(
             &observer.totals_within(ASSET_DEADLINE).await?,
         ))),
+        Page::Section(section) => Ok(Some(Preview {
+            title: section.title.to_owned(),
+            description: section.description.to_owned(),
+            canonical_path: section.path.to_owned(),
+        })),
         Page::Federation(federation_id) => {
             let Some(federation) = observer.get_federation(federation_id).await? else {
                 return Ok(None);
@@ -169,6 +208,9 @@ fn page(request_path: &str) -> Option<Page> {
     if path == "/" {
         return Some(Page::Home);
     }
+    if let Some(section) = SECTIONS.iter().find(|section| section.path == path) {
+        return Some(Page::Section(section));
+    }
     let federation = path.strip_prefix("/federations/")?;
     let id = federation.split('/').next()?;
     match id.parse() {
@@ -192,8 +234,7 @@ fn home_preview(totals: &FedimintTotals) -> Preview {
     if let Some(assets) = totals.active_assets {
         parts.push(format!("{} reported", btc(assets)));
     }
-    parts.push(count(totals.tx_count, "transaction"));
-    parts.push(format!("{} volume", btc(totals.tx_volume)));
+    parts.push(transactions(totals.tx_count, totals.tx_volume));
     Preview {
         title: SITE_TITLE.to_owned(),
         description: parts.join(" · "),
@@ -226,14 +267,15 @@ fn federation_preview(
     if let Some(assets) = summary.deposits.filter(|_| !shut_down) {
         parts.push(format!("{} reported", btc(assets)));
     }
-    parts.push(count(lifetime.num_transactions, "transaction"));
-    parts.push(format!("{} volume", btc(lifetime.amount_transferred)));
+    parts.push(transactions(
+        lifetime.num_transactions,
+        lifetime.amount_transferred,
+    ));
     Preview {
-        title: summary
-            .name
-            .as_deref()
-            .and_then(display_name)
-            .unwrap_or_else(|| UNNAMED_FEDERATION.to_owned()),
+        title: summary.name.as_deref().and_then(display_name).map_or_else(
+            || UNNAMED_FEDERATION.to_owned(),
+            |name| format!("{name} · {FEDERATION_SUFFIX}"),
+        ),
         description: parts.join(" · "),
         canonical_path: format!("/federations/{}", summary.id),
     }
@@ -273,6 +315,13 @@ fn btc(amount: Amount) -> String {
     }
 }
 
+fn transactions(number: u64, volume: Amount) -> String {
+    if number == 0 {
+        return "No transactions yet".to_owned();
+    }
+    format!("{} worth {}", count(number, "transaction"), btc(volume))
+}
+
 fn count(value: u64, noun: &str) -> String {
     let plural = if value == 1 { "" } else { "s" };
     format!("{} {noun}{plural}", grouped(value))
@@ -304,6 +353,7 @@ fn render(preview: &Preview, public_origin: Option<&str>) -> String {
         tags.push(meta_tag("og:image", &format!("{origin}{SITE_IMAGE}")));
         tags.push(meta_tag("og:image:width", SITE_IMAGE_WIDTH));
         tags.push(meta_tag("og:image:height", SITE_IMAGE_HEIGHT));
+        tags.push(meta_tag("og:image:alt", SITE_IMAGE_ALT));
     }
     tags.concat()
 }
