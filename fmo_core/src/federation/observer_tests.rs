@@ -1690,6 +1690,23 @@ async fn custody_coverage_fixture(
     Ok(())
 }
 
+async fn set_reported_sessions(
+    pool: &deadpool_postgres::Pool,
+    federation_key: &Vec<u8>,
+    reported: i64,
+) -> anyhow::Result<()> {
+    pool.get()
+        .await?
+        .execute(
+            "UPDATE guardian_health
+             SET status = jsonb_build_object('federation', jsonb_build_object('session_count', $2::bigint))
+             WHERE federation_id = $1",
+            &[federation_key, &reported],
+        )
+        .await?;
+    Ok(())
+}
+
 async fn stored_custody(
     pool: &deadpool_postgres::Pool,
 ) -> anyhow::Result<Vec<(chrono::NaiveDate, i64, i64, i64, bool)>> {
@@ -1876,22 +1893,72 @@ async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> any
         "a sample with only lagging active federations must not persist zero or partial assets"
     );
 
-    for (reported, expected) in [(2_i64, (1_200, 2, 1)), (3, (700, 1, 2))] {
-        pool.get()
-            .await?
-            .execute(
-                "UPDATE guardian_health
-                 SET status = jsonb_build_object('federation', jsonb_build_object('session_count', $2::bigint))
-                 WHERE federation_id = $1",
-                &[&lagging_partial_key, &reported],
+    let only_empty_online = BTreeMap::from([
+        (caught_up_id, FederationHealth::Offline),
+        (lagging_partial_id, FederationHealth::Offline),
+        (lagging_empty_id, FederationHealth::Online),
+    ]);
+    set_reported_sessions(&pool, &lagging_empty_key, 1).await?;
+    assert_eq!(
+        observer.active_assets(&only_empty_online).await?,
+        ActiveAssets {
+            held: Amount::ZERO,
+            reporting: 0,
+            unknown: 1,
+        },
+        "no stored session against one reported"
+    );
+    observer.record_custody_sample(&only_empty_online).await?;
+    assert!(
+        stored_custody(&pool).await?.is_empty(),
+        "a federation without its first session must not persist a zero"
+    );
+    set_reported_sessions(&pool, &lagging_empty_key, 0).await?;
+    assert_eq!(
+        observer.active_assets(&only_empty_online).await?,
+        ActiveAssets {
+            held: Amount::ZERO,
+            reporting: 1,
+            unknown: 0,
+        },
+        "no stored session against none reported"
+    );
+
+    pool.get()
+        .await?
+        .batch_execute(
+            "CREATE TEMP TABLE guardian_health_hourly(
+                 federation_id BYTEA NOT NULL, guardian_id INTEGER NOT NULL,
+                 hour TIMESTAMP NOT NULL, online_samples INTEGER NOT NULL);
+             INSERT INTO guardian_health_hourly
+                 SELECT federation_id, guardian_id, date_trunc('hour', time), 1 FROM guardian_health;",
+        )
+        .await?;
+    let balance = Some(Amount::from_msats(500));
+    for (reported, online, offline) in [(1, balance, balance), (2, balance, None), (3, None, None)]
+    {
+        set_reported_sessions(&pool, &lagging_partial_key, reported).await?;
+        let connection = observer.connection().await?;
+        let federations = super::query_federations(&connection, Some(lagging_partial_id)).await?;
+        for (health, expected) in [
+            (None, online),
+            (Some(FederationHealth::Online), online),
+            (Some(FederationHealth::Offline), offline),
+        ] {
+            let summary = health.map(|health| BTreeMap::from([(lagging_partial_id, health)]));
+            let covered = super::covered_wallet_assets(
+                &connection,
+                &federations,
+                Some(lagging_partial_id),
+                summary.as_ref(),
             )
             .await?;
-        let assets = observer.active_assets(&all_online).await?;
-        assert_eq!(
-            (assets.held.msats, assets.reporting, assets.unknown),
-            expected,
-            "one stored session against {reported} reported"
-        );
+            assert_eq!(
+                covered.get(&lagging_partial_id),
+                Some(&expected),
+                "one stored session against {reported} reported, health {health:?}"
+            );
+        }
     }
     Ok(())
 }

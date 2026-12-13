@@ -65,11 +65,11 @@ just run
    A federation's balance is also unknown in samples and `/federations/totals`
    while its contiguous session ingestion is more than one session behind the
    count reported by a quorum of its guardians (or lacks recent guardian
-   health). One session is allowed because a session that has just closed can
-   take about a minute to be stored. In the federation list and detail, an
-   offline federation is checked against its guardians' last retained quorum
-   report, however old, with no session allowed; without one its balance is
-   unknown.
+   health). One session is allowed, once at least one is stored, because a
+   session that has just closed can take about a minute to be stored. In the
+   federation list and detail, an offline federation is checked against its
+   guardians' last retained quorum report, however old, with no session
+   allowed; without one its balance is unknown.
    Every hour the collector also estimates each of the previous 90 UTC days
    that has no sample: each federation's wallet balance in Observer's own ledger
    less the peg-ins and plus the peg-outs dated after that day, read in one database
