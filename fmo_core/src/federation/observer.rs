@@ -55,6 +55,8 @@ const MAX_INVALID_LEDGER_EXAMPLES: usize = 8;
 const COMPARISON_DAYS: i32 = 14;
 const RECENT_MONTHS: i32 = 12;
 const LIVE_GUARDIAN_LOOKBACK_MINUTES: i32 = 5;
+/// Sessions a live balance may trail the guardians by while one is stored
+const LIVE_SESSION_LAG: u64 = 1;
 const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v0.sql"),
     include_str!("../../schema/v1.sql"),
@@ -2864,9 +2866,10 @@ async fn query_asset_snapshots(
 }
 
 /// Wallet ledger balances gated on contiguous session ingestion reaching
-/// guardian-reported session counts. Without `health`, every federation needs
-/// fresh guardian health (within 5 minutes); with `health`, offline
-/// federations are checked against their last quorum report, if any.
+/// guardian-reported session counts, less `LIVE_SESSION_LAG` once a session is
+/// stored. Without `health`, every federation needs fresh guardian health
+/// (within 5 minutes); with `health`, offline federations must fully reach
+/// their last quorum report, if any.
 async fn covered_wallet_assets(
     client: &impl GenericClient,
     federations: &[Federation],
@@ -2918,7 +2921,12 @@ async fn covered_wallet_assets(
                     .get(&id)
                     .is_some_and(|&reported| stored >= reported)
             }
-            _ => recent.get(&id).is_some_and(|&reported| stored >= reported),
+            _ => {
+                let lag = if stored > 0 { LIVE_SESSION_LAG } else { 0 };
+                recent
+                    .get(&id)
+                    .is_some_and(|&reported| stored.saturating_add(lag) >= reported)
+            }
         };
         if !is_covered {
             covered.insert(id, None);
