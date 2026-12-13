@@ -1875,6 +1875,24 @@ async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> any
         stored_custody(&pool).await?.is_empty(),
         "a sample with only lagging active federations must not persist zero or partial assets"
     );
+
+    for (reported, expected) in [(2_i64, (1_200, 2, 1)), (3, (700, 1, 2))] {
+        pool.get()
+            .await?
+            .execute(
+                "UPDATE guardian_health
+                 SET status = jsonb_build_object('federation', jsonb_build_object('session_count', $2::bigint))
+                 WHERE federation_id = $1",
+                &[&lagging_partial_key, &reported],
+            )
+            .await?;
+        let assets = observer.active_assets(&all_online).await?;
+        assert_eq!(
+            (assets.held.msats, assets.reporting, assets.unknown),
+            expected,
+            "one stored session against {reported} reported"
+        );
+    }
     Ok(())
 }
 
