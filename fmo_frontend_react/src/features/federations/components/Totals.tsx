@@ -17,6 +17,7 @@ import { SummaryTrend } from './SummaryTrend';
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
+const transactionCount = (count: number) => count === 1 ? 'transaction' : 'transactions';
 const valueClass = 'font-semibold leading-tight tracking-tight text-ink tabular';
 const shortDay = { month: 'short', day: 'numeric' } as const;
 const shortMonth = { month: 'short', year: 'numeric' } as const;
@@ -38,7 +39,7 @@ function FederationRing({ active, offline, total }: FederationRingCounts) {
     return arc;
   });
   return (
-    <div className="flex flex-col items-start gap-3">
+    <div className="flex flex-col items-center gap-3">
       <span className="relative inline-flex size-24 shrink-0 items-center justify-center">
         <svg viewBox="0 0 36 36" aria-hidden="true" className="absolute inset-0 -rotate-90">
           {arcs.map((arc) => (
@@ -83,14 +84,14 @@ function changeDetail(id: string, name: string, change: number, description: str
 }
 
 function sampleActivity(sample: TransactionSample) {
-  return `${formatNumber(sample.count)} ${sample.count === 1 ? 'transaction' : 'transactions'} · ${formatBitcoinAmount(sample.volume)} volume`;
+  return `${formatBitcoinAmount(sample.volume)} volume · ${formatNumber(sample.count)} ${transactionCount(sample.count)}`;
 }
 
 function monthSampleDetail(id: string, sample: TransactionSample): SummaryDetail {
   const month = `${formatUtcDate(sample.day, longMonth)} (UTC)`;
   return {
     id,
-    label: `Monthly transactions, ${month}`,
+    label: `Monthly volume, ${month}`,
     trigger: <span aria-hidden="true" className="pointer-events-none size-full rounded-sm bg-ink/5 opacity-0 group-hover/point:opacity-100 group-focus-visible/point:opacity-100 group-aria-expanded/point:opacity-100" />,
     triggerClassName: 'group/point flex size-full cursor-default items-center justify-center rounded-sm focus-visible:outline-offset-[-2px]',
     content: <><strong className="text-ink">{month}</strong><br />{sampleActivity(sample)}</>,
@@ -101,7 +102,7 @@ function weekSampleDetail(id: string, sample: TransactionSample): SummaryDetail 
   const date = `Week ending ${formatUtcDate(sample.day)} (UTC)`;
   return {
     id,
-    label: `Weekly transactions, ${date}`,
+    label: `Weekly volume, ${date}`,
     trigger: <span aria-hidden="true" className="pointer-events-none h-full w-px bg-accent opacity-0 group-hover/point:opacity-60 group-focus-visible/point:opacity-60 group-aria-expanded/point:opacity-60" />,
     triggerClassName: 'group/point flex size-full cursor-default items-center justify-center rounded-sm focus-visible:outline-offset-[-2px]',
     content: <><strong className="text-ink">{date}</strong><br />{sampleActivity(sample)}</>,
@@ -134,11 +135,13 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
   return (
     <div className={`relative flex min-w-0 flex-col px-4 pt-3 pb-3 sm:px-6 lg:pt-4 ${className}`}>
       <dt className="text-xs font-medium text-ink-2 sm:text-sm">{label}</dt>
-      <dd className={`${valueClass} mt-1.5 text-2xl sm:text-3xl`} title={activity ? formatNumber(activity.num_transactions) : undefined}>
-        {loading ? '…' : activity ? compact.format(activity.num_transactions) : '—'}
+      <dd className={`${valueClass} mt-1.5 text-2xl sm:text-3xl`}>
+        {loading ? '…' : activity ? (
+          <>{formatBitcoinAmount(activity.amount_transferred).slice(0, -4)} <span className="text-sm font-medium tracking-normal text-ink-2 sm:text-base">BTC</span></>
+        ) : '—'}
       </dd>
-      <dd className="mt-1 text-xs text-ink-2 tabular sm:text-sm">
-        {activity && <>{formatBitcoinAmount(activity.amount_transferred)} <span className="text-xs text-ink-3">volume</span></>}
+      <dd className="mt-1 text-xs text-ink-2 tabular sm:text-sm" title={activity ? formatNumber(activity.num_transactions) : undefined}>
+        {activity && <>{compact.format(activity.num_transactions)} <span className="text-xs text-ink-3">{transactionCount(activity.num_transactions)}</span></>}
       </dd>
       {pending && <dd className="mt-1 text-xs text-warn-ink">Partial data</dd>}
       {detail && (
@@ -147,7 +150,7 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
           {caption && <span className="text-xs text-ink-3">{caption}</span>}
         </dd>
       )}
-      {trend.some((count) => count > 0) && (
+      {trend.some((value) => value > 0) && (
         <dd className="mt-auto pt-1.5">
           <div role="group" aria-label={`${label} trend`} className="relative mx-1 h-12 lg:h-14">
             {bars ? <SummaryBars className="pointer-events-none absolute inset-0" values={trend} /> : (
@@ -177,7 +180,7 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
   );
 }
 
-export function Totals({ data: totals, loading, failed, searching = false }: ReturnType<typeof useTotals> & { searching?: boolean }) {
+export function Totals({ data: totals, loading, failed }: ReturnType<typeof useTotals>) {
   const id = useId();
   const [expanded, setExpanded] = useState<string | null>(null);
   const disclosure = { expanded, toggle: (next: string) => setExpanded((open) => open === next ? null : next) };
@@ -189,7 +192,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
   const assets = activeAssetsStat(totals);
   const today = new Date();
   const { weekly, weeklyTrend } = transactionSummary(totals, today);
-  const weeklyCounts = weeklyTrend.map((sample) => sample.count);
+  const weeklyVolumes = weeklyTrend.map((sample) => sample.volume);
   const weeklyPoints = weeklyTrend.map((sample, index) => weekSampleDetail(`${id}-week-${index}`, sample));
   const lastDay = new Date(today);
   lastDay.setUTCDate(today.getUTCDate() - 1);
@@ -203,7 +206,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
   const estimatedCustody = custodySeries.some((snapshot) => snapshot?.estimated);
   const custodyHistory = `/activity#${CUSTODY_HISTORY_ID}`;
   const loadingTotals = loading && !totals;
-  const breakdown = loadingTotals || searching ? null : federationRingCounts(totals);
+  const breakdown = loadingTotals ? null : federationRingCounts(totals);
   const observed = totals?.observed_federations;
   const federationCount = observed ?? totals?.federations;
   const federationLabel = totals && observed == null ? 'Reachable Public Federations' : 'Public Federations';
@@ -222,16 +225,16 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
       : assets.title,
   };
   const custodyNote = changeDetail(`${id}-balance`, 'The observed subtotal', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out. The active federations can differ between the two days, so one going offline or returning moves this too.');
-  const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly transactions', weeklyChange(weeklyCounts), 'The line shows the rolling seven-day count.');
+  const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly volume', weeklyChange(weeklyVolumes), 'The line shows the rolling seven-day volume.');
   const months = monthlySummary(totals, today);
-  const monthCounts = months.map((sample) => sample.count);
+  const monthVolumes = months.map((sample) => sample.volume);
   const monthPoints = months.map((sample, index) => monthSampleDetail(`${id}-month-${index}`, sample));
   const [previousMonth, lastMonth] = months.slice(-2).map((sample) => sample.day);
   const monthNote = lastMonth && changeDetail(
     `${id}-monthly`,
-    'Monthly transactions',
-    weeklyChange(monthCounts.slice(-2)),
-    'The bars show each of the last 12 completed UTC months.',
+    'Monthly volume',
+    weeklyChange(monthVolumes.slice(-2)),
+    'The bars show the volume of each of the last 12 completed UTC months.',
     'percent',
     {
       heading: `${formatUtcDate(lastMonth, longMonth)} vs ${formatUtcDate(previousMonth, longMonth)}`,
@@ -251,7 +254,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
           <>
             <dd className={`${valueClass} order-1 text-lg xl:hidden`}>{formatNumber(breakdown.active)}</dd>
             <dd className="order-3 text-xs text-ink-3 xl:hidden">of {formatNumber(breakdown.total)}</dd>
-            <dd className="hidden xl:my-auto xl:block xl:pt-3">
+            <dd className="hidden xl:my-auto xl:block xl:self-center xl:pt-3">
               <FederationRing {...breakdown} />
             </dd>
             <dd className="order-4 ml-auto text-xs text-ink-3 tabular xl:hidden">
@@ -271,12 +274,9 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
           BTC Reported
           <SummaryInfo detail={custodyScope} disclosure={disclosure} />
         </dt>
-        <dd className={`${valueClass} mt-1 flex items-center gap-2 text-4xl`}>
+        <dd className={`${valueClass} mt-1 text-4xl wrap-break-word`}>
           {loadingTotals ? '…' : assets.kind === 'held' ? (
-            <>
-              <span aria-hidden="true" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-2xl font-normal text-canvas">₿</span>
-              <span className="min-w-0 wrap-break-word">{formatBitcoinAmount(assets.msat).slice(0, -4)}{' '}<span className="text-lg font-medium tracking-normal text-ink-2 sm:text-xl">BTC</span></span>
-            </>
+            <>{formatBitcoinAmount(assets.msat).slice(0, -4)} <span className="text-lg font-medium tracking-normal text-ink-2 sm:text-xl">BTC</span></>
           ) : <span className="text-2xl">Unavailable</span>}
         </dd>
         <dd className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3 lg:mt-1.5">
@@ -304,10 +304,10 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
       <SummaryNote label="Custody details" details={[custodyScope, custodyNote]} disclosure={disclosure} />
       <TransactionTotal
         className="border-t border-line xl:border-t-0"
-        label="Weekly Transactions"
+        label="Weekly Volume"
         activity={weekly}
         loading={loadingTotals}
-        trend={weeklyCounts}
+        trend={weeklyVolumes}
         days={weeklyTrend.map((sample) => sample.day)}
         points={weeklyPoints}
         detail={weeklyNote}
@@ -316,10 +316,10 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
       />
       <TransactionTotal
         className="border-t border-l border-line xl:border-t-0"
-        label="Lifetime Transactions"
+        label="Lifetime Volume"
         activity={totals ? { num_transactions: totals.tx_count, amount_transferred: totals.tx_volume } : null}
         loading={loadingTotals}
-        trend={monthCounts}
+        trend={monthVolumes}
         days={months.map((sample) => sample.day)}
         points={monthPoints}
         detail={monthNote}
@@ -327,7 +327,7 @@ export function Totals({ data: totals, loading, failed, searching = false }: Ret
         bars
         disclosure={disclosure}
       />
-      <SummaryNote label="Transaction details" details={[weeklyNote, monthNote, ...weeklyPoints, ...monthPoints]} disclosure={disclosure} />
+      <SummaryNote label="Volume details" details={[weeklyNote, monthNote, ...weeklyPoints, ...monthPoints]} disclosure={disclosure} />
     </dl>
   );
 }

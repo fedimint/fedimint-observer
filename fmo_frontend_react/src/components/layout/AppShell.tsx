@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { FederationSearchBox } from '../../features/federations/components/FederationSearchBox';
+import { useFederationSearch } from '../../features/federations/hooks/useFederationSearch';
 import type { Theme } from '../../hooks/useTheme';
 import { Icon, type IconName } from '../ui/Icon';
 
@@ -8,61 +10,122 @@ interface NavItem {
   label: string;
   icon: IconName;
   end?: boolean;
-  badge?: ReactNode;
+  preview?: boolean;
 }
 
-interface NavGroup {
-  label: string;
-  items: NavItem[];
+const EXPLORE: (NavItem & { shortLabel: string })[] = [
+  { to: '/', label: 'Public federations', shortLabel: 'Federations', icon: 'federations', end: true },
+  { to: '/activity', label: 'Public federation activity', shortLabel: 'Activity', icon: 'signal' },
+  { to: '/nostr', label: 'Nostr announcements', shortLabel: 'Nostr', icon: 'nostr' },
+];
+
+const MANIFOLD: (NavItem & { description: string })[] = [
+  { to: '/manifold/guardians', label: 'Guardian directory', description: 'Guardians available to operate federation seats', icon: 'directory' },
+  { to: '/manifold/flip', label: 'FLIP providers', description: 'Liquidity providers announced on Nostr', icon: 'liquidity', preview: true },
+];
+
+const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
+  { label: 'Explore', items: EXPLORE },
+  { label: 'Manifold', items: MANIFOLD },
+];
+
+const barItem = 'flex h-8 items-center rounded-lg px-2.5 text-sm font-medium whitespace-nowrap transition-colors';
+const iconButton = 'inline-flex size-8 items-center justify-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink';
+
+function linkTone(isActive: boolean) {
+  return isActive ? 'bg-surface-3 font-medium text-ink' : 'text-ink-2 hover:bg-surface-2 hover:text-ink';
 }
 
-function navGroups(): NavGroup[] {
-  const groups: NavGroup[] = [
-    {
-      label: 'Explore',
-      items: [
-        { to: '/', label: 'Public federations', icon: 'federations', end: true },
-        { to: '/activity', label: 'Public federation activity', icon: 'signal' },
-        { to: '/nostr', label: 'Nostr announcements', icon: 'nostr' },
-      ],
-    },
-  ];
-  groups.push({
-    label: 'Manifold',
-    items: [
-      {
-        to: '/manifold/guardians',
-        label: 'Guardian directory',
-        icon: 'directory',
-      },
-      { to: '/manifold/flip', label: 'FLIP providers', icon: 'liquidity', badge: <NavTag>Preview</NavTag> },
-    ],
-  });
-  return groups;
+function PreviewTag() {
+  return <span className="font-mono text-xs font-normal text-manifold-ink">Preview</span>;
 }
 
-function NavTag({ children }: { children: ReactNode }) {
+/** Manifold's pages behind one button; a choice, Escape, or a click or focus elsewhere closes it */
+function ManifoldMenu() {
+  const { pathname } = useLocation();
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLLIElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const isActive = MANIFOLD.some((item) => pathname.startsWith(item.to));
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const closeFromOutside = (event: Event) => {
+      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeFromOutside, { signal });
+    document.addEventListener('focusin', closeFromOutside, { signal });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      button.current?.focus();
+    }, { signal });
+    return () => controller.abort();
+  }, [open]);
+
   return (
-    <span className="ml-auto font-mono text-xs text-manifold-ink">
-      {children}
-    </span>
+    <li ref={menu} className="relative">
+      <button
+        ref={button}
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-current={isActive ? 'true' : undefined}
+        onClick={() => setOpen((was) => !was)}
+        className={`${barItem} gap-1 pr-2 ${linkTone(isActive)}`}
+      >
+        Manifold
+        <Icon name="chevronDown" className={`size-4 text-ink-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <ul id={panelId} className="absolute top-full left-0 mt-2 w-80 rounded-xl border border-line-strong bg-surface p-1.5 shadow-xl">
+          {MANIFOLD.map((item) => (
+            <li key={item.to}>
+              <NavLink
+                to={item.to}
+                onClick={() => setOpen(false)}
+                className={({ isActive }) => `block rounded-lg px-2.5 py-2 transition-colors ${linkTone(isActive)}`}
+              >
+                <span className="flex items-center justify-between gap-2 text-sm font-medium text-ink">
+                  {item.label}
+                  {item.preview && <PreviewTag />}
+                </span>
+                <span className="mt-0.5 block text-xs font-normal text-ink-3">{item.description}</span>
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
-function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () => void; collapsed?: boolean }) {
+function TopNav({ onNavigate }: { onNavigate: () => void }) {
   return (
-    <nav aria-label="Main" className={`flex-1 space-y-6 overflow-y-auto py-4 scrollbar-thin ${collapsed ? 'px-2' : 'px-3'}`}>
-      {navGroups().map((group) => (
+    <nav aria-label="Main" className="hidden lg:block">
+      <ul className="flex items-center gap-1">
+        {EXPLORE.map((item) => (
+          <li key={item.to}>
+            <NavLink to={item.to} end={item.end} onClick={onNavigate} className={({ isActive }) => `${barItem} ${linkTone(isActive)}`}>
+              {item.shortLabel}
+            </NavLink>
+          </li>
+        ))}
+        <ManifoldMenu />
+      </ul>
+    </nav>
+  );
+}
+
+function MenuNav({ onNavigate }: { onNavigate: () => void }) {
+  return (
+    <nav aria-label="Main" className="flex-1 space-y-6 overflow-y-auto px-3 py-4 scrollbar-thin">
+      {NAV_GROUPS.map((group) => (
         <div key={group.label}>
-          {collapsed ? (
-            <div className="mx-2 mb-2 border-t border-line" aria-hidden="true" />
-          ) : (
-            <div className={`meta-label mb-2 px-2 ${
-              group.label === 'Manifold' ? 'text-manifold-ink' : 'text-ink-3'
-            }`}>
-              {group.label}
-            </div>
-          )}
+          <div className="meta-label mb-2 px-2">{group.label}</div>
           <ul className="space-y-0.5">
             {group.items.map((item) => (
               <li key={item.to}>
@@ -70,19 +133,11 @@ function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () => void
                   to={item.to}
                   end={item.end}
                   onClick={onNavigate}
-                  title={collapsed ? item.label : undefined}
-                  aria-label={collapsed ? item.label : undefined}
-                  className={({ isActive }) =>
-                    `group flex h-8 items-center gap-2.5 rounded-lg text-sm transition-colors ${collapsed ? 'justify-center px-0' : 'px-2'} ${
-                      isActive
-                        ? `bg-surface-3 font-medium text-ink ${group.label === 'Manifold' ? 'shadow-[inset_2px_0_0_var(--fmo-manifold)]' : 'shadow-[inset_2px_0_0_var(--fmo-accent)]'}`
-                        : 'text-ink-2 hover:bg-surface-2 hover:text-ink'
-                    }`
-                  }
+                  className={({ isActive }) => `group flex h-8 items-center gap-2.5 rounded-lg px-2 text-sm transition-colors ${linkTone(isActive)} ${isActive ? 'shadow-[inset_2px_0_0_var(--fmo-accent)]' : ''}`}
                 >
                   <Icon name={item.icon} className="size-4 text-ink-3 group-hover:text-ink-2" />
-                  {!collapsed && <span className="truncate">{item.label}</span>}
-                  {!collapsed && item.badge}
+                  <span className="truncate">{item.label}</span>
+                  {item.preview && <span className="ml-auto"><PreviewTag /></span>}
                 </NavLink>
               </li>
             ))}
@@ -96,67 +151,47 @@ function SidebarNav({ onNavigate, collapsed = false }: { onNavigate?: () => void
 const THEME_LABEL: Record<Theme, string> = { light: 'Light', dark: 'Dark', auto: 'System' };
 const THEME_ICON: Record<Theme, IconName> = { light: 'sun', dark: 'moon', auto: 'monitor' };
 
-function SidebarFooter({ theme, onToggleTheme, collapsed = false }: { theme: Theme; onToggleTheme: () => void; collapsed?: boolean }) {
+function ThemeButton({ theme, onToggleTheme, showLabel = false }: { theme: Theme; onToggleTheme: () => void; showLabel?: boolean }) {
   return (
-    <div className={`flex items-center gap-1 border-t border-line py-3 ${collapsed ? 'flex-col px-2' : 'px-3'}`}>
-      <button
-        type="button"
-        onClick={onToggleTheme}
-        title={collapsed ? THEME_LABEL[theme] : undefined}
-        className={`inline-flex h-8 items-center gap-2 rounded-lg text-xs text-ink-2 hover:bg-surface-2 hover:text-ink ${
-          collapsed ? 'size-8 justify-center' : 'flex-1 px-2'
-        }`}
-        aria-label={`Theme: ${THEME_LABEL[theme]}. Switch theme`}
-      >
-        <Icon name={THEME_ICON[theme]} className="size-4" />
-        {!collapsed && THEME_LABEL[theme]}
-      </button>
-      <a
-        href="https://github.com/fedimint/fedimint-observer"
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Fedimint Observer source on GitHub"
-        className="inline-flex size-8 items-center justify-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink"
-      >
-        <Icon name="github" className="size-4" />
-      </a>
-    </div>
+    <button
+      type="button"
+      onClick={onToggleTheme}
+      title={showLabel ? undefined : `Theme: ${THEME_LABEL[theme]}`}
+      aria-label={`Theme: ${THEME_LABEL[theme]}. Switch theme`}
+      className={showLabel
+        ? 'inline-flex h-8 flex-1 items-center gap-2 rounded-lg px-2 text-xs text-ink-2 hover:bg-surface-2 hover:text-ink'
+        : iconButton}
+    >
+      <Icon name={THEME_ICON[theme]} className="size-4" />
+      {showLabel && THEME_LABEL[theme]}
+    </button>
   );
 }
 
-function Brand() {
+function SourceLink() {
   return (
-    <Link to="/" className="flex items-center gap-2.5">
-      <img src="/fedimint.png" width="128" height="125" className="h-7 w-auto" alt="" />
-      <span className="leading-tight">
-        <span className="block text-sm font-semibold text-ink">Fedimint Observer</span>
+    <a
+      href="https://github.com/fedimint/fedimint-observer"
+      target="_blank"
+      rel="noreferrer"
+      aria-label="Fedimint Observer source on GitHub"
+      className={iconButton}
+    >
+      <Icon name="github" className="size-4" />
+    </a>
+  );
+}
+
+function Brand({ onNavigate }: { onNavigate: () => void }) {
+  return (
+    <Link to="/" onClick={onNavigate} className="flex shrink-0 items-center gap-2.5">
+      <img src="/fedimint.png" width="128" height="125" className="h-7 w-auto lg:h-8.5" alt="" />
+      <span className="leading-tight whitespace-nowrap">
+        <span className="block text-sm font-semibold text-ink lg:text-base lg:leading-tight">Fedimint Observer</span>
         <span className="block text-xs text-ink-3">Public federation monitor</span>
       </span>
     </Link>
   );
-}
-
-const SIDEBAR_KEY = 'fmo-sidebar-collapsed';
-
-/** The desktop sidebar's collapsed state, remembered per browser when storage allows */
-function useSidebarCollapsed(): [boolean, () => void] {
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem(SIDEBAR_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggle = () =>
-    setCollapsed((was) => {
-      try {
-        window.localStorage.setItem(SIDEBAR_KEY, was ? '0' : '1');
-      } catch {
-        // Keep the in-memory choice.
-      }
-      return !was;
-    });
-  return [collapsed, toggle];
 }
 
 interface AppShellProps {
@@ -165,13 +200,14 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-/** Persistent sidebar on large screens; below that, a top bar whose menu button opens the navigation as a dropdown under it */
+/** Sticky top bar lined up with the page content, so screenshots carry the brand; below `lg` its links move into a menu and its search into the home page */
 export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
   const { pathname } = useLocation();
+  const { setSearchQuery } = useFederationSearch();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
+  const clearSearch = () => setSearchQuery('');
 
   useEffect(() => setMenuOpen(false), [pathname]);
   useEffect(() => {
@@ -194,45 +230,28 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
       </a>
 
 
-      <aside
-        id="desktop-sidebar"
-        className={`fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-line bg-surface lg:flex ${
-          collapsed ? 'w-16' : 'w-60'
-        }`}
-      >
-        <div className={`flex h-14 items-center border-b border-line ${collapsed ? 'justify-center px-2' : 'justify-between pl-4 pr-2'}`}>
-          {!collapsed && <Brand />}
+      <header className="sticky top-0 z-30 h-14 border-b border-line bg-surface/95 backdrop-blur lg:h-16">
+        <div className="mx-auto flex size-full max-w-[1920px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 xl:gap-8">
+          <Brand onNavigate={clearSearch} />
+          <TopNav onNavigate={clearSearch} />
+          <FederationSearchBox className="ml-auto hidden max-w-xl flex-1 lg:block [&_input]:bg-surface-2" />
+          <div className="hidden items-center gap-1 lg:flex">
+            <ThemeButton theme={theme} onToggleTheme={onToggleTheme} />
+            <SourceLink />
+          </div>
           <button
+            ref={menuButton}
             type="button"
-            onClick={toggleCollapsed}
-            aria-expanded={!collapsed}
-            aria-controls="desktop-sidebar"
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="inline-flex size-8 items-center justify-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-navigation"
+            aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}
+            className="inline-flex size-9 items-center justify-center rounded-lg text-ink-2 hover:bg-surface-3 lg:hidden"
           >
-            <Icon name="sidebar" className="size-4" />
+            <Icon name={menuOpen ? 'close' : 'menu'} className="size-5" />
           </button>
         </div>
-        <SidebarNav collapsed={collapsed} />
-        <SidebarFooter theme={theme} onToggleTheme={onToggleTheme} collapsed={collapsed} />
-      </aside>
-
-
-      <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-4 backdrop-blur lg:hidden">
-        <Brand />
-        <button
-          ref={menuButton}
-          type="button"
-          onClick={() => setMenuOpen((open) => !open)}
-          aria-expanded={menuOpen}
-          aria-controls="mobile-navigation"
-          aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}
-          className="inline-flex size-9 items-center justify-center rounded-lg text-ink-2 hover:bg-surface-3"
-        >
-          <Icon name={menuOpen ? 'close' : 'menu'} className="size-5" />
-        </button>
-      </div>
+      </header>
       {menuOpen && (
         <div className="fixed inset-0 top-14 z-30 lg:hidden" role="presentation" onMouseDown={() => setMenuOpen(false)}>
           <div className="absolute inset-0 bg-black/40" />
@@ -241,19 +260,20 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
             id="mobile-navigation"
             ref={drawer}
             onMouseDown={(event) => event.stopPropagation()}
-            className="absolute top-2 right-4 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100vw-2rem)] origin-top-right flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
+            className="absolute top-2 right-4 sm:right-6 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100vw-2rem)] origin-top-right flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
           >
-            <SidebarNav onNavigate={() => setMenuOpen(false)} />
-            <SidebarFooter theme={theme} onToggleTheme={onToggleTheme} />
+            <MenuNav onNavigate={() => { setMenuOpen(false); clearSearch(); }} />
+            <div className="flex items-center gap-1 border-t border-line px-3 py-3">
+              <ThemeButton theme={theme} onToggleTheme={onToggleTheme} showLabel />
+              <SourceLink />
+            </div>
           </div>
         </div>
       )}
 
-      <div className={collapsed ? 'lg:pl-16' : 'lg:pl-60'}>
-        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1440px] px-4 pt-6 pb-12 outline-none sm:px-6 sm:pt-8 lg:px-8">
-          {children}
-        </main>
-      </div>
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1920px] px-4 pt-6 pb-12 outline-none sm:px-6 sm:pt-8 lg:px-8">
+        {children}
+      </main>
     </div>
   );
 }

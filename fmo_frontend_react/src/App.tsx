@@ -2,6 +2,7 @@ import { lazy, Suspense, type ComponentType } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation, useParams } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary, ReloadMessage } from './components/ui/ErrorBoundary';
+import { FederationSearchProvider } from './features/federations/components/FederationSearchProvider';
 import { Home } from './pages/Home';
 import { useTheme } from './hooks/useTheme';
 import {
@@ -73,9 +74,11 @@ function App() {
 
   return (
     <Router>
-      <AppShell theme={theme} onToggleTheme={toggleTheme}>
-        <AppRoutes />
-      </AppShell>
+      <FederationSearchProvider>
+        <AppShell theme={theme} onToggleTheme={toggleTheme}>
+          <AppRoutes />
+        </AppShell>
+      </FederationSearchProvider>
     </Router>
   );
 }

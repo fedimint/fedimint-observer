@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { api } from '../../../services/api';
-import { isInviteCodeQuery, lookupForInput, searchKey, type InviteLookup } from '../lib/federationList';
+import { isInviteCodeQuery, keepsFederationSearch, lookupForInput, searchKey, type InviteLookup } from '../lib/federationList';
 
 interface InFlightLookup {
   query: string;
   controller: AbortController;
 }
 
-/** Search query plus explicit invite lookup, keyed by query */
-export function useFederationSearch() {
+/** Search query plus explicit invite lookup, keyed by query; kept out of the URL because an invite can carry a secret */
+export function useFederationSearchState() {
+  const { pathname } = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
   const [lookup, setLookup] = useState<InviteLookup | null>(null);
   const inFlightRef = useRef<InFlightLookup | null>(null);
@@ -35,6 +37,10 @@ export function useFederationSearch() {
     },
     [abortInFlight],
   );
+
+  useEffect(() => {
+    if (!keepsFederationSearch(pathname)) changeSearchQuery('');
+  }, [pathname, changeSearchQuery]);
 
   const resolveInvite = useCallback(async () => {
     const query = searchKey(searchQuery);
@@ -67,4 +73,13 @@ export function useFederationSearch() {
     isResolvingInvite,
     lookupError,
   };
+}
+
+export const FederationSearchContext = createContext<ReturnType<typeof useFederationSearchState> | null>(null);
+
+/** The one search shared by the top bar and the federation list */
+export function useFederationSearch() {
+  const search = useContext(FederationSearchContext);
+  if (!search) throw new Error('useFederationSearch must be used within a FederationSearchProvider');
+  return search;
 }

@@ -26,6 +26,11 @@ export function lookupForInput(lookup: InviteLookup | null, input: string): Invi
   return lookup && lookup.query === searchKey(input) ? lookup : null;
 }
 
+/** Pages that keep the search text: the list, and a federation opened from it, so Back still shows the matches */
+export function keepsFederationSearch(pathname: string): boolean {
+  return pathname === '/' || pathname.startsWith('/federations/');
+}
+
 
 export interface ActivityScale {
   maxTransaction: number;

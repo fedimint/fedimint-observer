@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   isInviteCodeQuery,
+  keepsFederationSearch,
   lookupForInput,
   normalizeSearchInput,
   observedSessionSpan,
@@ -53,6 +54,15 @@ test('lookupForInput returns a lookup only for the query that started it', () =>
   assert.equal(lookupForInput(loadingA, queryB), null);
   assert.equal(lookupForInput(errorA, queryB), null);
   assert.equal(lookupForInput(errorA, queryA), errorA);
+});
+
+test('keepsFederationSearch keeps the search between the list and a federation only', () => {
+  for (const pathname of ['/', '/federations/245806c0', '/federations/245806c0/gateways/v2']) {
+    assert.equal(keepsFederationSearch(pathname), true, pathname);
+  }
+  for (const pathname of ['/activity', '/nostr', '/manifold/guardians', '/manifold/flip', '/federations-old']) {
+    assert.equal(keepsFederationSearch(pathname), false, pathname);
+  }
 });
 
 test('observedSessionSpan shows both bounds as a UTC range with an estimate note', () => {
