@@ -166,7 +166,8 @@ async fn postgres_clock_registration_repairs_populated_upgrades() -> anyhow::Res
     let multiple = federation(2, &[5, 6])?;
     let mut db = pool.get().await?;
     // v12 creates separate module schemas even with a private search_path.
-    // Namespace those two schemas too, so a repeat or concurrent run starts clean.
+    // Namespace those two schemas too, so a repeat or concurrent run starts
+    // clean.
     let backend: i32 = db.query_one("SELECT pg_backend_pid()", &[]).await?.get(0);
     let schema = format!("fmo_test_clock_upgrade_{backend}");
     let wallet_schema = format!("{schema}_wallet");

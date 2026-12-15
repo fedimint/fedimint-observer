@@ -150,7 +150,8 @@ async fn postgres_operated_seats_prefer_observed_federation_names() -> anyhow::R
         }
     }
 
-    // The last metadata snapshot has a non-string name. Blank the config name too.
+    // The last metadata snapshot has a non-string name. Blank the config name
+    // too.
     config
         .global
         .meta

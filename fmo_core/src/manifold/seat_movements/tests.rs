@@ -225,7 +225,8 @@ async fn check_moves(client: &mut Client) -> anyhow::Result<()> {
     assert_eq!(returned.new_fman_pubkey, prior[2].fman_pubkey);
     assert_eq!(returned.observed_at, observed(5));
 
-    // Adding a new move between page requests leaves the bookmarked page stable.
+    // Adding a new move between page requests leaves the bookmarked page
+    // stable.
     let tail = read_seat_movements(
         client,
         federation,
