@@ -1,7 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useReducer, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api } from '../../../services/api';
-import { isInviteCodeQuery, keepsFederationSearch, lookupForInput, searchKey, type InviteLookup } from '../lib/federationList';
+import {
+  INITIAL_FEDERATION_SEARCH,
+  isInviteCodeQuery,
+  keepsFederationSearch,
+  lookupForInput,
+  reduceFederationSearch,
+  searchKey,
+} from '../lib/federationList';
 
 interface InFlightLookup {
   query: string;
@@ -11,8 +18,7 @@ interface InFlightLookup {
 /** Search query plus explicit invite lookup, keyed by query; kept out of the URL because an invite can carry a secret */
 export function useFederationSearchState() {
   const { pathname } = useLocation();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [lookup, setLookup] = useState<InviteLookup | null>(null);
+  const [{ searchQuery, lookup }, dispatch] = useReducer(reduceFederationSearch, INITIAL_FEDERATION_SEARCH);
   const inFlightRef = useRef<InFlightLookup | null>(null);
 
   const current = lookupForInput(lookup, searchQuery);
@@ -29,18 +35,19 @@ export function useFederationSearchState() {
 
   const changeSearchQuery = useCallback(
     (value: string) => {
-      setSearchQuery(value);
       if (inFlightRef.current && inFlightRef.current.query !== searchKey(value)) {
         abortInFlight();
-        setLookup((prev) => (prev?.status === 'loading' ? null : prev));
       }
+      dispatch({ type: 'input', value });
     },
     [abortInFlight],
   );
 
   useEffect(() => {
-    if (!keepsFederationSearch(pathname)) changeSearchQuery('');
-  }, [pathname, changeSearchQuery]);
+    if (keepsFederationSearch(pathname)) return;
+    abortInFlight();
+    dispatch({ type: 'route_change', pathname });
+  }, [pathname, abortInFlight]);
 
   const resolveInvite = useCallback(async () => {
     const query = searchKey(searchQuery);
@@ -49,15 +56,15 @@ export function useFederationSearchState() {
     abortInFlight();
     const controller = new AbortController();
     inFlightRef.current = { query, controller };
-    setLookup({ query, status: 'loading' });
+    dispatch({ type: 'lookup_start', query });
 
     try {
       const federationId = await api.getFederationIdByInvite(query, controller.signal);
-      if (!controller.signal.aborted) setLookup({ query, status: 'done', federationId });
+      if (!controller.signal.aborted) dispatch({ type: 'lookup_done', query, federationId });
     } catch (err: unknown) {
       if (!controller.signal.aborted) {
         const message = err instanceof Error ? err.message : 'Could not resolve federation ID for this invite code';
-        setLookup({ query, status: 'error', message });
+        dispatch({ type: 'lookup_error', query, message });
       }
     } finally {
       if (inFlightRef.current?.controller === controller) inFlightRef.current = null;

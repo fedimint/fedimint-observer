@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { FederationSearchBox } from '../../features/federations/components/FederationSearchBox';
-import { useFederationSearch } from '../../features/federations/hooks/useFederationSearch';
 import type { Theme } from '../../hooks/useTheme';
 import { Icon, type IconName } from '../ui/Icon';
 
@@ -103,13 +102,13 @@ function ManifoldMenu() {
   );
 }
 
-function TopNav({ onNavigate }: { onNavigate: () => void }) {
+function TopNav() {
   return (
     <nav aria-label="Main" className="hidden lg:block">
       <ul className="flex items-center gap-1">
         {EXPLORE.map((item) => (
           <li key={item.to}>
-            <NavLink to={item.to} end={item.end} onClick={onNavigate} className={({ isActive }) => `${barItem} ${linkTone(isActive)}`}>
+            <NavLink to={item.to} end={item.end} className={({ isActive }) => `${barItem} ${linkTone(isActive)}`}>
               {item.shortLabel}
             </NavLink>
           </li>
@@ -182,9 +181,9 @@ function SourceLink() {
   );
 }
 
-function Brand({ onNavigate }: { onNavigate: () => void }) {
+function Brand() {
   return (
-    <Link to="/" onClick={onNavigate} className="flex shrink-0 items-center gap-2.5">
+    <Link to="/" className="flex shrink-0 items-center gap-2.5">
       <img src="/fedimint.png" width="128" height="125" className="h-7 w-auto lg:h-8.5" alt="" />
       <span className="leading-tight whitespace-nowrap">
         <span className="block text-sm font-semibold text-ink lg:text-base lg:leading-tight">Fedimint Observer</span>
@@ -203,11 +202,9 @@ interface AppShellProps {
 /** Sticky top bar lined up with the page content, so screenshots carry the brand; below `lg` its links move into a menu and its search into the home page */
 export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
   const { pathname } = useLocation();
-  const { setSearchQuery } = useFederationSearch();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
-  const clearSearch = () => setSearchQuery('');
 
   useEffect(() => setMenuOpen(false), [pathname]);
   useEffect(() => {
@@ -232,8 +229,8 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
 
       <header className="sticky top-0 z-30 h-14 border-b border-line bg-surface/95 backdrop-blur lg:h-16">
         <div className="mx-auto flex size-full max-w-[1920px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 xl:gap-8">
-          <Brand onNavigate={clearSearch} />
-          <TopNav onNavigate={clearSearch} />
+          <Brand />
+          <TopNav />
           <FederationSearchBox className="ml-auto hidden max-w-xl flex-1 lg:block [&_input]:bg-surface-2" />
           <div className="hidden items-center gap-1 lg:flex">
             <ThemeButton theme={theme} onToggleTheme={onToggleTheme} />
@@ -262,7 +259,7 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
             onMouseDown={(event) => event.stopPropagation()}
             className="absolute top-2 right-4 sm:right-6 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100vw-2rem)] origin-top-right flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
           >
-            <MenuNav onNavigate={() => { setMenuOpen(false); clearSearch(); }} />
+            <MenuNav onNavigate={() => setMenuOpen(false)} />
             <div className="flex items-center gap-1 border-t border-line px-3 py-3">
               <ThemeButton theme={theme} onToggleTheme={onToggleTheme} showLabel />
               <SourceLink />

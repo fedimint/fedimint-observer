@@ -31,6 +31,48 @@ export function keepsFederationSearch(pathname: string): boolean {
   return pathname === '/' || pathname.startsWith('/federations/');
 }
 
+export interface FederationSearchState {
+  searchQuery: string;
+  lookup: InviteLookup | null;
+}
+
+export const INITIAL_FEDERATION_SEARCH: FederationSearchState = {
+  searchQuery: '',
+  lookup: null,
+};
+
+export type FederationSearchAction =
+  | { type: 'input'; value: string }
+  | { type: 'lookup_start'; query: string }
+  | { type: 'lookup_done'; query: string; federationId: string }
+  | { type: 'lookup_error'; query: string; message: string }
+  | { type: 'route_change'; pathname: string };
+
+/** Keeps the query and lookup across detail-to-list navigation; resets both when leaving the federation section */
+export function reduceFederationSearch(
+  state: FederationSearchState,
+  action: FederationSearchAction,
+): FederationSearchState {
+  switch (action.type) {
+    case 'input': {
+      const nextKey = searchKey(action.value);
+      const nextLookup =
+        nextKey === '' || (state.lookup?.status === 'loading' && state.lookup.query !== nextKey)
+          ? null
+          : state.lookup;
+      return { searchQuery: action.value, lookup: nextLookup };
+    }
+    case 'lookup_start':
+      return { ...state, lookup: { query: action.query, status: 'loading' } };
+    case 'lookup_done':
+      return { ...state, lookup: { query: action.query, status: 'done', federationId: action.federationId } };
+    case 'lookup_error':
+      return { ...state, lookup: { query: action.query, status: 'error', message: action.message } };
+    case 'route_change':
+      return keepsFederationSearch(action.pathname) ? state : INITIAL_FEDERATION_SEARCH;
+  }
+}
+
 
 export interface ActivityScale {
   maxTransaction: number;
