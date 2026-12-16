@@ -1503,7 +1503,8 @@ impl FederationObserver {
         }
         if inserted != 0 && sources > 1 {
             // Pre-v14 rows have no module ID. Re-decode their source using the
-            // normal bounded projector; its cursor and repaired rows move together.
+            // normal bounded projector; its cursor and repaired rows move
+            // together.
             tx.execute(
                 "UPDATE module_cursors SET next_session = 0, updated_at = now()
                  WHERE federation_id = $1 AND module_kind = $2 AND EXISTS (
@@ -2019,7 +2020,8 @@ impl FederationObserver {
 
         let today = Utc::now().date_naive();
         let mut connection = self.connection().await?;
-        // One snapshot, so the counters and the daily and monthly buckets agree.
+        // One snapshot, so the counters and the daily and monthly buckets
+        // agree.
         let transaction = connection
             .build_transaction()
             .isolation_level(IsolationLevel::RepeatableRead)

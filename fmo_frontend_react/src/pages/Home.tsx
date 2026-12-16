@@ -1,9 +1,10 @@
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { ListCard } from '../components/ui/ListCard';
-import { SearchInput } from '../components/ui/SearchInput';
 import { CursorPager } from '../components/ui/CursorPager';
 import { Totals } from '../features/federations/components/Totals';
+import { FederationSearchBox } from '../features/federations/components/FederationSearchBox';
 import { FederationSortControl } from '../features/federations/components/FederationSortControl';
 import { FederationList, FederationListSkeleton } from '../features/federations/components/FederationList';
 import { CollapsibleFederations } from '../features/federations/components/CollapsibleFederations';
@@ -35,12 +36,24 @@ function GroupPager({ group, label, pageSize, onPageSizeChange }: { group: Group
   );
 }
 
+const LG = '(min-width: 64rem)';
+
+/** Scrolls to the matches of a search made in the top bar, unless they already start in the upper half of the window */
+function useMatchesInView(search: string, loaded: boolean) {
+  const start = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!search || !loaded || !start.current || !window.matchMedia(LG).matches) return;
+    const { top } = start.current.getBoundingClientRect();
+    if (top < 0 || top > window.innerHeight / 2) start.current.scrollIntoView();
+  }, [search, loaded]);
+  return start;
+}
+
 export function Home() {
   const totals = useTotals();
   const { sortKey, sortDirection, setSort } = useFederationSort();
   const {
     searchQuery,
-    setSearchQuery,
     isInvite,
     resolveInvite,
     resolvedFederationId,
@@ -53,35 +66,27 @@ export function Home() {
   const active = useFederationGroup('active', search, sortKey, sortDirection, pageSize);
   const offline = useFederationGroup('offline', search, sortKey, sortDirection, pageSize);
   const shutDown = useFederationGroup('shut_down', search, sortKey, sortDirection, pageSize);
+  const matchesStart = useMatchesInView(search, !totals.loading && !active.loading);
   const pagerProps = { pageSize, onPageSizeChange: setPageSize };
 
   const groups = [active, offline, shutDown];
   const noMatches =
     search === wanted && groups.every((g) => g.page !== null && g.error === null && g.total === 0);
   const unobservedFederationId = resolvedFederationId && noMatches ? resolvedFederationId : null;
+  const offersLookup = isInvite && !resolvedFederationId && !isResolvingInvite && noMatches;
+  const hasLookupNote = isResolvingInvite || lookupError !== null || offersLookup;
 
   return (
     <div className="pb-4">
       <div className="mb-6 sm:mb-8">
-        <Totals {...totals} searching={Boolean(search)} />
+        <Totals {...totals} />
       </div>
 
-      <div className="mb-6">
-        <SearchInput
-          value={searchQuery}
-          onChange={setSearchQuery}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && isInvite && !resolvedFederationId && !isResolvingInvite) {
-              resolveInvite();
-            }
-          }}
-          label="Search public federations by name, invite code or ID"
-          clearLabel="Clear federation search"
-          placeholder="Search by name, invite code or ID"
-          size="md"
-        />
+      <div ref={matchesStart} className="scroll-mt-20" />
+      <div className={`mb-6 space-y-2 ${hasLookupNote ? '' : 'lg:hidden'}`}>
+        <FederationSearchBox className="lg:hidden" />
         {isResolvingInvite && (
-          <div role="status" className="flex items-center gap-2 mt-2 text-xs text-accent-ink">
+          <div role="status" className="flex items-center gap-2 text-xs text-accent-ink">
             <svg className="w-3.5 h-3.5 animate-spin" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -90,12 +95,12 @@ export function Home() {
           </div>
         )}
         {lookupError && (
-          <p role="alert" className="mt-2 text-xs text-crit-ink">
+          <p role="alert" className="text-xs text-crit-ink">
             {lookupError}
           </p>
         )}
-        {isInvite && !resolvedFederationId && !isResolvingInvite && noMatches && (
-          <div className="flex items-center justify-between gap-3 p-3 mt-3 text-sm rounded-lg bg-surface-2 border border-line">
+        {offersLookup && (
+          <div className="flex items-center justify-between gap-3 p-3 text-sm rounded-lg bg-surface-2 border border-line">
             <span className="text-ink-2">
               Non-matching invite code. Look up federation ID on Observer API?
             </span>

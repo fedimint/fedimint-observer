@@ -137,7 +137,8 @@ async fn backfill_batch(
             let value: Option<Value> = row.try_get("value")?;
             let verified =
                 verify_observed_bindings(&config, value.as_ref().and_then(Value::as_str));
-            // Leave fresher observations and the historical movement baseline intact.
+            // Leave fresher observations and the historical movement baseline
+            // intact.
             connection
                 .execute(
                     "UPDATE federation_observations

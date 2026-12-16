@@ -33,7 +33,7 @@ src/
     hooks/        its data loading and view state
     lib/          pure functions and constants, no React: unit-testable with `node --test`
   components/ui/  building blocks with no domain knowledge (Panel, Tabs, FilterChips, Modal, …)
-  components/layout/  the app shell (NavBar)
+  components/layout/  the app shell (top bar with the federation search, phone menu)
   hooks/          shared hooks: useApiResource (one request tied to a component), useCursorPages (cursor-paged lists with auto-refresh), useTheme
   services/ types/ utils/   API client, API types, formatting and other helpers shared by features
 ```

@@ -185,7 +185,8 @@ impl ConsensusMetaCache {
                 meta
             }
             None => {
-                // TODO: Coalesce concurrent cache misses for the same federation.
+                // TODO: Coalesce concurrent cache misses for the same
+                // federation.
                 Self::update_meta_cache(&self.metas, config, observer).await
             }
         }
@@ -198,7 +199,8 @@ impl ConsensusMetaCache {
     ) -> Option<MetaFields> {
         let federation_id = config.global.calculate_federation_id();
         let meta = tokio::time::timeout(CONSENSUS_META_TIMEOUT, async {
-            // Unobserved federations use lookup capacity, separate from trusted calls.
+            // Unobserved federations use lookup capacity, separate from trusted
+            // calls.
             let api = observer.lookup_api(&config.global, None)?;
             Self::try_fetch_meta_inner(config, &api).await
         })

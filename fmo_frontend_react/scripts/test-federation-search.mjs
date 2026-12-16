@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  INITIAL_FEDERATION_SEARCH,
+  headerSearchSeed,
   isInviteCodeQuery,
+  keepsFederationSearch,
   lookupForInput,
   normalizeSearchInput,
   observedSessionSpan,
+  reduceFederationSearch,
   searchKey,
 } from '../src/features/federations/lib/federationList.ts';
 import { activeAssetsStat, federationRingCounts } from '../src/features/federations/lib/activeAssets.ts';
@@ -53,6 +57,87 @@ test('lookupForInput returns a lookup only for the query that started it', () =>
   assert.equal(lookupForInput(loadingA, queryB), null);
   assert.equal(lookupForInput(errorA, queryB), null);
   assert.equal(lookupForInput(errorA, queryA), errorA);
+});
+
+test('keepsFederationSearch keeps the search between the list and a federation only', () => {
+  for (const pathname of ['/', '/federations/245806c0', '/federations/245806c0/gateways/v2']) {
+    assert.equal(keepsFederationSearch(pathname), true, pathname);
+  }
+  for (const pathname of ['/activity', '/nostr', '/manifold/guardians', '/manifold/flip', '/federations-old']) {
+    assert.equal(keepsFederationSearch(pathname), false, pathname);
+  }
+});
+
+test('detail-to-list transition preserves search text and invite lookup results', () => {
+  const query = 'fed11_query_for_fed_a';
+  const key = searchKey(query);
+  let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
+  state = reduceFederationSearch(state, { type: 'lookup_done', query: key, federationId: '245806c0' });
+
+  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/federations/245806c0' });
+  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/' });
+
+  assert.equal(state.searchQuery, query);
+  assert.deepEqual(lookupForInput(state.lookup, state.searchQuery), {
+    query: key,
+    status: 'done',
+    federationId: '245806c0',
+  });
+});
+
+test('leaving the federation section resets search text and completed, failed, or loading lookups', () => {
+  const query = 'fed11_query_for_fed_a';
+  const key = searchKey(query);
+
+  for (const action of [
+    { type: 'lookup_start', query: key },
+    { type: 'lookup_done', query: key, federationId: '245806c0' },
+    { type: 'lookup_error', query: key, message: 'not found' },
+  ]) {
+    let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
+    state = reduceFederationSearch(state, action);
+    state = reduceFederationSearch(state, { type: 'route_change', pathname: '/activity' });
+    state = reduceFederationSearch(state, { type: 'route_change', pathname: '/' });
+
+    assert.equal(state.searchQuery, '');
+    assert.equal(state.lookup, null);
+
+    state = reduceFederationSearch(state, { type: 'input', value: query });
+    assert.equal(lookupForInput(state.lookup, state.searchQuery), null);
+  }
+});
+
+test('explicit clear drops both search text and any prior invite lookup', () => {
+  const query = 'fed11_query_for_fed_a';
+  const key = searchKey(query);
+  let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
+  state = reduceFederationSearch(state, { type: 'lookup_done', query: key, federationId: '245806c0' });
+  state = reduceFederationSearch(state, { type: 'input', value: '' });
+
+  assert.equal(state.searchQuery, '');
+  assert.equal(state.lookup, null);
+});
+
+test('headerSearchSeed masks raw invites on detail pages and stays empty off-section', () => {
+  const invite = 'fed11qgqpyyrhwwaz7tes9cczuvpwxqyhnqvps';
+  assert.equal(headerSearchSeed('/', invite), invite);
+  assert.equal(headerSearchSeed('/federations/245806c0', invite), '');
+  assert.equal(headerSearchSeed('/federations/245806c0/guardians', invite), '');
+  assert.equal(headerSearchSeed('/federations/245806c0', 'Alpha Federation'), 'Alpha Federation');
+  assert.equal(headerSearchSeed('/activity', 'Alpha Federation'), '');
+  assert.equal(headerSearchSeed('/activity', invite), '');
+});
+
+test('submitting from off-section commits the new query and drops stale lookups', () => {
+  const invite = 'fed11_query_for_fed_a';
+  let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: invite });
+  state = reduceFederationSearch(state, { type: 'lookup_done', query: searchKey(invite), federationId: '245806c0' });
+  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/activity' });
+  assert.deepEqual(state, INITIAL_FEDERATION_SEARCH);
+
+  state = reduceFederationSearch(state, { type: 'submit', value: 'Alpha Federation' });
+  assert.equal(state.searchQuery, 'Alpha Federation');
+  assert.equal(state.lookup, null);
 });
 
 test('observedSessionSpan shows both bounds as a UTC range with an estimate note', () => {

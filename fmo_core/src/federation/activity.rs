@@ -391,7 +391,8 @@ async fn read_source_page(
         .first()
         .context("Activity sources query returned no summary")?;
     let total = count(summary, "total")?;
-    // The left join returns the total even when the cursor is past the last source.
+    // The left join returns the total even when the cursor is past the last
+    // source.
     let limit = usize::try_from(limit)?;
     let mut federations = Vec::new();
     for row in rows.iter().take(limit) {
