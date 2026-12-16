@@ -49,31 +49,51 @@ export function useFederationSearchState() {
     dispatch({ type: 'route_change', pathname });
   }, [pathname, abortInFlight]);
 
-  const resolveInvite = useCallback(async () => {
-    const query = searchKey(searchQuery);
-    if (!isInviteCodeQuery(query)) return;
+  const startInviteLookup = useCallback(
+    async (rawQuery: string) => {
+      const query = searchKey(rawQuery);
+      if (!isInviteCodeQuery(query)) return;
 
-    abortInFlight();
-    const controller = new AbortController();
-    inFlightRef.current = { query, controller };
-    dispatch({ type: 'lookup_start', query });
+      abortInFlight();
+      const controller = new AbortController();
+      inFlightRef.current = { query, controller };
+      dispatch({ type: 'lookup_start', query });
 
-    try {
-      const federationId = await api.getFederationIdByInvite(query, controller.signal);
-      if (!controller.signal.aborted) dispatch({ type: 'lookup_done', query, federationId });
-    } catch (err: unknown) {
-      if (!controller.signal.aborted) {
-        const message = err instanceof Error ? err.message : 'Could not resolve federation ID for this invite code';
-        dispatch({ type: 'lookup_error', query, message });
+      try {
+        const federationId = await api.getFederationIdByInvite(query, controller.signal);
+        if (!controller.signal.aborted) dispatch({ type: 'lookup_done', query, federationId });
+      } catch (err: unknown) {
+        if (!controller.signal.aborted) {
+          const message = err instanceof Error ? err.message : 'Could not resolve federation ID for this invite code';
+          dispatch({ type: 'lookup_error', query, message });
+        }
+      } finally {
+        if (inFlightRef.current?.controller === controller) inFlightRef.current = null;
       }
-    } finally {
-      if (inFlightRef.current?.controller === controller) inFlightRef.current = null;
-    }
-  }, [searchQuery, abortInFlight]);
+    },
+    [abortInFlight],
+  );
+
+  const resolveInvite = useCallback(() => startInviteLookup(searchQuery), [startInviteLookup, searchQuery]);
+
+  const submitSearch = useCallback(
+    (value: string) => {
+      if (inFlightRef.current && inFlightRef.current.query !== searchKey(value)) {
+        abortInFlight();
+      }
+      dispatch({ type: 'submit', value });
+      const currentForValue = lookupForInput(lookup, value);
+      if (isInviteCodeQuery(value) && currentForValue?.status !== 'done' && currentForValue?.status !== 'loading') {
+        void startInviteLookup(value);
+      }
+    },
+    [abortInFlight, lookup, startInviteLookup],
+  );
 
   return {
     searchQuery,
     setSearchQuery: changeSearchQuery,
+    submitSearch,
     isInvite: isInviteCodeQuery(searchQuery),
     resolveInvite,
     resolvedFederationId,

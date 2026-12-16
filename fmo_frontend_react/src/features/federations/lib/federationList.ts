@@ -31,6 +31,13 @@ export function keepsFederationSearch(pathname: string): boolean {
   return pathname === '/' || pathname.startsWith('/federations/');
 }
 
+/** Input value the header search box starts with for `pathname`; hides raw invites on detail pages and stays blank off-section */
+export function headerSearchSeed(pathname: string, searchQuery: string): string {
+  if (pathname === '/') return searchQuery;
+  if (!keepsFederationSearch(pathname) || isInviteCodeQuery(searchQuery)) return '';
+  return searchQuery;
+}
+
 export interface FederationSearchState {
   searchQuery: string;
   lookup: InviteLookup | null;
@@ -43,6 +50,7 @@ export const INITIAL_FEDERATION_SEARCH: FederationSearchState = {
 
 export type FederationSearchAction =
   | { type: 'input'; value: string }
+  | { type: 'submit'; value: string }
   | { type: 'lookup_start'; query: string }
   | { type: 'lookup_done'; query: string; federationId: string }
   | { type: 'lookup_error'; query: string; message: string }
@@ -60,6 +68,11 @@ export function reduceFederationSearch(
         nextKey === '' || (state.lookup?.status === 'loading' && state.lookup.query !== nextKey)
           ? null
           : state.lookup;
+      return { searchQuery: action.value, lookup: nextLookup };
+    }
+    case 'submit': {
+      const nextKey = searchKey(action.value);
+      const nextLookup = state.lookup?.query === nextKey ? state.lookup : null;
       return { searchQuery: action.value, lookup: nextLookup };
     }
     case 'lookup_start':
