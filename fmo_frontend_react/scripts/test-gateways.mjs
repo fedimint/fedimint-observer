@@ -29,15 +29,13 @@ const sources = (extra) => ({
   ...extra,
 });
 
-test('gateway status follows the time since it was last seen', () => {
+test('gateway status, uptime strips, and activity scoring follow recency and poll history', () => {
   assert.equal(getGatewayStatus(null, NOW), 'unknown');
   assert.equal(getGatewayStatus(minutesAgo(15), NOW), 'online', 'three missed polls still count as online');
   assert.equal(getGatewayStatus(minutesAgo(16), NOW), 'degraded');
   assert.equal(getGatewayStatus(minutesAgo(31), NOW), 'offline');
   assert.equal(getGatewayStatus(minutesAgo(7 * 24 * 60 + 1), NOW), 'retired', 'gone for over a week');
-});
 
-test('the uptime strip reads each bucket, and is all unknown without poll history', () => {
   const buckets = Array.from({ length: 30 }, (_, index) => ({
     total_samples: index === 0 ? 0 : 4,
     seen_samples: index === 1 ? 0 : index === 2 ? 2 : 4,
@@ -45,9 +43,7 @@ test('the uptime strip reads each bucket, and is all unknown without poll histor
   const strip = buildUptimeStrip(gateway('a', { uptime_window: { buckets } }));
   assert.deepEqual(strip.slice(0, 4), ['unknown', 'offline', 'degraded', 'online']);
   assert.deepEqual(buildUptimeStrip(gateway('b')), Array(30).fill('unknown'));
-});
 
-test('a row without activity has no score, and live rows count the whole window as unobserved', () => {
   const row = toGatewayRow(gateway('a', { last_seen: minutesAgo(5).toISOString() }), NOW, 1440);
   assert.equal(row.status, 'online');
   assert.equal(row.realActivityScore, null);

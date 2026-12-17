@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn network_comes_from_decoded_and_raw_configs() {
+    fn network_and_addresses_follow_wallet_configs() {
         for network in [
             Network::Bitcoin,
             Network::Signet,
@@ -117,11 +117,8 @@ mod tests {
             };
             assert_eq!(wallet_network(&raw).unwrap(), network);
         }
-    }
 
-    #[test]
-    fn other_module_kinds_have_no_wallet_network() {
-        let module = ClientModuleConfig {
+        let mint = ClientModuleConfig {
             kind: fedimint_core::core::ModuleKind::from_static_str("mint"),
             version: ModuleConsensusVersion::new(2, 0),
             config: DynRawFallback::Raw {
@@ -129,11 +126,8 @@ mod tests {
                 raw: vec![],
             },
         };
-        assert!(wallet_network(&module).is_err());
-    }
+        assert!(wallet_network(&mint).is_err());
 
-    #[test]
-    fn addresses_follow_the_federation_network() {
         let stored = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
         let script = Address::from_str(stored)
             .unwrap()

@@ -87,7 +87,7 @@ fn page(query: &DirectoryQuery, limit: i64) -> Vec<String> {
 }
 
 #[test]
-fn filters_match_the_directory_rules() {
+fn filters_and_facets_match_the_directory_rules() {
     let mut query = DirectoryQuery {
         search: Some("HOLDER-BB".into()),
         ..Default::default()
@@ -109,6 +109,11 @@ fn filters_match_the_directory_rules() {
         ..Default::default()
     };
     assert!(page(&query, 10).is_empty());
+
+    let facets = facets(&directory());
+    assert_eq!(facets.guardians, 4);
+    assert_eq!(facets.versions, vec!["0.12", "0.9"]);
+    assert_eq!(facets.sizes, vec![4, 7]);
 }
 
 #[test]
@@ -152,14 +157,6 @@ fn orders_put_unpriced_guardians_last_and_page_through_all() {
         .collect();
     assert_eq!(names, vec!["cheap-owl", "dear-fox", "old-cat", "seat-only"]);
     assert!(second.next_after.is_none());
-}
-
-#[test]
-fn facets_cover_every_guardian_newest_version_first() {
-    let facets = facets(&directory());
-    assert_eq!(facets.guardians, 4);
-    assert_eq!(facets.versions, vec!["0.12", "0.9"]);
-    assert_eq!(facets.sizes, vec![4, 7]);
 }
 
 /// Display names come from advertisements.

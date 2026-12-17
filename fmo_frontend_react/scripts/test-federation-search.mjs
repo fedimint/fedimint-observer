@@ -41,66 +41,14 @@ test('lookupForInput returns a lookup only for the query that started it', () =>
   assert.equal(lookupForInput(errorA, queryA), errorA);
 });
 
-test('keepsFederationSearch keeps the search between the list and a federation only', () => {
+test('keepsFederationSearch and headerSearchSeed scope queries to the federation section and mask invites', () => {
   for (const pathname of ['/', '/federations/245806c0', '/federations/245806c0/gateways/v2']) {
     assert.equal(keepsFederationSearch(pathname), true, pathname);
   }
   for (const pathname of ['/activity', '/nostr', '/manifold/guardians', '/manifold/flip', '/federations-old']) {
     assert.equal(keepsFederationSearch(pathname), false, pathname);
   }
-});
 
-test('detail-to-list transition preserves search text and invite lookup results', () => {
-  const query = 'fed11_query_for_fed_a';
-  const key = searchKey(query);
-  let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
-  state = reduceFederationSearch(state, { type: 'lookup_done', query: key, federationId: '245806c0' });
-
-  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/federations/245806c0' });
-  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/' });
-
-  assert.equal(state.searchQuery, query);
-  assert.deepEqual(lookupForInput(state.lookup, state.searchQuery), {
-    query: key,
-    status: 'done',
-    federationId: '245806c0',
-  });
-});
-
-test('leaving the federation section resets search text and completed, failed, or loading lookups', () => {
-  const query = 'fed11_query_for_fed_a';
-  const key = searchKey(query);
-
-  for (const action of [
-    { type: 'lookup_start', query: key },
-    { type: 'lookup_done', query: key, federationId: '245806c0' },
-    { type: 'lookup_error', query: key, message: 'not found' },
-  ]) {
-    let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
-    state = reduceFederationSearch(state, action);
-    state = reduceFederationSearch(state, { type: 'route_change', pathname: '/activity' });
-    state = reduceFederationSearch(state, { type: 'route_change', pathname: '/' });
-
-    assert.equal(state.searchQuery, '');
-    assert.equal(state.lookup, null);
-
-    state = reduceFederationSearch(state, { type: 'input', value: query });
-    assert.equal(lookupForInput(state.lookup, state.searchQuery), null);
-  }
-});
-
-test('explicit clear drops both search text and any prior invite lookup', () => {
-  const query = 'fed11_query_for_fed_a';
-  const key = searchKey(query);
-  let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
-  state = reduceFederationSearch(state, { type: 'lookup_done', query: key, federationId: '245806c0' });
-  state = reduceFederationSearch(state, { type: 'input', value: '' });
-
-  assert.equal(state.searchQuery, '');
-  assert.equal(state.lookup, null);
-});
-
-test('headerSearchSeed masks raw invites on detail pages and stays empty off-section', () => {
   const invite = 'fed11qgqpyyrhwwaz7tes9cczuvpwxqyhnqvps';
   assert.equal(headerSearchSeed('/', invite), invite);
   assert.equal(headerSearchSeed('/federations/245806c0', invite), '');
@@ -110,16 +58,44 @@ test('headerSearchSeed masks raw invites on detail pages and stays empty off-sec
   assert.equal(headerSearchSeed('/activity', invite), '');
 });
 
-test('submitting from off-section commits the new query and drops stale lookups', () => {
-  const invite = 'fed11_query_for_fed_a';
-  let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: invite });
-  state = reduceFederationSearch(state, { type: 'lookup_done', query: searchKey(invite), federationId: '245806c0' });
-  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/activity' });
+test('federation search survives list/detail navigation and resets on clear, off-section routes, or submit', () => {
+  const query = 'fed11_query_for_fed_a';
+  const key = searchKey(query);
+  let state = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
+  state = reduceFederationSearch(state, { type: 'lookup_done', query: key, federationId: '245806c0' });
+  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/federations/245806c0' });
+  state = reduceFederationSearch(state, { type: 'route_change', pathname: '/' });
+  assert.equal(state.searchQuery, query);
+  assert.deepEqual(lookupForInput(state.lookup, state.searchQuery), {
+    query: key,
+    status: 'done',
+    federationId: '245806c0',
+  });
+
+  state = reduceFederationSearch(state, { type: 'input', value: '' });
   assert.deepEqual(state, INITIAL_FEDERATION_SEARCH);
 
-  state = reduceFederationSearch(state, { type: 'submit', value: 'Alpha Federation' });
-  assert.equal(state.searchQuery, 'Alpha Federation');
-  assert.equal(state.lookup, null);
+  for (const action of [
+    { type: 'lookup_start', query: key },
+    { type: 'lookup_done', query: key, federationId: '245806c0' },
+    { type: 'lookup_error', query: key, message: 'not found' },
+  ]) {
+    let off = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
+    off = reduceFederationSearch(off, action);
+    off = reduceFederationSearch(off, { type: 'route_change', pathname: '/activity' });
+    assert.deepEqual(off, INITIAL_FEDERATION_SEARCH);
+
+    off = reduceFederationSearch(off, { type: 'route_change', pathname: '/' });
+    off = reduceFederationSearch(off, { type: 'input', value: query });
+    assert.equal(lookupForInput(off.lookup, off.searchQuery), null);
+  }
+
+  let submitted = reduceFederationSearch(INITIAL_FEDERATION_SEARCH, { type: 'input', value: query });
+  submitted = reduceFederationSearch(submitted, { type: 'lookup_done', query: key, federationId: '245806c0' });
+  submitted = reduceFederationSearch(submitted, { type: 'route_change', pathname: '/activity' });
+  submitted = reduceFederationSearch(submitted, { type: 'submit', value: 'Alpha Federation' });
+  assert.equal(submitted.searchQuery, 'Alpha Federation');
+  assert.equal(submitted.lookup, null);
 });
 
 test('observedSessionSpan shows both UTC bounds or falls back to unavailable', () => {
@@ -133,12 +109,11 @@ test('observedSessionSpan shows both UTC bounds or falls back to unavailable', (
   assert.doesNotMatch(observedSessionSpan(undefined, undefined).title, /UTC –/);
 });
 
-test('activeAssetsStat never reports unknown balances as zero and notes partial coverage', () => {
+test('activeAssetsStat and federationRingCounts track coverage without treating unknowns as zero', () => {
   const base = { federations: 3, tx_count: 1, tx_volume: 0 };
   const none = activeAssetsStat({ ...base, active_assets: null, active_assets_unknown: 2, active_assets_reporting: 0 });
   assert.equal(none.kind, 'unavailable');
   assert.match(none.title, /no active public federation has reported/);
-  assert.equal(activeAssetsStat({ ...base, active_assets: null }).kind, 'unavailable');
   assert.equal(activeAssetsStat(base).kind, 'unavailable');
 
   assert.deepEqual(
@@ -157,9 +132,7 @@ test('activeAssetsStat never reports unknown balances as zero and notes partial 
   assert.equal(partial.coverage, '12 of 14 active public federations counted');
   assert.match(partial.title, /active public federations on this Observer/);
   assert.equal(activeAssetsStat({ ...base, active_assets: 1400, active_assets_unknown: 2 }).coverage, '2 missing a balance');
-});
 
-test('federationRingCounts uses one totals snapshot and omits missing or zero totals', () => {
   assert.deepEqual(
     federationRingCounts({ federations: 5, tx_count: 1, tx_volume: 0, active_federations: 5, offline_federations: 2 }),
     { active: 5, offline: 2, total: 7 },

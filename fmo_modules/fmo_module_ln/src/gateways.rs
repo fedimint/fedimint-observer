@@ -1208,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn gateway_status_by_recency() {
+    fn gateway_status_summary_and_peer_failures() {
         assert_eq!(gateway_status(None), GatewayStatus::Unknown);
         assert_eq!(gateway_status(Some(15.0)), GatewayStatus::Online);
         assert_eq!(gateway_status(Some(15.1)), GatewayStatus::Degraded);
@@ -1221,6 +1221,71 @@ mod tests {
         assert_eq!(
             gateway_status(Some(7.0 * 24.0 * 60.0 + 1.0)),
             GatewayStatus::Retired
+        );
+
+        let gateway = |status, vetted, coverage_pct: f64, uptime_pct: f64| GatewayInfo {
+            gateway_id: String::new(),
+            node_pub_key: String::new(),
+            lightning_alias: String::new(),
+            api_endpoint: String::new(),
+            vetted,
+            raw: None,
+            first_seen: None,
+            last_seen: None,
+            activity_7d: None,
+            activity_window: None,
+            uptime_window: None,
+            metrics_window: None,
+            status: Some(status),
+            coverage_pct: Some(coverage_pct),
+            estimated_uptime_pct: Some(uptime_pct),
+            estimated_online_minutes: None,
+            estimated_offline_minutes: None,
+            estimated_unknown_minutes: None,
+        };
+        let summary = summarize(&[
+            gateway(GatewayStatus::Online, true, 60.0, 80.0),
+            gateway(GatewayStatus::Degraded, false, 30.0, 40.0),
+            gateway(GatewayStatus::Offline, false, 0.0, 0.0),
+            gateway(GatewayStatus::Unknown, false, 0.0, 0.0),
+            gateway(GatewayStatus::Retired, true, 100.0, 100.0),
+        ]);
+        assert_eq!(
+            (
+                summary.total,
+                summary.online,
+                summary.degraded,
+                summary.offline,
+                summary.unknown,
+                summary.retired,
+                summary.vetted
+            ),
+            (4, 1, 1, 1, 1, 1, 1)
+        );
+        // Coverage over every active gateway, uptime over the polled ones
+        assert_eq!(summary.avg_coverage_pct, Some(22.5));
+        assert_eq!(summary.avg_uptime_pct, Some(60.0));
+
+        let empty = summarize(&[gateway(GatewayStatus::Retired, false, 50.0, 50.0)]);
+        assert_eq!((empty.total, empty.retired), (0, 1));
+        assert_eq!(empty.avg_coverage_pct, None);
+        assert_eq!(empty.avg_uptime_pct, None);
+
+        let announcements = Announcements {
+            merged: HashMap::new(),
+            answered: 0,
+            failed: vec![
+                (fedimint_core::PeerId::from(0), PeerFailure::TimedOut),
+                (
+                    fedimint_core::PeerId::from(2),
+                    PeerFailure::Failed("connection refused".to_owned()),
+                ),
+            ],
+        };
+        assert!(!announcements.all_timed_out());
+        assert_eq!(
+            announcements.describe_failures(),
+            "peer 0: no answer within 10s; peer 2: connection refused"
         );
     }
 
@@ -1293,77 +1358,6 @@ mod tests {
                 offline_minutes: 0.0,
                 unknown_minutes: 1440.0,
             }
-        );
-    }
-
-    #[test]
-    fn summary_leaves_out_retired_gateways() {
-        let gateway = |status, vetted, coverage_pct: f64, uptime_pct: f64| GatewayInfo {
-            gateway_id: String::new(),
-            node_pub_key: String::new(),
-            lightning_alias: String::new(),
-            api_endpoint: String::new(),
-            vetted,
-            raw: None,
-            first_seen: None,
-            last_seen: None,
-            activity_7d: None,
-            activity_window: None,
-            uptime_window: None,
-            metrics_window: None,
-            status: Some(status),
-            coverage_pct: Some(coverage_pct),
-            estimated_uptime_pct: Some(uptime_pct),
-            estimated_online_minutes: None,
-            estimated_offline_minutes: None,
-            estimated_unknown_minutes: None,
-        };
-        let summary = summarize(&[
-            gateway(GatewayStatus::Online, true, 60.0, 80.0),
-            gateway(GatewayStatus::Degraded, false, 30.0, 40.0),
-            gateway(GatewayStatus::Offline, false, 0.0, 0.0),
-            gateway(GatewayStatus::Unknown, false, 0.0, 0.0),
-            gateway(GatewayStatus::Retired, true, 100.0, 100.0),
-        ]);
-        assert_eq!(
-            (
-                summary.total,
-                summary.online,
-                summary.degraded,
-                summary.offline,
-                summary.unknown,
-                summary.retired,
-                summary.vetted
-            ),
-            (4, 1, 1, 1, 1, 1, 1)
-        );
-        // Coverage over every active gateway, uptime over the polled ones
-        assert_eq!(summary.avg_coverage_pct, Some(22.5));
-        assert_eq!(summary.avg_uptime_pct, Some(60.0));
-
-        let empty = summarize(&[gateway(GatewayStatus::Retired, false, 50.0, 50.0)]);
-        assert_eq!((empty.total, empty.retired), (0, 1));
-        assert_eq!(empty.avg_coverage_pct, None);
-        assert_eq!(empty.avg_uptime_pct, None);
-    }
-
-    #[test]
-    fn failed_peers_are_described() {
-        let announcements = Announcements {
-            merged: HashMap::new(),
-            answered: 0,
-            failed: vec![
-                (fedimint_core::PeerId::from(0), PeerFailure::TimedOut),
-                (
-                    fedimint_core::PeerId::from(2),
-                    PeerFailure::Failed("connection refused".to_owned()),
-                ),
-            ],
-        };
-        assert!(!announcements.all_timed_out());
-        assert_eq!(
-            announcements.describe_failures(),
-            "peer 0: no answer within 10s; peer 2: connection refused"
         );
     }
 }

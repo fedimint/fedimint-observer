@@ -53,7 +53,7 @@ fn lightning_time_vote_keeps_its_session_timestamp_behavior() {
 }
 
 #[test]
-fn registries_merge_urls_reject_oversized_entries_and_require_complete_polls() {
+fn registries_merge_cap_order_and_require_complete_polls() {
     let merged = gateways::merge_registrations(vec![
         (
             2,
@@ -81,6 +81,22 @@ fn registries_merge_urls_reject_oversized_entries_and_require_complete_polls() {
     assert!(!gateways::complete_registry(complete, 2));
     assert!(!gateways::complete_registry(0, 0));
     assert!(gateways::complete_registry(10, 10));
+
+    let many: Vec<String> = (0..gateways::MAX_URLS_PER_GUARDIAN + 10)
+        .rev()
+        .map(|index| format!("https://gw{index:04}.example/"))
+        .collect();
+    let shared = "https://gw0000.example/".to_owned();
+    let mut duplicated = vec![shared.clone(); 3];
+    duplicated.push("https://zz.example/".to_owned());
+    let (registrations, complete) =
+        gateways::bounded_registrations(vec![(0, many), (1, duplicated)]);
+    assert_eq!(complete, 1);
+    assert_eq!(registrations.len(), gateways::MAX_URLS_PER_GUARDIAN + 1);
+    assert!(registrations.contains_key("https://gw0255.example/"));
+    assert!(!registrations.contains_key("https://gw0256.example/"));
+    let ordered = gateways::admission_order(registrations);
+    assert_eq!(ordered[0], (shared, vec![0, 1]));
 }
 
 #[tokio::test]
@@ -760,25 +776,6 @@ fn public_https_probes_reject_private_and_special_use_addresses() {
             "{address}"
         );
     }
-}
-
-#[test]
-fn guardian_announcements_are_capped_and_ordered_by_agreement() {
-    let many: Vec<String> = (0..gateways::MAX_URLS_PER_GUARDIAN + 10)
-        .rev()
-        .map(|index| format!("https://gw{index:04}.example/"))
-        .collect();
-    let shared = "https://gw0000.example/".to_owned();
-    let mut duplicated = vec![shared.clone(); 3];
-    duplicated.push("https://zz.example/".to_owned());
-    let (registrations, complete) =
-        gateways::bounded_registrations(vec![(0, many), (1, duplicated)]);
-    assert_eq!(complete, 1);
-    assert_eq!(registrations.len(), gateways::MAX_URLS_PER_GUARDIAN + 1);
-    assert!(registrations.contains_key("https://gw0255.example/"));
-    assert!(!registrations.contains_key("https://gw0256.example/"));
-    let ordered = gateways::admission_order(registrations);
-    assert_eq!(ordered[0], (shared, vec![0, 1]));
 }
 
 // Use real local QUIC streams.

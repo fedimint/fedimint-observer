@@ -361,7 +361,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn windows_end_with_the_current_bucket() {
+    fn windows_parse_align_and_weigh_latency() {
         let now = Utc.with_ymd_and_hms(2026, 11, 11, 15, 42, 7).unwrap();
         assert_eq!(
             window_start(now, GuardianHealthWindow::Day),
@@ -375,18 +375,12 @@ mod tests {
             window_start(now, GuardianHealthWindow::Month),
             Utc.with_ymd_and_hms(2026, 10, 13, 0, 0, 0).unwrap()
         );
-    }
 
-    #[test]
-    fn window_latency_weighs_every_timed_request_alike() {
         assert_eq!(window_latency_ms([(1000, 1), (900, 9)]), Some(190.0));
         assert_eq!(window_latency_ms([(0, 0), (300, 3)]), Some(100.0));
         assert_eq!(window_latency_ms([(0, 0)]), None);
         assert_eq!(window_latency_ms([]), None);
-    }
 
-    #[test]
-    fn windows_parse_from_their_query_names() {
         let parse = |text: &str| serde_json::from_value::<GuardianHealthWindow>(Value::from(text));
         assert_eq!(parse("24h").unwrap(), GuardianHealthWindow::Day);
         assert_eq!(parse("7d").unwrap(), GuardianHealthWindow::Week);

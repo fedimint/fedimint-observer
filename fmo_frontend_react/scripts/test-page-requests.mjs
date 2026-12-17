@@ -38,7 +38,7 @@ test('refresh racing pagination preserves the page boundary in either arrival or
   }
 });
 
-test('failed pagination resumes refresh and invalidates the older refresh response', async () => {
+test('failed or superseded pagination updates refresh gating and discards stale completions', async () => {
   const gate = new PageRequests();
   const refreshGeneration = gate.refresh();
   const generation = gate.beginPage();
@@ -48,17 +48,15 @@ test('failed pagination resumes refresh and invalidates the older refresh respon
   assert.equal(await paging, true);
   assert.equal(gate.acceptsRefresh(refreshGeneration), false);
   assert.equal(gate.acceptsRefresh(gate.refresh()), true);
-});
 
-test('changing page generation discards an outstanding pagination response', () => {
-  const gate = new PageRequests();
-  const generation = gate.beginPage();
-  gate.reset();
-  const newer = gate.beginPage();
-  assert.equal(gate.finishPage(generation, true), false);
-  assert.equal(gate.refresh(), null);
-  assert.equal(gate.finishPage(newer, false), true);
-  assert.notEqual(gate.refresh(), null);
+  const resetGate = new PageRequests();
+  const first = resetGate.beginPage();
+  resetGate.reset();
+  const newer = resetGate.beginPage();
+  assert.equal(resetGate.finishPage(first, true), false);
+  assert.equal(resetGate.refresh(), null);
+  assert.equal(resetGate.finishPage(newer, false), true);
+  assert.notEqual(resetGate.refresh(), null);
 });
 
 test('numbered pagination shows the ends and the neighbours of the current page', () => {
@@ -73,7 +71,7 @@ const step = (state, ...actions) => actions.reduce(pagedListReducer, state);
 const loaded = (state, data) => ({ type: 'loaded', key: state.key, cursors: requestedCursors(state), data });
 const failed = (state) => ({ type: 'failed', key: state.key, cursors: requestedCursors(state) });
 
-test('Next and Previous change the shown page number only once the target page loads', () => {
+test('Next, Previous, and refresh update the shown page only on success', () => {
   let s = step(initialPagedList('q'));
   s = step(s, loaded(s, 'p1'));
   assert.equal(step(s, { type: 'previous' }), s);
@@ -94,6 +92,15 @@ test('Next and Previous change the shown page number only once the target page l
   assert.deepEqual(requestedCursors(s), ['c2']);
   s = step(s, loaded(s, 'p2 again'));
   assert.equal(shownPageNumber(s), 2);
+
+  const before = requestedCursors(s);
+  s = step(s, loaded(s, 'p2 refreshed'));
+  assert.equal(s.data, 'p2 refreshed');
+  assert.equal(shownPageNumber(s), 2);
+  assert.equal(requestedCursors(s), before);
+
+  s = step(s, { type: 'refresh' });
+  assert.equal(step(s, failed(s)), s);
 });
 
 test('failed Next lets Next or Retry re-request that page while refresh reloads the shown page', () => {
@@ -128,20 +135,6 @@ test('failed Next lets Next or Retry re-request that page while refresh reloads 
   assert.deepEqual(requestedCursors(s), ['c2']);
   s = step(s, loaded(s, 'p2 refreshed'));
   assert.equal(shownPageNumber(s), 2);
-});
-
-test('refresh replaces the shown page in place and ignores a failed refresh', () => {
-  let s = step(initialPagedList('q'));
-  s = step(s, loaded(s, 'p1'), { type: 'next', cursor: 'c2' });
-  s = step(s, loaded(s, 'p2'));
-  const before = requestedCursors(s);
-  s = step(s, loaded(s, 'p2 refreshed'));
-  assert.equal(s.data, 'p2 refreshed');
-  assert.equal(shownPageNumber(s), 2);
-  assert.equal(requestedCursors(s), before);
-
-  s = step(s, { type: 'refresh' });
-  assert.equal(step(s, failed(s)), s);
 });
 
 test('query changes return to page 1 and stale loaded or failed responses are ignored', () => {

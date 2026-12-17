@@ -101,7 +101,7 @@ fn names(sort: FederationSort, dir: SortDirection) -> Vec<Option<String>> {
 
 #[test]
 fn groups_follow_the_home_page_rules() {
-    let rows = list();
+    let mut rows = list();
     let groups: Vec<_> = rows.iter().map(|f| group_of(f, 1_000)).collect();
     use FederationGroup::*;
     assert_eq!(groups, [Active, Active, Active, Offline, ShutDown]);
@@ -120,6 +120,12 @@ fn groups_follow_the_home_page_rules() {
             );
         }
     }
+    assert_eq!(
+        rows_needing_session_ranges(FederationGroup::ShutDown, &mut rows).len(),
+        5
+    );
+    assert!(rows_needing_session_ranges(FederationGroup::Active, &mut rows).is_empty());
+    assert!(rows_needing_session_ranges(FederationGroup::Offline, &mut rows).is_empty());
 }
 
 fn grouped(now: u64) -> Vec<(FederationGroup, Option<Amount>)> {
@@ -127,17 +133,6 @@ fn grouped(now: u64) -> Vec<(FederationGroup, Option<Amount>)> {
         .iter()
         .map(|f| (group_of(f, now), f.deposits))
         .collect()
-}
-
-#[test]
-fn only_shut_down_rows_get_session_ranges() {
-    let mut rows = list();
-    assert_eq!(
-        rows_needing_session_ranges(FederationGroup::ShutDown, &mut rows).len(),
-        5
-    );
-    assert!(rows_needing_session_ranges(FederationGroup::Active, &mut rows).is_empty());
-    assert!(rows_needing_session_ranges(FederationGroup::Offline, &mut rows).is_empty());
 }
 
 #[test]

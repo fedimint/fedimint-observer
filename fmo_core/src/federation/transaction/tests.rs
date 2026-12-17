@@ -50,7 +50,7 @@ fn histogram_params_default_and_reject_bad_values() {
 }
 
 #[test]
-fn histogram_days_are_contiguous_through_today() {
+fn histogram_days_are_bounded_and_contiguous_through_today() {
     let histogram = build_histogram(
         &[entry("2024-02-28", 2, 100), entry("2024-03-01", 1, 50)],
         date("2024-03-03"),
@@ -88,6 +88,18 @@ fn histogram_days_are_contiguous_through_today() {
             total_volume_msat: 0
         }
     );
+
+    let bounded = build_histogram(
+        &[
+            entry("2009-01-02", 1, 10),
+            entry("2024-01-01", 1, 20),
+            entry("2024-01-04", 2, 40),
+        ],
+        date("2024-01-03"),
+        options(0, false),
+    );
+    assert_eq!(bounded.days.len(), 3);
+    assert_eq!(bounded.total_volume_msat, 20);
 }
 
 #[test]
@@ -152,19 +164,4 @@ fn excluded_outliers_leave_averages_and_totals_and_threshold_is_inclusive() {
         .map(|day| day.outlier)
         .collect::<Vec<_>>();
     assert_eq!(flags, [true, false, false]);
-}
-
-#[test]
-fn histogram_only_includes_days_from_bitcoin_genesis_through_today() {
-    let histogram = build_histogram(
-        &[
-            entry("2009-01-02", 1, 10),
-            entry("2024-01-01", 1, 20),
-            entry("2024-01-04", 2, 40),
-        ],
-        date("2024-01-03"),
-        options(0, false),
-    );
-    assert_eq!(histogram.days.len(), 3);
-    assert_eq!(histogram.total_volume_msat, 20);
 }

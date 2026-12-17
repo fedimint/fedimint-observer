@@ -112,8 +112,11 @@ fn discovery_budget_rotates_instead_of_disabling_large_target_sets() {
 }
 
 #[test]
-fn unknown_announcements_cannot_suppress_a_known_rotation() {
-    let config = discovery_config(1);
+fn unknown_and_oversized_announcements_cannot_block_valid_rotations() {
+    use fedimint_core::net::api_announcement::ApiAnnouncement;
+    use fedimint_core::secp256k1::SECP256K1;
+
+    let unknown_cfg = discovery_config(1);
     let known_peer = PeerId::from(0);
     let mut announcements = BTreeMap::from([(known_peer, discovery_announcement(known_peer))]);
     for index in 1..=80 {
@@ -122,7 +125,7 @@ fn unknown_announcements_cannot_suppress_a_known_rotation() {
     }
 
     let admitted =
-        admit_announcements(serde_json::to_value(announcements).unwrap(), &config).unwrap();
+        admit_announcements(serde_json::to_value(announcements).unwrap(), &unknown_cfg).unwrap();
     assert_eq!(
         admitted.rejected, 0,
         "unknown peers are ignored, not counted"
@@ -131,12 +134,6 @@ fn unknown_announcements_cannot_suppress_a_known_rotation() {
         admitted.announcements.keys().copied().collect::<Vec<_>>(),
         vec![known_peer]
     );
-}
-
-#[test]
-fn one_oversized_announcement_cannot_block_other_routes() {
-    use fedimint_core::net::api_announcement::ApiAnnouncement;
-    use fedimint_core::secp256k1::SECP256K1;
 
     let config = discovery_config(3);
     let oversized = ApiAnnouncement::new(

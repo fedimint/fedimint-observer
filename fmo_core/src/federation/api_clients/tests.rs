@@ -72,25 +72,34 @@ async fn hostile_guardian_exhausting_its_budget_holds_only_its_own_route() -> an
 }
 
 #[tokio::test]
-async fn announcements_cannot_exhaust_canonical_capacity() -> anyhow::Result<()> {
+async fn announced_limit_spares_canonical_and_already_admitted_routes() -> anyhow::Result<()> {
     let mut clients = clients(ApiLimits {
         announced_endpoints: 1,
         ..small_limits()
     })
     .await?;
-    let first_canonical = peers(&["ws://canonical-1/"]);
-    clients.selected(
-        federation(1),
-        &first_canonical,
-        &peers(&["ws://announced-1/"]),
-    )?;
+    let first = peers(&["ws://x/"]);
+    let second = peers(&["ws://y/"]);
+    let announced = peers(&["ws://z/"]);
+    clients.selected(federation(1), &first, &first)?;
+    clients.selected(federation(2), &second, &announced)?;
     assert_eq!(clients.announced_urls.len(), 1);
 
-    let second_canonical = peers(&["ws://canonical-2/", "ws://canonical-3/"]);
-    let (selected, _) = clients.selected(federation(2), &second_canonical, &second_canonical)?;
-    assert_eq!(selected, second_canonical);
-    assert_eq!(clients.selections.len(), 2);
+    let canonical_pair = peers(&["ws://canonical-2/", "ws://canonical-3/"]);
+    let (selected, _) = clients.selected(federation(3), &canonical_pair, &canonical_pair)?;
+    assert_eq!(selected, canonical_pair);
+    assert_eq!(clients.selections.len(), 3);
     assert_eq!(clients.announced_urls.len(), 1);
+
+    let (selected, _) = clients.selected(federation(1), &first, &announced)?;
+    assert_eq!(selected, announced, "a known URL takes no new global slot");
+    assert_eq!(
+        clients.guardian_urls[&(federation(1), PeerId::from(0))].len(),
+        1
+    );
+
+    let (selected, _) = clients.selected(federation(1), &first, &peers(&["ws://w/"]))?;
+    assert_eq!(selected, announced, "the global limit holds a new URL");
     Ok(())
 }
 
@@ -117,75 +126,35 @@ async fn selection_limit_bounds_federations_sharing_urls() -> anyhow::Result<()>
 }
 
 #[tokio::test]
-async fn already_admitted_url_needs_no_global_slot() -> anyhow::Result<()> {
-    let mut clients = clients(ApiLimits {
-        announced_endpoints: 1,
-        ..small_limits()
-    })
-    .await?;
-    let first = peers(&["ws://x/"]);
-    let second = peers(&["ws://y/"]);
-    clients.selected(federation(1), &first, &first)?;
-    clients.selected(federation(2), &second, &peers(&["ws://z/"]))?;
-
-    let announced = peers(&["ws://z/"]);
-    let (selected, _) = clients.selected(federation(1), &first, &announced)?;
-    assert_eq!(selected, announced, "a known URL takes no new global slot");
-    assert_eq!(
-        clients.guardian_urls[&(federation(1), PeerId::from(0))].len(),
-        1
-    );
-
-    let (selected, _) = clients.selected(federation(1), &first, &peers(&["ws://w/"]))?;
-    assert_eq!(selected, announced, "the global limit holds a new URL");
-    Ok(())
-}
-
-#[tokio::test]
-async fn literal_fallback_keeps_its_capacity() -> anyhow::Result<()> {
+async fn lookup_classes_isolate_capacity_and_failed_lookups_create_no_pool() -> anyhow::Result<()> {
     let mut clients = clients(small_limits()).await?;
     let fed = federation(9);
     let invite = peers(&["ws://a/", "ws://b/"]);
-    clients.lookup(LookupClass::Announced, fed, invite.clone(), None)?;
+    clients.lookup(
+        LookupClass::Announced,
+        fed,
+        invite.clone(),
+        Some("one".to_owned()),
+    )?;
     assert!(
         clients
-            .lookup(LookupClass::Announced, fed, peers(&["ws://c/"]), None)
+            .lookup(
+                LookupClass::Announced,
+                fed,
+                peers(&["ws://c/"]),
+                Some("two".to_owned()),
+            )
             .is_err(),
         "the announced share is full"
     );
+    assert_eq!(clients.lookup_pools.len(), 1);
+    assert!(!clients.lookup_pools.contains_key(&Some("two".to_owned())));
 
-    clients.lookup(LookupClass::Literal, fed, invite, None)?;
+    clients.lookup(LookupClass::Literal, fed, invite, Some("one".to_owned()))?;
     assert_eq!(clients.literal_lookup_pairs, 0);
     clients.lookup(LookupClass::Literal, fed, peers(&["ws://c/"]), None)?;
     assert_eq!(clients.literal_lookup_pairs, 1);
     assert_eq!(clients.lookup_urls.len(), 3);
-    Ok(())
-}
-
-#[tokio::test]
-async fn failed_lookup_creates_no_pool() -> anyhow::Result<()> {
-    let mut clients = clients(ApiLimits {
-        lookup_pairs_per_class: 1,
-        ..small_limits()
-    })
-    .await?;
-    let fed = federation(9);
-    clients.lookup(
-        LookupClass::Announced,
-        fed,
-        peers(&["ws://a/"]),
-        Some("one".to_owned()),
-    )?;
-    assert!(clients
-        .lookup(
-            LookupClass::Announced,
-            fed,
-            peers(&["ws://b/"]),
-            Some("two".to_owned()),
-        )
-        .is_err());
-    assert_eq!(clients.lookup_pools.len(), 1);
-    assert!(!clients.lookup_pools.contains_key(&Some("two".to_owned())));
     Ok(())
 }
 

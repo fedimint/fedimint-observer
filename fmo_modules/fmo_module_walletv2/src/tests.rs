@@ -3,7 +3,7 @@ use fedimint_core::core::IntoDynInstance;
 use super::*;
 
 #[test]
-fn wallet_block_vote_and_asset_reporting_are_preserved() {
+fn wallet_votes_assets_and_deposits_preserve_fee_and_block_behavior() {
     let module = WalletV2Observer;
     let height = WalletConsensusItem::BlockCount(850_000).into_dyn(0);
     let fee = WalletConsensusItem::Feerate(Some(1)).into_dyn(0);
@@ -11,10 +11,7 @@ fn wallet_block_vote_and_asset_reporting_are_preserved() {
     assert_eq!(module.block_height_vote(&fee), None);
     assert!(module.reports_assets());
     assert!(module.summarize_ci(&height).is_some());
-}
 
-#[test]
-fn deposits_use_the_tracked_output_less_the_receive_fee() {
     assert_eq!(collector::deposit_amount(100_000, 250).unwrap(), 99_750_000);
     assert_eq!(collector::deposit_amount(250, 250).unwrap(), 0);
     assert!(collector::deposit_amount(249, 250).is_err());
@@ -465,20 +462,17 @@ async fn postgres_daily_balances_follow_the_wallet_history() -> anyhow::Result<(
 }
 
 #[test]
-fn history_publication_requires_a_contiguous_append() {
+fn history_publication_and_instance_selection_enforce_contiguity_and_status() {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use history::select_instance;
+
     assert!(collector::validate_delta(-1, 2, &[0, 1, 2]).is_ok());
     assert!(collector::validate_delta(2, 2, &[]).is_ok());
     assert!(collector::validate_delta(2, 4, &[3, 4]).is_ok());
     assert!(collector::validate_delta(2, 4, &[4]).is_err());
     assert!(collector::validate_delta(2, 4, &[3, 3]).is_err());
     assert!(collector::validate_delta(2, 1, &[]).is_err());
-}
-
-#[test]
-fn history_instance_selection_maps_to_client_statuses() {
-    use axum::http::StatusCode;
-    use axum::response::IntoResponse;
-    use history::select_instance;
 
     let status =
         |result: fmo_core::module::ApiResult<u16>| result.unwrap_err().into_response().status();

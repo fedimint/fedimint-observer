@@ -48,14 +48,14 @@ fn sample_global_config(
 }
 
 #[test]
-fn signed_rotation_overrides_only_target_and_keeps_canonical_identity() {
+fn signed_rotation_overrides_only_target_unless_broadcast_keys_are_absent() {
     let (p0, _, k0, pk0) = generate_test_guardian(0);
     let (p1, _, _k1, pk1) = generate_test_guardian(1);
 
     let url0_initial = SafeUrl::from_str("ws://guardian0.example.com:8173").unwrap();
     let url1_initial = SafeUrl::from_str("ws://guardian1.example.com:8173").unwrap();
 
-    let (fed_id, config) = sample_global_config(&[
+    let (fed_id, mut config) = sample_global_config(&[
         (p0, pk0, url0_initial.clone()),
         (p1, pk1, url1_initial.clone()),
     ]);
@@ -70,7 +70,7 @@ fn signed_rotation_overrides_only_target_and_keeps_canonical_identity() {
         fed_id,
         &config,
         &BTreeMap::new(),
-        &BTreeMap::from([(p0, signed0)]),
+        &BTreeMap::from([(p0, signed0.clone())]),
     );
 
     assert!(changed);
@@ -80,6 +80,20 @@ fn signed_rotation_overrides_only_target_and_keeps_canonical_identity() {
     assert_eq!(config.calculate_federation_id(), fed_id);
     assert_eq!(
         config.api_endpoints.get(&p0).map(|e| &e.url),
+        Some(&url0_initial)
+    );
+
+    config.broadcast_public_keys = None;
+    let no_keys_id = config.calculate_federation_id();
+    let (without_keys, changed) = verify_and_merge_announcements(
+        no_keys_id,
+        &config,
+        &BTreeMap::new(),
+        &BTreeMap::from([(p0, signed0)]),
+    );
+    assert!(!changed);
+    assert_eq!(
+        latest_api_peers(&config, Some(&without_keys)).get(&p0),
         Some(&url0_initial)
     );
 }
@@ -231,70 +245,6 @@ fn forged_announcements_are_ignored_without_blocking_valid_peers() {
 }
 
 #[test]
-fn unsupported_and_gateway_only_transports_are_rejected() {
-    let (p0, _, k0, pk0) = generate_test_guardian(0);
-    let canonical_url = SafeUrl::from_str("wss://guardian0.example.com:8173").unwrap();
-    let (fed_id, config) = sample_global_config(&[(p0, pk0, canonical_url.clone())]);
-
-    for bad_url in [
-        "ftp://guardian0.example.com:8173",
-        "https://guardian0.example.com/api",
-    ] {
-        let signed =
-            ApiAnnouncement::new(SafeUrl::from_str(bad_url).unwrap(), 10).sign(SECP256K1, &k0);
-        let (updated, changed) = verify_and_merge_announcements(
-            fed_id,
-            &config,
-            &BTreeMap::new(),
-            &BTreeMap::from([(p0, signed)]),
-        );
-        assert!(!changed, "{bad_url} must be rejected");
-        assert_eq!(
-            latest_api_peers(&config, Some(&updated)).get(&p0),
-            Some(&canonical_url)
-        );
-    }
-}
-
-#[test]
-fn federation_without_broadcast_keys_keeps_canonical_routes() {
-    let (p0, _, k0, _) = generate_test_guardian(0);
-
-    let url0 = SafeUrl::from_str("ws://guardian0.example.com:8173").unwrap();
-    let global = GlobalClientConfig {
-        api_endpoints: [(
-            p0,
-            PeerUrl {
-                url: url0.clone(),
-                name: "g0".into(),
-            },
-        )]
-        .into_iter()
-        .collect(),
-        broadcast_public_keys: None,
-        consensus_version: CoreConsensusVersion::new(0, 0),
-        meta: BTreeMap::new(),
-    };
-    let fed_id = global.calculate_federation_id();
-
-    let signed = ApiAnnouncement::new(SafeUrl::from_str("ws://new.example.com:8173").unwrap(), 10)
-        .sign(SECP256K1, &k0);
-
-    let (updated, changed) = verify_and_merge_announcements(
-        fed_id,
-        &global,
-        &BTreeMap::new(),
-        &BTreeMap::from([(p0, signed)]),
-    );
-
-    assert!(!changed);
-    assert_eq!(
-        latest_api_peers(&global, Some(&updated)).get(&p0),
-        Some(&url0)
-    );
-}
-
-#[test]
 fn replica_restore_reverifies_signatures_and_preserves_newest_nonce() {
     let (p0, _, k0, pk0) = generate_test_guardian(0);
     let (p1, _, _, pk1) = generate_test_guardian(1);
@@ -333,25 +283,23 @@ fn replica_restore_reverifies_signatures_and_preserves_newest_nonce() {
 }
 
 #[test]
-fn public_guardian_cannot_announce_a_non_public_address() {
+fn announced_routes_enforce_transport_and_address_scope() {
     let (p0, _, k0, pk0) = generate_test_guardian(0);
-    let (fed_id, config) = sample_global_config(&[(
-        p0,
-        pk0,
-        SafeUrl::from_str("wss://guardian0.example.com/").unwrap(),
-    )]);
-    let announce = |url: &str| {
+    let canonical_url = SafeUrl::from_str("wss://guardian0.example.com:8173").unwrap();
+    let (fed_id, config) = sample_global_config(&[(p0, pk0, canonical_url.clone())]);
+    let announce = |fed_id, cfg: &GlobalClientConfig, url: &str| {
         let signed = ApiAnnouncement::new(SafeUrl::from_str(url).unwrap(), 1).sign(SECP256K1, &k0);
         verify_and_merge_announcements(
             fed_id,
-            &config,
+            cfg,
             &BTreeMap::new(),
             &BTreeMap::from([(p0, signed)]),
         )
-        .1
     };
 
     for url in [
+        "ftp://guardian0.example.com:8173",
+        "https://guardian0.example.com/api",
         "ws://127.0.0.1:8173/",
         "ws://2130706433:8173/",
         "wss://10.0.0.5/",
@@ -361,29 +309,22 @@ fn public_guardian_cannot_announce_a_non_public_address() {
         "ws://localhost:8173/",
         "ws://admin.LOCALHOST./",
     ] {
-        assert!(!announce(url), "{url} must be rejected");
+        let (updated, changed) = announce(fed_id, &config, url);
+        assert!(!changed, "{url} must be rejected");
+        assert_eq!(
+            latest_api_peers(&config, Some(&updated)).get(&p0),
+            Some(&canonical_url)
+        );
     }
     for url in [
         "wss://guardian0-new.example.com/",
         "ws://1.1.1.1:8173/",
         "iroh://4ezhsc3hwr4q6n6r4h4yt4uf7pdazkbl2yoyevvwz5dcp7un6wka",
     ] {
-        assert!(announce(url), "{url} must be accepted");
+        assert!(announce(fed_id, &config, url).1, "{url} must be accepted");
     }
-}
 
-#[test]
-fn private_guardian_may_announce_another_private_address() {
-    let (p0, _, k0, pk0) = generate_test_guardian(0);
-    let (fed_id, config) =
+    let (priv_id, priv_config) =
         sample_global_config(&[(p0, pk0, SafeUrl::from_str("ws://127.0.0.1:8173/").unwrap())]);
-    let signed = ApiAnnouncement::new(SafeUrl::from_str("ws://127.0.0.1:9173/").unwrap(), 1)
-        .sign(SECP256K1, &k0);
-    let (_, changed) = verify_and_merge_announcements(
-        fed_id,
-        &config,
-        &BTreeMap::new(),
-        &BTreeMap::from([(p0, signed)]),
-    );
-    assert!(changed);
+    assert!(announce(priv_id, &priv_config, "ws://127.0.0.1:9173/").1);
 }

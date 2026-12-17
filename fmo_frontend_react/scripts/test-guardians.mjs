@@ -94,15 +94,13 @@ test('warnings escalate below threshold, speak for the observer, and combine obs
   assert.match(peersOnly[0].message, /answers the observer, but 1 of 3 reporting guardians flag it/);
 });
 
-test('session lag is measured against the furthest online guardian only', () => {
+test('buildGuardianRows attaches verified Manifold bindings and measures session lag against online peers', () => {
   const data = rows(live({ 1: { session_count: 4997 }, 3: { answered_at: ago(30), session_count: 9999 } }));
   assert.equal(data[1].sessionLag, 3);
   assert.equal(data[0].sessionLag, 0);
   assert.equal(data[3].sessionCount, null);
   assert.ok(data[1].warnings.some((w) => w.id === 'lag-1'));
-});
 
-test('only verified seat bindings attach a Manifold identity', () => {
   const binding = { peer_id: 2, fman_pubkey: 'ab'.repeat(32), display_name: 'blissful-chiffchaff', guardian_identity: '02', guardian_fee_pubkey: '03', issued_at: 1 };
   const verified = rows(live(), { seatBindings: { has_meta_module: true, observed_at: NOW, status: 'verified', error: null, bindings: [binding], distinct_guardians: 1 } });
   assert.equal(verified[2].binding?.display_name, 'blissful-chiffchaff');
@@ -142,7 +140,7 @@ const history = {
   ],
 };
 
-test('history slots fill unpolled buckets, merge groups, sum guardian reachability, and grade availability', () => {
+test('history slots fill unpolled buckets, merge groups, find offline runs, sum reachability, and grade availability', () => {
   const slots = guardianSlots(history, 1);
   assert.equal(slots.length, 6);
   assert.equal(slots[5].polledS, 0);
@@ -161,9 +159,7 @@ test('history slots fill unpolled buckets, merge groups, sum guardian reachabili
 
   const levels = [null, 0, 0.1, 89.9, 90, 97.9, 98, 100].map(availabilityLevel);
   assert.deepEqual(levels, ['none', 'down', 'major', 'major', 'minor', 'minor', 'ok', 'ok']);
-});
 
-test('offline periods need consecutive polled silence; unpolled time ends a run', () => {
   const periods = offlinePeriods(history, 1, 2);
   assert.equal(periods.length, 1);
   assert.equal(new Date(periods[0].start).toISOString(), '2026-11-11T08:00:00.000Z');

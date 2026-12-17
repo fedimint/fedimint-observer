@@ -92,11 +92,25 @@ fn days_without_a_session_or_a_known_balance_are_not_measured() -> anyhow::Resul
             msats: -30,
         }]
     );
+
+    let sources = (0..MAX_INCONSISTENT_EXAMPLES + 3)
+        .map(|_| CustodySource {
+            balance: Some(Amount::from_msats(10)),
+            flows: BTreeMap::from([(day(2), flow(20))]),
+            active_days: [day(1)].into(),
+            covered_days: [day(1)].into(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    let bounded = estimate(&sources, day(1)..=day(1))?;
+    assert!(bounded.days.is_empty());
+    assert_eq!(bounded.inconsistent, MAX_INCONSISTENT_EXAMPLES + 3);
+    assert_eq!(bounded.examples.len(), MAX_INCONSISTENT_EXAMPLES);
     Ok(())
 }
 
 #[test]
-fn an_unresolved_amount_leaves_every_day_unknown() -> anyhow::Result<()> {
+fn unresolved_flows_and_uncovered_days_count_as_unknown() -> anyhow::Result<()> {
     let pending_deposit = CustodySource {
         balance: Some(Amount::from_msats(1_000)),
         flows: BTreeMap::from([
@@ -128,11 +142,7 @@ fn an_unresolved_amount_leaves_every_day_unknown() -> anyhow::Result<()> {
             (day(3), assets(50, 1, 1)),
         ]
     );
-    Ok(())
-}
 
-#[test]
-fn uncovered_active_days_count_as_unknown() -> anyhow::Result<()> {
     let lagging = CustodySource {
         balance: Some(Amount::from_msats(500)),
         flows: BTreeMap::from([(day(2), flow(100))]),
@@ -194,25 +204,6 @@ fn guardian_session_reference_ignores_faulty_outliers_and_requires_quorum() {
     assert_eq!(guardian_session_reference(4, &[10, 10, 10, 1]), Some(10));
     assert_eq!(guardian_session_reference(4, &[10, 10, 9]), Some(10));
     assert_eq!(guardian_session_reference(4, &[10, 9, 9]), Some(9));
-}
-
-#[test]
-fn inconsistent_rollbacks_keep_a_bounded_sample() -> anyhow::Result<()> {
-    let sources = (0..MAX_INCONSISTENT_EXAMPLES + 3)
-        .map(|_| CustodySource {
-            balance: Some(Amount::from_msats(10)),
-            flows: BTreeMap::from([(day(2), flow(20))]),
-            active_days: [day(1)].into(),
-            covered_days: [day(1)].into(),
-            ..Default::default()
-        })
-        .collect::<Vec<_>>();
-
-    let estimates = estimate(&sources, day(1)..=day(1))?;
-    assert!(estimates.days.is_empty());
-    assert_eq!(estimates.inconsistent, MAX_INCONSISTENT_EXAMPLES + 3);
-    assert_eq!(estimates.examples.len(), MAX_INCONSISTENT_EXAMPLES);
-    Ok(())
 }
 
 #[tokio::test]

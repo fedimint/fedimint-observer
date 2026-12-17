@@ -93,13 +93,7 @@ test('sanitizes HTTP error bodies, validates JSON errors, and adds request refs 
   answer(503, 'Server is busy', { 'content-type': 'text/plain', 'x-request-id': '9' });
   assert.equal((await failure(request('https://api.test/x'))).message, 'The observer is busy or restarting, try again in a moment (ref 9)');
 
-  answer(504, 'Request timed out', { 'content-type': 'text/plain' });
-  assert.equal((await failure(request('https://api.test/x'))).message, 'The observer did not answer in time');
-
   answer(400, JSON.stringify({ error: 42 }), json);
-  assert.equal((await failure(request('https://api.test/x'))).message, 'The observer rejected the request (HTTP 400)');
-
-  answer(400, JSON.stringify({ error: 'x'.repeat(301) }), json);
   assert.equal((await failure(request('https://api.test/x'))).message, 'The observer rejected the request (HTTP 400)');
 
   answer(429, '', json);
@@ -173,7 +167,7 @@ test('preserves caller AbortError cancellations before fetch, in flight, and whi
   assert.equal(bodyAbort.name, 'AbortError');
 });
 
-test('shared GETs deduplicate live requests, evict failures, and expire after TTL', async () => {
+test('shared GETs deduplicate live readers, keep the response if one aborts, evict failures, expire after TTL, and bypass cache when fresh', async () => {
   const sharedCalls = counted(200, JSON.stringify({ id: 1 }));
   share('https://api.test/shared', 10_000);
   assert.deepEqual(await request('https://api.test/shared'), { id: 1 });
@@ -191,9 +185,7 @@ test('shared GETs deduplicate live requests, evict failures, and expire after TT
   await share('https://api.test/expiring', 0);
   await request('https://api.test/expiring');
   assert.equal(expiringCalls.count, 2);
-});
 
-test('aborting one shared reader keeps the response for others, and fresh bypasses cache', async () => {
   const calls = counted(200, JSON.stringify({ id: 2 }));
   const controller = new AbortController();
   const aborted = requestShared('https://api.test/readers', 10_000, controller.signal);

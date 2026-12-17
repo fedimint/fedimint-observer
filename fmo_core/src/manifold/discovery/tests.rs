@@ -69,7 +69,7 @@ fn real_manifold_events_verify() {
 }
 
 #[test]
-fn a_changed_payload_no_longer_verifies() {
+fn tampered_or_mismatched_advertisements_fail_verification() {
     let keys = Keys::generate();
     let legacy: Value = serde_json::from_str(real_events()[0].content()).unwrap();
     let mut changed = legacy.clone();
@@ -93,19 +93,9 @@ fn a_changed_payload_no_longer_verifies() {
         )),
         Err(DiscoveryError::AuthorMismatch)
     );
-}
 
-#[test]
-fn v2_envelopes_bind_the_exact_payload_bytes_to_the_author() {
-    let keys = Keys::generate();
     let payload = r#"{"service_pubkey":"aa","issued_at":10,"expires_at":20,"api_endpoints":[],"availability":{"fedimintd_version":"0.12.0+fedi","federation_sizes":[4]},"plans":[],"holder_authorizations":[]}"#;
-    let ad = verify_event(&signed(
-        &keys,
-        MG_V2_KIND,
-        envelope(&keys, payload),
-        tags(MG_V2_KIND),
-    ))
-    .unwrap();
+    let ad = verify_event(&signed_v2(&keys, payload)).unwrap();
     assert_eq!((ad.issued_at, ad.expires_at), (10, 20));
 
     let mut reformatted: Value = serde_json::from_str(&envelope(&keys, payload)).unwrap();
@@ -150,8 +140,28 @@ fn signed_v2(keys: &Keys, payload: &str) -> Event {
 }
 
 #[test]
-fn signed_but_unstorable_advertisements_are_rejected() {
+fn untagged_unknown_and_unstorable_events_are_rejected() {
     let keys = Keys::generate();
+    let probe = signed(
+        &keys,
+        FLIP_KIND,
+        "{}".into(),
+        vec![Tag::identifier("probe:1")],
+    );
+    assert_eq!(verify_event(&probe), Err(DiscoveryError::MissingTags));
+    let wrong_hashtag = signed(
+        &keys,
+        MG_V2_KIND,
+        "{}".into(),
+        vec![Tag::identifier("mg-ad"), Tag::hashtag("other")],
+    );
+    assert_eq!(
+        verify_event(&wrong_hashtag),
+        Err(DiscoveryError::MissingTags)
+    );
+    let other_kind = signed(&keys, 1, "hi".into(), vec![]);
+    assert_eq!(verify_event(&other_kind), Err(DiscoveryError::UnknownKind));
+
     let with = |issued_at: &str, name: &str| {
         format!(
             r#"{{"service_pubkey":"aa","issued_at":{issued_at},"expires_at":20,"display_name":"{name}","plans":[]}}"#
@@ -184,30 +194,6 @@ fn signed_but_unstorable_advertisements_are_rejected() {
         Err(DiscoveryError::Unstorable)
     );
     assert!(verify_event(&signed_v2(&keys, &with("10", "a\\\\u0000b"))).is_ok());
-}
-
-#[test]
-fn only_manifold_tagged_events_are_advertisements() {
-    let keys = Keys::generate();
-    let probe = signed(
-        &keys,
-        FLIP_KIND,
-        "{}".into(),
-        vec![Tag::identifier("probe:1")],
-    );
-    assert_eq!(verify_event(&probe), Err(DiscoveryError::MissingTags));
-    let wrong_hashtag = signed(
-        &keys,
-        MG_V2_KIND,
-        "{}".into(),
-        vec![Tag::identifier("mg-ad"), Tag::hashtag("other")],
-    );
-    assert_eq!(
-        verify_event(&wrong_hashtag),
-        Err(DiscoveryError::MissingTags)
-    );
-    let other_kind = signed(&keys, 1, "hi".into(), vec![]);
-    assert_eq!(verify_event(&other_kind), Err(DiscoveryError::UnknownKind));
 }
 
 #[test]
@@ -318,15 +304,10 @@ fn real_production_credentials_verify() {
 }
 
 #[test]
-fn a_revoked_credential_fails_and_an_unclear_revocation_does_not_verify() {
+fn revocation_failures_and_incomplete_checks_prevent_verification() {
     let (ad, digest) = real_credentials().remove(0);
     let now = ad.issued_at;
-    let issuer = ad
-        .payload
-        .pointer("/holder_authorizations/0/signed_credential/credential/issuer_id_pubkey")
-        .and_then(Value::as_str)
-        .unwrap()
-        .to_lowercase();
+    let issuer = credential_issuer(&ad);
 
     let mut trust = trust_at(now, default_issuers());
     trust
@@ -341,17 +322,10 @@ fn a_revoked_credential_fails_and_an_unclear_revocation_does_not_verify() {
     trust
         .revocations
         .entries
-        .insert((issuer, digest), RevocationKind::Invalid);
+        .insert((issuer.clone(), digest), RevocationKind::Invalid);
     let unclear = credential(&ad.payload, &ad.author, now, &trust);
     assert_eq!(unclear.state, CredentialState::Unavailable);
     assert_eq!(result(&unclear, "revocation"), None);
-}
-
-#[test]
-fn incomplete_stale_or_other_issuer_revocation_checks_leave_credentials_unverified() {
-    let (ad, _) = real_credentials().remove(0);
-    let now = ad.issued_at;
-    let issuer = credential_issuer(&ad);
 
     let mut never_read = trust_at(now, default_issuers());
     never_read.revocations.checks.clear();
@@ -502,7 +476,7 @@ fn stored_evidence_assesses_as_the_payload_verifies() {
 }
 
 #[test]
-fn stored_evidence_is_checked_against_the_time_of_each_request() {
+fn stored_evidence_enforces_request_time_and_soundness() {
     let (ad, _) = real_credentials().remove(0);
     let evidence = evaluate_credential(&ad.payload);
     let authorized_at = evidence.authorized_at.unwrap();
@@ -515,13 +489,7 @@ fn stored_evidence_is_checked_against_the_time_of_each_request() {
     let later = assess_credential(&evidence, &ad.author, authorized_at + 16 * 60, &trust);
     assert_eq!(later.state, CredentialState::Unavailable);
     assert_eq!(result(&later, "revocation"), None);
-}
 
-/// Soundness is what the collector protects guardians by.
-#[test]
-fn only_genuine_credentials_for_their_advertiser_are_sound() {
-    let (ad, _) = real_credentials().remove(0);
-    let evidence = evaluate_credential(&ad.payload);
     assert!(evidence.sound_for(&ad.author));
     assert!(!evidence.sound_for(&"00".repeat(32)));
     let mut raised = ad.payload.clone();
