@@ -1146,7 +1146,7 @@ fn utc_seconds(time: &str) -> anyhow::Result<u64> {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_silence_needs_a_month_of_unanswered_polls() -> anyhow::Result<()> {
     use std::collections::HashMap;
 
@@ -1155,7 +1155,7 @@ async fn postgres_silence_needs_a_month_of_unanswered_polls() -> anyhow::Result<
     use crate::federation::guardians::silence;
     use crate::federation::list::{presumed_shut_down_since, Silence, SILENCE_LOOKBACK};
 
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(HOURLY_HEALTH_TABLE).await?;
@@ -1253,7 +1253,7 @@ async fn postgres_silence_needs_a_month_of_unanswered_polls() -> anyhow::Result<
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_a_presumed_shut_down_ends_with_one_reply_or_a_polling_gap() -> anyhow::Result<()>
 {
     use fmo_api_types::FederationHealth;
@@ -1263,7 +1263,7 @@ async fn postgres_a_presumed_shut_down_ends_with_one_reply_or_a_polling_gap() ->
         group_for, presumed_shut_down_since, FederationGroup, SILENCE_LOOKBACK,
     };
 
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let mut connection = pool.get().await?;
     let tx = connection.transaction().await?;
     tx.batch_execute(HOURLY_HEALTH_TABLE).await?;
