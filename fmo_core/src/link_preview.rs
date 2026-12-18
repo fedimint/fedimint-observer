@@ -1,24 +1,28 @@
 //! Open Graph tags for shared links, which the reverse proxy puts into
 //! `index.html`
 
-use std::time::Duration;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use deadpool_postgres::GenericClient;
 use fedimint_core::config::FederationId;
 use fedimint_core::encoding::Encodable;
 use fedimint_core::util::SafeUrl;
 use fedimint_core::Amount;
-use fmo_api_types::{FederationActivity, FederationHealth, FederationSummary, FedimintTotals};
+use fmo_api_types::{FederationActivity, FederationHealth};
 use postgres_from_row::FromRow;
 use serde::Deserialize;
+use tokio::sync::Notify;
 use tracing::{debug, warn};
 
-use crate::federation::list::{self, FederationGroup};
+use crate::federation::list::ActiveAssets;
+use crate::federation::observer::FederationObserver;
 use crate::util::query_opt;
 use crate::AppState;
 
@@ -27,23 +31,61 @@ mod tests;
 
 const PREVIEW_DEADLINE: Duration = Duration::from_secs(2);
 const ASSET_DEADLINE: Duration = Duration::from_secs(1);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const ERROR_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+const MAX_FEDERATION_ENTRIES: usize = 512;
+const MAX_MISS_ENTRIES: usize = 1024;
+const MAX_PENDING_REFRESHES: usize = 64;
 const MAX_NAME_CHARS: usize = 80;
 const SITE_TITLE: &str = "Fedimint Observer";
-const FEDERATION_SUFFIX: &str = "Fedimint federation";
-const UNNAMED_FEDERATION: &str = "Unnamed Fedimint federation";
 const SITE_IMAGE: &str = "/og-image.png";
-const SITE_IMAGE_WIDTH: &str = "1200";
-const SITE_IMAGE_HEIGHT: &str = "630";
 const SITE_IMAGE_ALT: &str = "Fedimint Observer, public federation monitor";
 const MSAT_PER_TEN_THOUSANDTH_BTC: u64 = 10_000_000;
 const TEN_THOUSANDTHS_PER_BTC: u64 = 10_000;
+const FEDERATION_PREFIX: &str = "/federations/";
+
+/// Child routes matching `App.tsx` under `/federations/:id`
+const FEDERATION_CHILD_ROUTES: [&str; 8] = [
+    "guardians",
+    "reliability",
+    "gateways",
+    "gateways/v2",
+    "activity",
+    "utxos",
+    "assets",
+    "config",
+];
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct PreviewParams {
     path: Option<String>,
 }
 
-/// A page whose preview needs no figures
+/// Only the fields needed to render the home page preview
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HomePreviewData {
+    pub observed_federations: u64,
+    pub active_federations: u64,
+    pub offline_federations: u64,
+    pub shut_down_federations: u64,
+    pub active_assets: Option<ActiveAssets>,
+    pub tx_count: u64,
+    pub tx_volume: Amount,
+}
+
+/// Only the fields needed to render a federation page preview
+#[derive(Debug, Clone)]
+pub(crate) struct FederationPreviewData {
+    pub id: FederationId,
+    pub name: Option<String>,
+    pub health: FederationHealth,
+    pub shut_down: bool,
+    pub presumed_shut_down: bool,
+    pub guardians: usize,
+    pub deposits: Option<Amount>,
+    pub lifetime: FederationActivity,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Section {
     path: &'static str,
@@ -81,14 +123,268 @@ enum Page {
     Federation(FederationId),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Preview {
     title: String,
     description: String,
     canonical_path: String,
 }
 
-/// The page's tags as an HTML fragment, empty when the generic ones fit
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Home,
+    Federation(FederationId),
+    Wait(Duration),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Miss {
+    NotFound,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Outcome {
+    Ready(Preview),
+    NotFound,
+    Pending,
+    Failed { retrying: bool },
+}
+
+#[derive(Debug)]
+struct Cached<T> {
+    value: T,
+    next_at: Instant,
+    touched: Instant,
+}
+
+#[derive(Debug, Default)]
+struct CacheState {
+    home: Option<Preview>,
+    home_failed: bool,
+    home_next_at: Option<Instant>,
+    federations: HashMap<FederationId, Cached<Preview>>,
+    misses: HashMap<FederationId, Cached<Miss>>,
+    pending: VecDeque<FederationId>,
+    in_flight: Option<FederationId>,
+}
+
+impl CacheState {
+    fn enqueue(&mut self, id: FederationId) -> bool {
+        if self.in_flight == Some(id)
+            || self.pending.contains(&id)
+            || self.pending.len() >= MAX_PENDING_REFRESHES
+        {
+            return false;
+        }
+        self.pending.push_back(id);
+        true
+    }
+}
+
+/// Bounded in-memory previews refreshed by one background task, so HTML
+/// navigation never waits on database queries
+#[derive(Debug, Default)]
+pub(crate) struct LinkPreviewCache {
+    state: Mutex<CacheState>,
+    notify: Notify,
+}
+
+impl LinkPreviewCache {
+    fn state(&self) -> std::sync::MutexGuard<'_, CacheState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lookup_home(&self, now: Instant) -> Outcome {
+        let state = self.state();
+        if let Some(preview) = state.home.clone() {
+            Outcome::Ready(preview)
+        } else if state.home_failed {
+            Outcome::Failed {
+                retrying: state.home_next_at.is_none_or(|at| now >= at),
+            }
+        } else {
+            Outcome::Pending
+        }
+    }
+
+    fn lookup_federation(&self, id: FederationId, now: Instant) -> Outcome {
+        let (outcome, wake) = {
+            let mut state = self.state();
+            if let Some(entry) = state.federations.get_mut(&id) {
+                entry.touched = now;
+                let preview = entry.value.clone();
+                let wake = now >= entry.next_at && state.enqueue(id);
+                (Outcome::Ready(preview), wake)
+            } else if let Some(entry) = state.misses.get_mut(&id) {
+                entry.touched = now;
+                let retrying = now >= entry.next_at;
+                let kind = entry.value;
+                let wake = retrying && state.enqueue(id);
+                let outcome = match kind {
+                    Miss::NotFound => Outcome::NotFound,
+                    Miss::Failed => Outcome::Failed { retrying },
+                };
+                (outcome, wake)
+            } else {
+                (Outcome::Pending, state.enqueue(id))
+            }
+        };
+        if wake {
+            self.notify.notify_one();
+        }
+        outcome
+    }
+
+    fn take_next(&self, now: Instant) -> Next {
+        let mut state = self.state();
+        if state.home_next_at.is_none_or(|at| now >= at) {
+            return Next::Home;
+        }
+        if let Some(id) = state.pending.pop_front() {
+            state.in_flight = Some(id);
+            return Next::Federation(id);
+        }
+        let wait = state
+            .home_next_at
+            .map_or(Duration::ZERO, |at| at.saturating_duration_since(now));
+        Next::Wait(wait)
+    }
+
+    fn finish_home(&self, result: anyhow::Result<Preview>, now: Instant) {
+        let mut state = self.state();
+        match result {
+            Ok(preview) => {
+                state.home = Some(preview);
+                state.home_failed = false;
+                state.home_next_at = Some(now + REFRESH_INTERVAL);
+            }
+            Err(error) => {
+                warn!(page = ?Page::Home, ?error, "Link preview refresh failed");
+                state.home_failed = true;
+                state.home_next_at = Some(now + ERROR_RETRY_INTERVAL);
+            }
+        }
+    }
+
+    fn finish_federation(
+        &self,
+        id: FederationId,
+        result: anyhow::Result<Option<Preview>>,
+        now: Instant,
+    ) {
+        let mut state = self.state();
+        state.in_flight = None;
+        match result {
+            Ok(Some(preview)) => {
+                state.misses.remove(&id);
+                insert_lru(
+                    &mut state.federations,
+                    id,
+                    preview,
+                    now + REFRESH_INTERVAL,
+                    now,
+                    MAX_FEDERATION_ENTRIES,
+                );
+            }
+            Ok(None) => {
+                state.federations.remove(&id);
+                insert_lru(
+                    &mut state.misses,
+                    id,
+                    Miss::NotFound,
+                    now + REFRESH_INTERVAL,
+                    now,
+                    MAX_MISS_ENTRIES,
+                );
+            }
+            Err(error) => {
+                warn!(page = ?Page::Federation(id), ?error, "Link preview refresh failed");
+                let retry_at = now + ERROR_RETRY_INTERVAL;
+                if let Some(entry) = state.federations.get_mut(&id) {
+                    entry.next_at = retry_at;
+                } else if let Some(entry) = state.misses.get_mut(&id) {
+                    entry.next_at = retry_at;
+                } else {
+                    insert_lru(
+                        &mut state.misses,
+                        id,
+                        Miss::Failed,
+                        retry_at,
+                        now,
+                        MAX_MISS_ENTRIES,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn insert_lru<T>(
+    map: &mut HashMap<FederationId, Cached<T>>,
+    id: FederationId,
+    value: T,
+    next_at: Instant,
+    touched: Instant,
+    max: usize,
+) {
+    if !map.contains_key(&id) && map.len() >= max {
+        if let Some(oldest) = map.iter().min_by_key(|(_, e)| e.touched).map(|(&k, _)| k) {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(
+        id,
+        Cached {
+            value,
+            next_at,
+            touched,
+        },
+    );
+}
+
+/// Runs the single background refresher that warms and updates link previews
+pub(crate) async fn refresh_loop(
+    observer: FederationObserver,
+    cache: Arc<LinkPreviewCache>,
+) -> anyhow::Result<()> {
+    cache.state().in_flight = None;
+    loop {
+        match cache.take_next(Instant::now()) {
+            Next::Home => {
+                let result = tokio::time::timeout(
+                    PREVIEW_DEADLINE,
+                    observer.home_preview_data(ASSET_DEADLINE),
+                )
+                .await
+                .context("The link preview took too long")
+                .and_then(|data| data)
+                .map(|data| home_preview(&data));
+                cache.finish_home(result, Instant::now());
+            }
+            Next::Federation(id) => {
+                let result =
+                    tokio::time::timeout(PREVIEW_DEADLINE, observer.federation_preview_data(id))
+                        .await
+                        .context("The link preview took too long")
+                        .and_then(|data| data)
+                        .map(|data| data.map(|data| federation_preview(&data)));
+                cache.finish_federation(id, result, Instant::now());
+            }
+            Next::Wait(wait) => {
+                tokio::select! {
+                    _ = cache.notify.notified() => {}
+                    _ = tokio::time::sleep(wait) => {}
+                }
+            }
+        }
+    }
+}
+
+/// The page's tags as an HTML fragment, served from memory without waiting on
+/// database queries
 pub(crate) async fn link_preview(
     State(state): State<AppState>,
     params: Result<Query<PreviewParams>, QueryRejection>,
@@ -97,77 +393,51 @@ pub(crate) async fn link_preview(
         Ok(Query(params)) => params.path,
         Err(rejection) => {
             debug!(status = %rejection.status(), "Unreadable link preview query");
-            return fragment(StatusCode::BAD_REQUEST, String::new());
+            return fragment(StatusCode::BAD_REQUEST, String::new(), false);
         }
     };
     let Some(page) = path.as_deref().and_then(page) else {
-        return fragment(StatusCode::OK, String::new());
+        return fragment(StatusCode::OK, String::new(), false);
     };
-    let preview = tokio::time::timeout(PREVIEW_DEADLINE, describe(&state, page))
-        .await
-        .context("The link preview took too long")
-        .and_then(|preview| preview);
-    respond(page, preview, state.public_origin.as_deref())
+    let now = Instant::now();
+    let outcome = match page {
+        Page::Home => state.link_preview_cache.lookup_home(now),
+        Page::Section(section) => Outcome::Ready(Preview {
+            title: section.title.to_owned(),
+            description: section.description.to_owned(),
+            canonical_path: section.path.to_owned(),
+        }),
+        Page::Federation(id) => state.link_preview_cache.lookup_federation(id, now),
+    };
+    respond(outcome, state.public_origin.as_deref())
 }
 
-/// Failures get an empty body, since Nginx would put any text in the page
-fn respond(
-    page: Page,
-    preview: anyhow::Result<Option<Preview>>,
-    public_origin: Option<&str>,
-) -> Response {
-    match preview {
-        Ok(preview) => fragment(
-            StatusCode::OK,
-            preview
-                .map(|preview| render(&preview, public_origin))
-                .unwrap_or_default(),
-        ),
-        Err(error) => {
-            warn!(?page, ?error, "Link preview failed");
-            fragment(StatusCode::SERVICE_UNAVAILABLE, String::new())
+/// Failures and empty fallbacks get an empty body, since Nginx would put any
+/// text in the page
+fn respond(outcome: Outcome, public_origin: Option<&str>) -> Response {
+    match outcome {
+        Outcome::Ready(preview) => fragment(StatusCode::OK, render(&preview, public_origin), false),
+        Outcome::NotFound => fragment(StatusCode::OK, String::new(), false),
+        Outcome::Pending => fragment(StatusCode::OK, String::new(), true),
+        Outcome::Failed { retrying } => {
+            fragment(StatusCode::SERVICE_UNAVAILABLE, String::new(), retrying)
         }
     }
 }
 
-fn fragment(status: StatusCode, tags: String) -> Response {
-    (
+fn fragment(status: StatusCode, tags: String, no_store: bool) -> Response {
+    let mut response = (
         status,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         tags,
     )
-        .into_response()
-}
-
-async fn describe(state: &AppState, page: Page) -> anyhow::Result<Option<Preview>> {
-    let observer = &state.federation_observer;
-    match page {
-        Page::Home => Ok(Some(home_preview(
-            &observer.totals_within(ASSET_DEADLINE).await?,
-        ))),
-        Page::Section(section) => Ok(Some(Preview {
-            title: section.title.to_owned(),
-            description: section.description.to_owned(),
-            canonical_path: section.path.to_owned(),
-        })),
-        Page::Federation(federation_id) => {
-            let Some(federation) = observer.get_federation(federation_id).await? else {
-                return Ok(None);
-            };
-            let (summary, lifetime) =
-                tokio::try_join!(observer.federation_summary(federation_id), async {
-                    lifetime_activity(&observer.connection().await?, federation_id).await
-                },)?;
-            Ok(summary.map(|summary| {
-                federation_preview(
-                    &summary,
-                    federation.config.global.api_endpoints.len(),
-                    lifetime,
-                    list::unix_now(),
-                )
-            }))
-        }
+        .into_response();
+    if no_store {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
+    response
 }
 
 /// One federation's lifetime transaction count and volume, from its read model
@@ -200,7 +470,7 @@ pub(crate) async fn lifetime_activity(
     })
 }
 
-/// The page a request path shows, if that page has a preview of its own
+/// The page a request path shows, matching the routes in `App.tsx`
 fn page(request_path: &str) -> Option<Page> {
     let path = request_path
         .find(['?', '#'])
@@ -208,11 +478,31 @@ fn page(request_path: &str) -> Option<Page> {
     if path == "/" {
         return Some(Page::Home);
     }
-    if let Some(section) = SECTIONS.iter().find(|section| section.path == path) {
+    let normalized = path.strip_suffix('/').unwrap_or(path);
+    if let Some(section) = SECTIONS
+        .iter()
+        .find(|section| section.path.eq_ignore_ascii_case(normalized))
+    {
         return Some(Page::Section(section));
     }
-    let federation = path.strip_prefix("/federations/")?;
-    let id = federation.split('/').next()?;
+    if !normalized
+        .get(..FEDERATION_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(FEDERATION_PREFIX))
+    {
+        return None;
+    }
+    let rest = &normalized[FEDERATION_PREFIX.len()..];
+    let (id, child) = match rest.split_once('/') {
+        Some((id, child)) => (id, Some(child)),
+        None => (rest, None),
+    };
+    if child.is_some_and(|child| {
+        !FEDERATION_CHILD_ROUTES
+            .iter()
+            .any(|route| route.eq_ignore_ascii_case(child))
+    }) {
+        return None;
+    }
     match id.parse() {
         Ok(id) => Some(Page::Federation(id)),
         Err(error) => {
@@ -222,19 +512,52 @@ fn page(request_path: &str) -> Option<Page> {
     }
 }
 
-fn home_preview(totals: &FedimintTotals) -> Preview {
-    let federations = match totals.active_federations {
-        Some(active) => count(active, "active public federation"),
-        None => count(
-            totals.observed_federations.unwrap_or(totals.federations),
-            "public federation",
-        ),
+fn home_preview(data: &HomePreviewData) -> Preview {
+    let federations = if data.observed_federations == 0 {
+        "0 observed public federations".to_owned()
+    } else if data.shut_down_federations > 0 {
+        format!(
+            "{} ({} active, {} offline, {} shut down)",
+            count(data.observed_federations, "observed public federation"),
+            grouped(data.active_federations),
+            grouped(data.offline_federations),
+            grouped(data.shut_down_federations),
+        )
+    } else {
+        format!(
+            "{} ({} active, {} offline)",
+            count(data.observed_federations, "observed public federation"),
+            grouped(data.active_federations),
+            grouped(data.offline_federations),
+        )
     };
     let mut parts = vec![federations];
-    if let Some(assets) = totals.active_assets {
-        parts.push(format!("{} reported", btc(assets)));
+    if let Some((assets, held)) = data
+        .active_assets
+        .and_then(|a| a.known_held().map(|h| (a, h)))
+    {
+        parts.push(if assets.unknown > 0 {
+            format!(
+                "{} reported ({} of {} active)",
+                btc(held),
+                grouped(assets.reporting),
+                grouped(assets.reporting + assets.unknown),
+            )
+        } else if data.active_federations == 0 {
+            format!("{} reported", btc(held))
+        } else {
+            format!("{} reported by active federations", btc(held))
+        });
     }
-    parts.push(transactions(totals.tx_count, totals.tx_volume));
+    parts.push(if data.tx_count == 0 {
+        "No lifetime transactions yet".to_owned()
+    } else {
+        format!(
+            "{} worth {}",
+            count(data.tx_count, "lifetime transaction"),
+            btc(data.tx_volume),
+        )
+    });
     Preview {
         title: SITE_TITLE.to_owned(),
         description: parts.join(" · "),
@@ -242,19 +565,13 @@ fn home_preview(totals: &FedimintTotals) -> Preview {
     }
 }
 
-fn federation_preview(
-    summary: &FederationSummary,
-    guardians: usize,
-    lifetime: FederationActivity,
-    now: u64,
-) -> Preview {
-    let shut_down = list::group_of(summary, now) == FederationGroup::ShutDown;
-    let status = if summary.presumed_shut_down_since.is_some() {
+fn federation_preview(data: &FederationPreviewData) -> Preview {
+    let status = if data.presumed_shut_down {
         "Presumed shut down"
-    } else if shut_down {
+    } else if data.shut_down {
         "Shut down"
     } else {
-        match summary.health {
+        match data.health {
             FederationHealth::Online => "Online",
             FederationHealth::Degraded => "Degraded",
             FederationHealth::Offline => "Offline",
@@ -262,29 +579,37 @@ fn federation_preview(
     };
     let mut parts = vec![
         status.to_owned(),
-        count(u64::try_from(guardians).unwrap_or(u64::MAX), "guardian"),
+        count(
+            u64::try_from(data.guardians).unwrap_or(u64::MAX),
+            "guardian",
+        ),
     ];
-    if let Some(assets) = summary.deposits.filter(|_| !shut_down) {
+    if let Some(assets) = data.deposits.filter(|_| !data.shut_down) {
         parts.push(format!("{} reported", btc(assets)));
     }
-    parts.push(transactions(
-        lifetime.num_transactions,
-        lifetime.amount_transferred,
-    ));
+    parts.push(if data.lifetime.num_transactions == 0 {
+        "No recorded transactions yet".to_owned()
+    } else {
+        format!(
+            "{} worth {} (all recorded, unfiltered)",
+            count(data.lifetime.num_transactions, "lifetime transaction"),
+            btc(data.lifetime.amount_transferred),
+        )
+    });
     Preview {
-        title: summary.name.as_deref().and_then(display_name).map_or_else(
-            || UNNAMED_FEDERATION.to_owned(),
-            |name| format!("{name} · {FEDERATION_SUFFIX}"),
+        title: data.name.as_deref().and_then(display_name).map_or_else(
+            || "Unnamed Fedimint federation".to_owned(),
+            |name| format!("{name} · Fedimint federation"),
         ),
         description: parts.join(" · "),
-        canonical_path: format!("/federations/{}", summary.id),
+        canonical_path: format!("/federations/{}", data.id),
     }
 }
 
 /// A federation name from its untrusted metadata, on one line and shortened
 fn display_name(name: &str) -> Option<String> {
     let words = name
-        .split(|character: char| character.is_whitespace() || character.is_control())
+        .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
@@ -308,23 +633,19 @@ fn btc(amount: Amount) -> String {
     let whole = grouped(units / TEN_THOUSANDTHS_PER_BTC);
     match units % TEN_THOUSANDTHS_PER_BTC {
         0 => format!("{whole} BTC"),
-        fraction => {
-            let digits = format!("{fraction:04}");
-            format!("{whole}.{} BTC", digits.trim_end_matches('0'))
-        }
+        fraction => format!(
+            "{whole}.{} BTC",
+            format!("{fraction:04}").trim_end_matches('0')
+        ),
     }
-}
-
-fn transactions(number: u64, volume: Amount) -> String {
-    if number == 0 {
-        return "No transactions yet".to_owned();
-    }
-    format!("{} worth {}", count(number, "transaction"), btc(volume))
 }
 
 fn count(value: u64, noun: &str) -> String {
-    let plural = if value == 1 { "" } else { "s" };
-    format!("{} {noun}{plural}", grouped(value))
+    format!(
+        "{} {noun}{}",
+        grouped(value),
+        if value == 1 { "" } else { "s" }
+    )
 }
 
 fn grouped(value: u64) -> String {
@@ -351,8 +672,8 @@ fn render(preview: &Preview, public_origin: Option<&str>) -> String {
             &format!("{origin}{}", preview.canonical_path),
         ));
         tags.push(meta_tag("og:image", &format!("{origin}{SITE_IMAGE}")));
-        tags.push(meta_tag("og:image:width", SITE_IMAGE_WIDTH));
-        tags.push(meta_tag("og:image:height", SITE_IMAGE_HEIGHT));
+        tags.push(meta_tag("og:image:width", "1200"));
+        tags.push(meta_tag("og:image:height", "630"));
         tags.push(meta_tag("og:image:alt", SITE_IMAGE_ALT));
     }
     tags.concat()

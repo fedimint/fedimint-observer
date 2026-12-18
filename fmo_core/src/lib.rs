@@ -69,6 +69,7 @@ struct AppState {
     federation_observer: FederationObserver,
     http_metrics: Arc<http::HttpMetrics>,
     activity_cache: Arc<ActivityCache>,
+    link_preview_cache: Arc<link_preview::LinkPreviewCache>,
     public_origin: Option<Arc<str>>,
 }
 
@@ -138,6 +139,15 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
     let services = Services::new(federation_observer.clone());
     let shutdown_observer = federation_observer.clone();
     let http_metrics = Arc::new(http::HttpMetrics::new(args.runtime.http_concurrency));
+    let link_preview_cache = Arc::new(link_preview::LinkPreviewCache::default());
+    let preview_observer = federation_observer.clone();
+    let preview_cache = link_preview_cache.clone();
+    federation_observer.task_group().spawn_cancellable(
+        "refresh link previews",
+        task::supervise("Link preview refresher", move || {
+            link_preview::refresh_loop(preview_observer.clone(), preview_cache.clone())
+        }),
+    );
 
     let mut app = Router::new()
         .route("/health", get(|| async { "Server is up and running!" }))
@@ -179,6 +189,7 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
             federation_observer,
             http_metrics,
             activity_cache: Default::default(),
+            link_preview_cache,
             public_origin,
         });
 

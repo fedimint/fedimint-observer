@@ -398,11 +398,13 @@ Keep `/api/` proxy routing and its cache policy separate, and validate with
 Chat apps and social sites build a shared link's preview from the page's HTML
 without running its JavaScript. `index.html` carries generic Open Graph tags;
 with the `ssi on` above, Nginx swaps them for the page's own from
-`GET /link-preview?path=<page path>`: the federation count, reported BTC and
-transactions on the home page, a federation's status, guardians, reported BTC
-and transactions on its pages, and a fixed text on the Activity, Nostr and
-Manifold list pages. Other pages, and any proxy without SSI, keep the generic
-tags.
+`GET /link-preview?path=<page path>`: the observed/active/offline/shut-down
+federation counts, reported BTC and lifetime transactions on the home page; a
+federation's status, guardians, reported BTC and lifetime transactions (labeled
+unfiltered, since its Activity tab defaults to funded-only, outlier-filtered
+totals) on its pages; and a fixed text on the Activity, Nostr and Manifold list
+pages. Other pages, unknown federation child routes, and any proxy without SSI
+keep the generic tags.
 
 The include needs its own location with its own cache, next to `/api/` in the
 same server. The block is complete, so it doesn't rely on settings from other
@@ -414,12 +416,17 @@ because the key includes the upstream:
 proxy_cache_path /var/cache/nginx-link-previews keys_zone=link-previews:1m
                  inactive=10m max_size=50m;
 
-# The page a preview belongs to, for both the request and the cache key:
-# without query strings and subpages, and empty for pages without a preview
+# The page a preview belongs to, matching App.tsx, for both the request and
+# the cache key: without query strings and valid child tabs, case-insensitive
+# like the router, and empty for unknown routes or pages without a preview
 map $request_uri $link_preview_page {
+    default "";
     "~^/(?:[?#]|$)" /;
-    "~^(?<section>/(?:activity|nostr|manifold/guardians|manifold/flip))(?:[?#]|$)" $section;
-    "~^(?<federation_page>/federations/[0-9a-f]{64})(?:[/?#]|$)" $federation_page;
+    "~*^/activity/?(?:[?#]|$)" /activity;
+    "~*^/nostr/?(?:[?#]|$)" /nostr;
+    "~*^/manifold/guardians/?(?:[?#]|$)" /manifold/guardians;
+    "~*^/manifold/flip/?(?:[?#]|$)" /manifold/flip;
+    "~*^/federations/(?<federation_id>[0-9a-f]{64})(?:/(?:guardians|reliability|gateways(?:/v2)?|activity|utxos|assets|config))?/?(?:[?#]|$)" "/federations/$federation_id";
 }
 
 # server context
@@ -434,6 +441,8 @@ location = /api/link-preview {
     proxy_read_timeout 3s;
 
     proxy_cache link-previews;
+    # Case variants of a federation ID get distinct Nginx keys, but share one
+    # in-memory entry in the API and emit canonical lowercase og:url tags
     proxy_cache_key $proxy_host$link_preview_page;
     # The API varies by origin and encoding, which would split the cache by the
     # visitor's request headers
@@ -455,29 +464,46 @@ location @no_link_preview {
 }
 ```
 
-Page loads rarely wait for the API:
+HTML navigation never waits on database queries:
 
-- A cached preview is served at once. After a minute it is refreshed in the
-  background, so visitors don't wait for that either.
-- Only the first load of a page that nobody opened for 10 minutes (`inactive`)
-  waits. Others arriving meanwhile wait for that one request instead of
-  sending their own.
-- While lookups fail, Nginx serves the last cached preview, or the generic
-  tags if there is none. It remembers a failure for 10 seconds, so an
-  uncached page doesn't retry on every load.
+- The API serves `/link-preview` strictly from a bounded in-memory cache (512
+  observed federations, 1,024 missing or failed IDs). One background task
+  refreshes only the fields each preview needs, with a 2-second deadline per
+  refresh and a bounded queue of 64 pending federation IDs.
+- The home preview is warmed at startup and refreshed every minute in the
+  background. A cold federation ID is queued and answered immediately with an
+  empty `200` and `Cache-Control: no-store` so Nginx keeps the generic tags
+  without caching the empty placeholder; once warmed, it caches the preview for
+  1 minute and refreshes it in the background after that.
+- Confirmed unobserved federation IDs return a cacheable empty `200` for 1
+  minute, keeping the generic tags without re-querying the database.
+- While lookups fail, both the API and Nginx keep serving the last cached
+  preview, or the generic tags if there is none. The API answers `503` with no
+  body when no cached copy exists, and retries after 10 seconds.
 
-The endpoint bounds the wait: it answers within 2 seconds, or fails with `503`
-and no body. `proxy_read_timeout` is not a total deadline. It only limits the
-time between two reads, so it covers an API that stops answering, not one that
-sends its response slowly.
+`proxy_read_timeout` is not a total deadline: it only limits the time between
+two reads, so it covers an API that stops answering, not one that sends its
+response slowly.
 
 Set `FO_PUBLIC_URL` to the site's origin, such as
 `https://observer.fedimint.org`, to add absolute `og:url` and `og:image` links;
 the server refuses to start if it is not an `http` or `https` origin.
 
-After a change, check the raw HTML with `curl -s <page URL> | grep og:`: once
-with the API up, and once with the API stopped or answering `503`. Neither may
-show error text.
+After a change, inspect the full `<head>` (not only lines matching `og:`) with
+`curl -s <page URL> | sed -n '/<head>/,/<\/head>/p'`:
+
+- Check `/`, `/activity`, `/nostr`, `/manifold/guardians`, `/manifold/flip`,
+  `/federations/<id>`, a valid child route such as `/federations/<id>/guardians`,
+  and an uppercase `/federations/<UPPER_ID>` (which should emit a canonical
+  lowercase `og:url`).
+- Check that an unknown federation child route such as
+  `/federations/<id>/unknown` and other unmatched routes keep the generic tags.
+- **Cold error**: with no cached entry for the page and the API stopped or
+  answering `503`, confirm the full `<head>` has the generic tags and no error
+  text.
+- **Stale hit**: warm a page's cache entry, wait past the 1-minute freshness
+  window, then stop the API or answer `503`, and confirm the response still
+  serves the last cached preview and no error text.
 
 ## Tests
 
