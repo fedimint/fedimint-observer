@@ -163,6 +163,7 @@ struct CacheState {
     home: Option<Preview>,
     home_failed: bool,
     home_next_at: Option<Instant>,
+    observed: Vec<FederationId>,
     federations: HashMap<FederationId, Cached<Preview>>,
     misses: HashMap<FederationId, Cached<Miss>>,
     pending: VecDeque<FederationId>,
@@ -179,6 +180,19 @@ impl CacheState {
         }
         self.pending.push_back(id);
         true
+    }
+
+    fn next_observed(&self, now: Instant) -> Option<FederationId> {
+        self.observed.iter().copied().find(|id| {
+            if self.in_flight == Some(*id) || self.pending.contains(id) {
+                return false;
+            }
+            self.federations
+                .get(id)
+                .map(|entry| entry.next_at)
+                .or_else(|| self.misses.get(id).map(|entry| entry.next_at))
+                .is_none_or(|next_at| now >= next_at)
+        })
     }
 }
 
@@ -247,19 +261,41 @@ impl LinkPreviewCache {
             state.in_flight = Some(id);
             return Next::Federation(id);
         }
-        let wait = state
+        if !state.home_failed {
+            if let Some(id) = state.next_observed(now) {
+                state.in_flight = Some(id);
+                return Next::Federation(id);
+            }
+        }
+        let next_at = state
             .home_next_at
-            .map_or(Duration::ZERO, |at| at.saturating_duration_since(now));
+            .into_iter()
+            .chain(
+                (!state.home_failed)
+                    .then_some(state.observed.iter())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| {
+                        state
+                            .federations
+                            .get(id)
+                            .map(|entry| entry.next_at)
+                            .or_else(|| state.misses.get(id).map(|entry| entry.next_at))
+                    }),
+            )
+            .min();
+        let wait = next_at.map_or(Duration::ZERO, |at| at.saturating_duration_since(now));
         Next::Wait(wait)
     }
 
-    fn finish_home(&self, result: anyhow::Result<Preview>, now: Instant) {
+    fn finish_home(&self, result: anyhow::Result<(Preview, Vec<FederationId>)>, now: Instant) {
         let mut state = self.state();
         match result {
-            Ok(preview) => {
+            Ok((preview, observed)) => {
                 state.home = Some(preview);
                 state.home_failed = false;
                 state.home_next_at = Some(now + REFRESH_INTERVAL);
+                state.observed = observed.into_iter().take(MAX_FEDERATION_ENTRIES).collect();
             }
             Err(error) => {
                 warn!(page = ?Page::Home, ?error, "Link preview refresh failed");
@@ -361,7 +397,7 @@ pub(crate) async fn refresh_loop(
                 .await
                 .context("The link preview took too long")
                 .and_then(|data| data)
-                .map(|data| home_preview(&data));
+                .map(|(data, ids)| (home_preview(&data), ids));
                 cache.finish_home(result, Instant::now());
             }
             Next::Federation(id) => {

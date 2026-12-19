@@ -471,10 +471,12 @@ HTML navigation never waits on database queries:
   refreshes only the fields each preview needs, with a 2-second deadline per
   refresh and a bounded queue of 64 pending federation IDs.
 - The home preview is warmed at startup and refreshed every minute in the
-  background. A cold federation ID is queued and answered immediately with an
-  empty `200` and `Cache-Control: no-store` so Nginx keeps the generic tags
-  without caching the empty placeholder; once warmed, it caches the preview for
-  1 minute and refreshes it in the background after that.
+  background, followed by up to 512 observed federations (active ones first), so
+  first shares of listed federation links already have their own preview. An
+  uncached federation ID is queued ahead of pre-warming and answered immediately
+  with an empty `200` and `Cache-Control: no-store` so Nginx keeps the generic
+  tags without caching the empty placeholder; once warmed, it caches the preview
+  for 1 minute and refreshes it in the background after that.
 - Confirmed unobserved federation IDs return a cacheable empty `200` for 1
   minute, keeping the generic tags without re-querying the database.
 - While lookups fail, both the API and Nginx keep serving the last cached

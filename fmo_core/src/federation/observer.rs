@@ -1984,7 +1984,7 @@ impl FederationObserver {
     pub(crate) async fn home_preview_data(
         &self,
         asset_deadline: Duration,
-    ) -> anyhow::Result<crate::link_preview::HomePreviewData> {
+    ) -> anyhow::Result<(crate::link_preview::HomePreviewData, Vec<FederationId>)> {
         #[derive(Debug, FromRow)]
         struct TotalsRow {
             tx_count: i64,
@@ -2012,6 +2012,7 @@ impl FederationObserver {
 
         let mut active = Vec::new();
         let (mut offline, mut shut_down) = (0_u64, 0_u64);
+        let mut other_ids = Vec::new();
         for federation in federations {
             let (_, _, group) = classify_federation(
                 &federation,
@@ -2022,10 +2023,21 @@ impl FederationObserver {
             );
             match group {
                 list::FederationGroup::Active => active.push(federation),
-                list::FederationGroup::Offline => offline += 1,
-                list::FederationGroup::ShutDown => shut_down += 1,
+                list::FederationGroup::Offline => {
+                    other_ids.push(federation.federation_id);
+                    offline += 1;
+                }
+                list::FederationGroup::ShutDown => {
+                    other_ids.push(federation.federation_id);
+                    shut_down += 1;
+                }
             }
         }
+        let observed_ids = active
+            .iter()
+            .map(|f| f.federation_id)
+            .chain(other_ids)
+            .collect();
         let active_count = active.len() as u64;
         let active_assets = if active.is_empty() {
             Some(list::ActiveAssets {
@@ -2062,17 +2074,21 @@ impl FederationObserver {
             )
         };
 
-        Ok(crate::link_preview::HomePreviewData {
-            observed_federations: active_count + offline + shut_down,
-            active_federations: active_count,
-            offline_federations: offline,
-            shut_down_federations: shut_down,
-            active_assets,
-            tx_count: u64::try_from(totals.tx_count).context("Negative total transaction count")?,
-            tx_volume: Amount::from_msats(
-                u64::try_from(totals.tx_volume_msat).context("Negative total volume")?,
-            ),
-        })
+        Ok((
+            crate::link_preview::HomePreviewData {
+                observed_federations: active_count + offline + shut_down,
+                active_federations: active_count,
+                offline_federations: offline,
+                shut_down_federations: shut_down,
+                active_assets,
+                tx_count: u64::try_from(totals.tx_count)
+                    .context("Negative total transaction count")?,
+                tx_volume: Amount::from_msats(
+                    u64::try_from(totals.tx_volume_msat).context("Negative total volume")?,
+                ),
+            },
+            observed_ids,
+        ))
     }
 
     /// Only the metadata, status, balance and lifetime totals needed by a

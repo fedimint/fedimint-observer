@@ -204,10 +204,25 @@ fn home_cache_warms_serves_stale_and_backs_off() {
     assert_eq!(cache.take_next(t_retry), Next::Home);
 
     let first = preview("First");
-    cache.finish_home(Ok(first.clone()), t_retry);
+    let obs = id_n(42);
+    cache.finish_home(Ok((first.clone(), vec![obs])), t_retry);
     assert_eq!(
         cache.lookup_home(t_retry + Duration::from_secs(5)),
         Outcome::Ready(first.clone())
+    );
+    // Observed federations are pre-warmed after home so first shares hit cache.
+    assert_eq!(
+        cache.take_next(t_retry + Duration::from_secs(5)),
+        Next::Federation(obs)
+    );
+    cache.finish_federation(
+        obs,
+        Ok(Some(preview("Obs"))),
+        t_retry + Duration::from_secs(5),
+    );
+    assert_eq!(
+        cache.lookup_federation(obs, t_retry + Duration::from_secs(5)),
+        Outcome::Ready(preview("Obs"))
     );
     assert_eq!(
         cache.take_next(t_retry + Duration::from_secs(5)),
@@ -221,6 +236,11 @@ fn home_cache_warms_serves_stale_and_backs_off() {
         cache.lookup_home(t_stale + Duration::from_secs(1)),
         Outcome::Ready(first)
     );
+    // While home refresh is failing, background pre-warming backs off too.
+    assert_eq!(
+        cache.take_next(t_stale + Duration::from_secs(1)),
+        Next::Wait(ERROR_RETRY_INTERVAL - Duration::from_secs(1))
+    );
 }
 
 #[test]
@@ -232,7 +252,7 @@ fn federation_cache_prioritizes_home_coalesces_and_transitions() {
     assert_eq!(cache.lookup_federation(id, t0), Outcome::Pending);
     assert_eq!(cache.lookup_federation(id, t0), Outcome::Pending);
     assert_eq!(cache.take_next(t0), Next::Home);
-    cache.finish_home(Ok(preview("Home")), t0);
+    cache.finish_home(Ok((preview("Home"), vec![])), t0);
     assert_eq!(cache.take_next(t0), Next::Federation(id));
     assert_eq!(cache.lookup_federation(id, t0), Outcome::Pending);
     assert_eq!(cache.take_next(t0), Next::Wait(REFRESH_INTERVAL));
@@ -245,7 +265,7 @@ fn federation_cache_prioritizes_home_coalesces_and_transitions() {
 
     let t_recheck = t0 + REFRESH_INTERVAL;
     assert_eq!(cache.lookup_federation(id, t_recheck), Outcome::NotFound);
-    cache.finish_home(Ok(preview("Home")), t_recheck);
+    cache.finish_home(Ok((preview("Home"), vec![])), t_recheck);
     assert_eq!(cache.take_next(t_recheck), Next::Federation(id));
 
     let fed = preview("Odin");
@@ -277,7 +297,7 @@ fn federation_cache_prioritizes_home_coalesces_and_transitions() {
 fn federation_queue_and_maps_stay_bounded_and_isolated() {
     let cache = LinkPreviewCache::default();
     let t0 = Instant::now();
-    cache.finish_home(Ok(preview("Home")), t0);
+    cache.finish_home(Ok((preview("Home"), vec![])), t0);
 
     for n in 0..(MAX_PENDING_REFRESHES + 20) as u32 {
         assert_eq!(cache.lookup_federation(id_n(n), t0), Outcome::Pending);
