@@ -479,9 +479,9 @@ fn names_escaping_canonical_url_and_public_origin() {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_lifetime_activity_reads_the_federation_totals_row() -> anyhow::Result<()> {
-    let pool = crate::runtime::pool(&std::env::var("FMO_WORK_TEST_DATABASE")?, 1, false)?;
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
     let connection = pool.get().await?;
     connection
         .batch_execute(
