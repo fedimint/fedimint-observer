@@ -378,6 +378,8 @@ false `304` between two builds. For Nginx:
 location = /robots.txt { try_files $uri =404; }
 location = /llms.txt { try_files $uri =404; }
 location = /index.html {
+    ssi on;
+    ssi_silent_errors on;
     add_header Cache-Control "no-cache" always;
     etag off;
     if_modified_since off;
@@ -392,6 +394,120 @@ location / {
 
 Keep `/api/` proxy routing and its cache policy separate, and validate with
 `nginx -t` before reloading.
+
+### Link previews
+
+Chat apps and social sites build a shared link's preview from the page's HTML
+without running its JavaScript. `index.html` carries generic Open Graph tags;
+with the `ssi on` above, Nginx swaps them for the page's own from
+`GET /link-preview?path=<page path>`: the observed/active/offline/shut-down
+federation counts, reported BTC and lifetime transactions on the home page; a
+federation's status, guardians, reported BTC and lifetime transactions (labeled
+unfiltered, since its Activity tab defaults to funded-only, outlier-filtered
+totals) on its pages; and a fixed text on the Activity, Nostr and Manifold list
+pages. Other pages, unknown federation child routes, and any proxy without SSI
+keep the generic tags.
+
+The include needs its own location with its own cache, next to `/api/` in the
+same server. The block is complete, so it doesn't rely on settings from other
+locations. Instances can share the zone, such as staging and production,
+because the key includes the upstream:
+
+```nginx
+# http context
+proxy_cache_path /var/cache/nginx-link-previews keys_zone=link-previews:1m
+                 inactive=10m max_size=50m;
+
+# The page a preview belongs to, matching App.tsx, for both the request and
+# the cache key: without query strings and valid child tabs, case-insensitive
+# like the router, and empty for unknown routes or pages without a preview
+map $request_uri $link_preview_page {
+    default "";
+    "~^/(?:[?#]|$)" /;
+    "~*^/activity/?(?:[?#]|$)" /activity;
+    "~*^/nostr/?(?:[?#]|$)" /nostr;
+    "~*^/manifold/guardians/?(?:[?#]|$)" /manifold/guardians;
+    "~*^/manifold/flip/?(?:[?#]|$)" /manifold/flip;
+    "~*^/federations/(?<federation_id>[0-9a-f]{64})(?:/(?:guardians|reliability|gateways(?:/v2)?|activity|utxos|assets|config))?/?(?:[?#]|$)" "/federations/$federation_id";
+}
+
+# server context
+location = /api/link-preview {
+    internal;
+    if ($link_preview_page = "") { return 204; }
+
+    proxy_pass http://127.0.0.1:3000/link-preview?path=$link_preview_page;
+    # SSI includes the response as it arrives, so it can't be compressed
+    proxy_set_header Accept-Encoding "";
+    proxy_connect_timeout 1s;
+    proxy_read_timeout 3s;
+
+    proxy_cache link-previews;
+    # Case variants of a federation ID get distinct Nginx keys, but share one
+    # in-memory entry in the API and emit canonical lowercase og:url tags
+    proxy_cache_key $proxy_host$link_preview_page;
+    # The API varies by origin and encoding, which would split the cache by the
+    # visitor's request headers
+    proxy_ignore_headers Vary;
+    proxy_cache_valid 200 1m;
+    proxy_cache_valid 500 502 503 504 10s;
+    proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+    proxy_cache_background_update on;
+    proxy_cache_lock on;
+    proxy_cache_lock_timeout 3s;
+
+    # SSI would put an error's body in the page: answer with nothing instead,
+    # which keeps the generic tags
+    proxy_intercept_errors on;
+    error_page 400 404 500 502 503 504 = @no_link_preview;
+}
+location @no_link_preview {
+    return 204;
+}
+```
+
+HTML navigation never waits on database queries:
+
+- The API serves `/link-preview` strictly from a bounded in-memory cache (512
+  observed federations, 1,024 missing or failed IDs). One background task
+  refreshes only the fields each preview needs, with a 2-second deadline per
+  refresh and a bounded queue of 64 pending federation IDs.
+- The home preview is warmed at startup and refreshed every minute in the
+  background, followed by up to 512 observed federations (active ones first), so
+  first shares of listed federation links already have their own preview. An
+  uncached federation ID is queued ahead of pre-warming and answered immediately
+  with an empty `200` and `Cache-Control: no-store` so Nginx keeps the generic
+  tags without caching the empty placeholder; once warmed, it caches the preview
+  for 1 minute and refreshes it in the background after that.
+- Confirmed unobserved federation IDs return a cacheable empty `200` for 1
+  minute, keeping the generic tags without re-querying the database.
+- While lookups fail, both the API and Nginx keep serving the last cached
+  preview, or the generic tags if there is none. The API answers `503` with no
+  body when no cached copy exists, and retries after 10 seconds.
+
+`proxy_read_timeout` is not a total deadline: it only limits the time between
+two reads, so it covers an API that stops answering, not one that sends its
+response slowly.
+
+Set `FO_PUBLIC_URL` to the site's origin, such as
+`https://observer.fedimint.org`, to add absolute `og:url` and `og:image` links;
+the server refuses to start if it is not an `http` or `https` origin.
+
+After a change, inspect the full `<head>` (not only lines matching `og:`) with
+`curl -s <page URL> | sed -n '/<head>/,/<\/head>/p'`:
+
+- Check `/`, `/activity`, `/nostr`, `/manifold/guardians`, `/manifold/flip`,
+  `/federations/<id>`, a valid child route such as `/federations/<id>/guardians`,
+  and an uppercase `/federations/<UPPER_ID>` (which should emit a canonical
+  lowercase `og:url`).
+- Check that an unknown federation child route such as
+  `/federations/<id>/unknown` and other unmatched routes keep the generic tags.
+- **Cold error**: with no cached entry for the page and the API stopped or
+  answering `503`, confirm the full `<head>` has the generic tags and no error
+  text.
+- **Stale hit**: warm a page's cache entry, wait past the 1-minute freshness
+  window, then stop the API or answer `503`, and confirm the response still
+  serves the last cached preview and no error text.
 
 ## Tests
 

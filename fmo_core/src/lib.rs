@@ -23,6 +23,7 @@ mod error;
 mod federation;
 mod guardian_api;
 mod http;
+mod link_preview;
 mod manifold;
 mod meta;
 pub mod module;
@@ -53,6 +54,9 @@ struct Args {
         default_value = "https://mempool.space/api"
     )]
     mempool_url: String,
+
+    #[arg(long, env = "FO_PUBLIC_URL")]
+    public_url: Option<String>,
     #[command(flatten)]
     runtime: runtime::RuntimeOptions,
 }
@@ -65,6 +69,8 @@ struct AppState {
     federation_observer: FederationObserver,
     http_metrics: Arc<http::HttpMetrics>,
     activity_cache: Arc<ActivityCache>,
+    link_preview_cache: Arc<link_preview::LinkPreviewCache>,
+    public_origin: Option<Arc<str>>,
 }
 
 pub struct FedimintObserver;
@@ -96,6 +102,12 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let args = Args::parse();
     args.runtime.validate()?;
+    let public_origin = args
+        .public_url
+        .as_deref()
+        .map(link_preview::public_origin)
+        .transpose()?
+        .map(Arc::<str>::from);
 
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer())
@@ -127,12 +139,22 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
     let services = Services::new(federation_observer.clone());
     let shutdown_observer = federation_observer.clone();
     let http_metrics = Arc::new(http::HttpMetrics::new(args.runtime.http_concurrency));
+    let link_preview_cache = Arc::new(link_preview::LinkPreviewCache::default());
+    let preview_observer = federation_observer.clone();
+    let preview_cache = link_preview_cache.clone();
+    federation_observer.task_group().spawn_cancellable(
+        "refresh link previews",
+        task::supervise("Link preview refresher", move || {
+            link_preview::refresh_loop(preview_observer.clone(), preview_cache.clone())
+        }),
+    );
 
     let mut app = Router::new()
         .route("/health", get(|| async { "Server is up and running!" }))
         .route("/live", get(|| async { "alive" }))
         .route("/ready", get(http::ready))
         .route("/metrics", get(http::metrics))
+        .route("/link-preview", get(link_preview::link_preview))
         .nest("/config", get_config_routes())
         .nest("/federations", get_federations_routes())
         .nest("/manifold", manifold::routes())
@@ -167,6 +189,8 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
             federation_observer,
             http_metrics,
             activity_cache: Default::default(),
+            link_preview_cache,
+            public_origin,
         });
 
     let listener = tokio::net::TcpListener::bind(&args.bind)

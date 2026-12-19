@@ -1982,6 +1982,163 @@ impl FederationObserver {
             .await
     }
 
+    /// Only the counts, asset total and lifetime transactions needed by the
+    /// home page's link preview
+    pub(crate) async fn home_preview_data(
+        &self,
+    ) -> anyhow::Result<(crate::link_preview::HomePreviewData, Vec<FederationId>)> {
+        #[derive(Debug, FromRow)]
+        struct TotalsRow {
+            tx_count: i64,
+            tx_volume_msat: i64,
+        }
+
+        let now = list::unix_now();
+        let mut connection = self.connection().await?;
+        let tx = read_only_tx(&mut connection).await?;
+        let health = crate::federation::guardians::guardian_health_summary(&tx, None).await?;
+        let federations = query_federations(&tx, None).await?;
+        let mut metas = query_meta_observations(&tx, None).await?;
+        let silent =
+            silent_offline(&tx, &federations, &health, &metas, now, Duration::ZERO).await?;
+        let totals = query_one::<TotalsRow>(
+            &tx,
+            "SELECT COALESCE(sum(tx_count), 0)::bigint       AS tx_count,
+                    COALESCE(sum(tx_volume_msat), 0)::bigint AS tx_volume_msat
+             FROM federation_totals",
+            &[],
+        )
+        .await?;
+
+        let mut active = Vec::new();
+        let (mut offline, mut shut_down) = (0_u64, 0_u64);
+        let mut other_ids = Vec::new();
+        for federation in federations {
+            let (_, _, group) = classify_federation(
+                &federation,
+                metas.remove(&federation.federation_id).as_ref(),
+                &health,
+                &silent,
+                now,
+            );
+            match group {
+                list::FederationGroup::Active => active.push(federation),
+                list::FederationGroup::Offline => {
+                    other_ids.push(federation.federation_id);
+                    offline += 1;
+                }
+                list::FederationGroup::ShutDown => {
+                    other_ids.push(federation.federation_id);
+                    shut_down += 1;
+                }
+            }
+        }
+        let observed_ids = active
+            .iter()
+            .map(|f| f.federation_id)
+            .chain(other_ids)
+            .collect();
+        let active_count = active.len() as u64;
+        let active_assets = if active.is_empty() {
+            Some(list::ActiveAssets {
+                held: Amount::ZERO,
+                reporting: 0,
+                unknown: 0,
+            })
+        } else {
+            let legacy = covered_wallet_assets(&tx, &active, None, None).await?;
+            let snapshots = query_asset_snapshots(&tx, None).await?;
+            let rows = active
+                .iter()
+                .map(|f| {
+                    Ok((
+                        list::FederationGroup::Active,
+                        self.combined_assets(f, &legacy, &snapshots)?,
+                    ))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            Some(list::active_assets(rows)?)
+        };
+        tx.commit().await?;
+
+        Ok((
+            crate::link_preview::HomePreviewData {
+                observed_federations: active_count + offline + shut_down,
+                active_federations: active_count,
+                offline_federations: offline,
+                shut_down_federations: shut_down,
+                active_assets,
+                tx_count: u64::try_from(totals.tx_count)
+                    .context("Negative total transaction count")?,
+                tx_volume: Amount::from_msats(
+                    u64::try_from(totals.tx_volume_msat).context("Negative total volume")?,
+                ),
+            },
+            observed_ids,
+        ))
+    }
+
+    /// Only the metadata, status, balance and lifetime totals needed by a
+    /// federation page's link preview
+    pub(crate) async fn federation_preview_data(
+        &self,
+        federation_id: FederationId,
+    ) -> anyhow::Result<Option<crate::link_preview::FederationPreviewData>> {
+        let now = list::unix_now();
+        let mut connection = self.connection().await?;
+        let tx = read_only_tx(&mut connection).await?;
+        let Some(federation) = query_federations(&tx, Some(federation_id))
+            .await?
+            .into_iter()
+            .next()
+        else {
+            return Ok(None);
+        };
+        let health_map =
+            crate::federation::guardians::guardian_health_summary(&tx, Some(federation_id)).await?;
+        let mut metas = query_meta_observations(&tx, Some(federation_id)).await?;
+        let silent = silent_offline(
+            &tx,
+            std::slice::from_ref(&federation),
+            &health_map,
+            &metas,
+            now,
+            Duration::ZERO,
+        )
+        .await?;
+        let meta = metas.remove(&federation_id);
+        let name = meta_field(meta.as_ref(), &federation, "federation_name");
+        let (health, presumed_shut_down, group) =
+            classify_federation(&federation, meta.as_ref(), &health_map, &silent, now);
+        let shut_down = group == list::FederationGroup::ShutDown;
+        let deposits = if shut_down {
+            None
+        } else {
+            let legacy = covered_wallet_assets(
+                &tx,
+                std::slice::from_ref(&federation),
+                Some(federation_id),
+                Some(&health_map),
+            )
+            .await?;
+            let snapshots = query_asset_snapshots(&tx, Some(federation_id)).await?;
+            self.combined_assets(&federation, &legacy, &snapshots)?
+        };
+        let lifetime = crate::link_preview::lifetime_activity(&tx, federation_id).await?;
+        tx.commit().await?;
+
+        Ok(Some(crate::link_preview::FederationPreviewData {
+            id: federation_id,
+            name,
+            health,
+            shut_down,
+            presumed_shut_down,
+            guardians: federation.config.global.api_endpoints.len(),
+            deposits,
+            lifetime,
+        }))
+    }
+
     /// The counters, plus the asset sum if `assets` finishes within `deadline`
     async fn totals_with(
         &self,
@@ -2806,6 +2963,38 @@ async fn wallet_assets(
         );
     }
     Ok(assets)
+}
+
+async fn read_only_tx(
+    connection: &mut deadpool_postgres::Object,
+) -> anyhow::Result<Transaction<'_>> {
+    Ok(connection
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await?)
+}
+
+fn classify_federation(
+    federation: &Federation,
+    meta: Option<&MetaFields>,
+    health_map: &BTreeMap<FederationId, FederationHealth>,
+    silent: &HashMap<FederationId, list::Silence>,
+    now: u64,
+) -> (FederationHealth, bool, list::FederationGroup) {
+    let id = federation.federation_id;
+    let expiry = expiry_timestamp(meta, federation);
+    let health = health_map
+        .get(&id)
+        .copied()
+        .unwrap_or(FederationHealth::Offline);
+    let presumed = list::presumed_shut_down_since(expiry, health, silent.get(&id).copied(), now);
+    (
+        health,
+        presumed.is_some(),
+        list::group_for(expiry, health, presumed, now),
+    )
 }
 
 async fn query_federations(
