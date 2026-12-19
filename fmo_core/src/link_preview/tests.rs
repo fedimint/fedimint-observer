@@ -210,7 +210,6 @@ fn home_cache_warms_serves_stale_and_backs_off() {
         cache.lookup_home(t_retry + Duration::from_secs(5)),
         Outcome::Ready(first.clone())
     );
-    // Observed federations are pre-warmed after home so first shares hit cache.
     assert_eq!(
         cache.take_next(t_retry + Duration::from_secs(5)),
         Next::Federation(obs)
@@ -236,7 +235,6 @@ fn home_cache_warms_serves_stale_and_backs_off() {
         cache.lookup_home(t_stale + Duration::from_secs(1)),
         Outcome::Ready(first)
     );
-    // While home refresh is failing, background pre-warming backs off too.
     assert_eq!(
         cache.take_next(t_stale + Duration::from_secs(1)),
         Next::Wait(ERROR_RETRY_INTERVAL - Duration::from_secs(1))

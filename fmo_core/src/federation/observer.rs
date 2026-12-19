@@ -1983,7 +1983,6 @@ impl FederationObserver {
     /// home page's link preview
     pub(crate) async fn home_preview_data(
         &self,
-        asset_deadline: Duration,
     ) -> anyhow::Result<(crate::link_preview::HomePreviewData, Vec<FederationId>)> {
         #[derive(Debug, FromRow)]
         struct TotalsRow {
@@ -2007,8 +2006,6 @@ impl FederationObserver {
             &[],
         )
         .await?;
-        tx.commit().await?;
-        drop(connection);
 
         let mut active = Vec::new();
         let (mut offline, mut shut_down) = (0_u64, 0_u64);
@@ -2046,33 +2043,20 @@ impl FederationObserver {
                 unknown: 0,
             })
         } else {
-            let assets = async {
-                let mut connection = self.connection().await?;
-                let tx = read_only_tx(&mut connection).await?;
-                let legacy = covered_wallet_assets(&tx, &active, None, None).await?;
-                let snapshots = query_asset_snapshots(&tx, None).await?;
-                tx.commit().await?;
-                drop(connection);
-                let rows = active
-                    .iter()
-                    .map(|f| {
-                        Ok((
-                            list::FederationGroup::Active,
-                            self.combined_assets(f, &legacy, &snapshots)?,
-                        ))
-                    })
-                    .collect::<anyhow::Result<Vec<_>>>()?;
-                list::active_assets(rows)
-            };
-            list::available_assets(
-                tokio::time::timeout(asset_deadline, assets)
-                    .await
-                    .map_err(|_| {
-                        anyhow::anyhow!("Active asset total took longer than {asset_deadline:?}")
-                    })
-                    .and_then(|res| res),
-            )
+            let legacy = covered_wallet_assets(&tx, &active, None, None).await?;
+            let snapshots = query_asset_snapshots(&tx, None).await?;
+            let rows = active
+                .iter()
+                .map(|f| {
+                    Ok((
+                        list::FederationGroup::Active,
+                        self.combined_assets(f, &legacy, &snapshots)?,
+                    ))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            Some(list::active_assets(rows)?)
         };
+        tx.commit().await?;
 
         Ok((
             crate::link_preview::HomePreviewData {

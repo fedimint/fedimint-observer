@@ -30,7 +30,6 @@ use crate::AppState;
 mod tests;
 
 const PREVIEW_DEADLINE: Duration = Duration::from_secs(2);
-const ASSET_DEADLINE: Duration = Duration::from_secs(1);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const ERROR_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 const MAX_FEDERATION_ENTRIES: usize = 512;
@@ -182,16 +181,18 @@ impl CacheState {
         true
     }
 
+    fn entry_next_at(&self, id: &FederationId) -> Option<Instant> {
+        self.federations
+            .get(id)
+            .map(|entry| entry.next_at)
+            .or_else(|| self.misses.get(id).map(|entry| entry.next_at))
+    }
+
     fn next_observed(&self, now: Instant) -> Option<FederationId> {
         self.observed.iter().copied().find(|id| {
-            if self.in_flight == Some(*id) || self.pending.contains(id) {
-                return false;
-            }
-            self.federations
-                .get(id)
-                .map(|entry| entry.next_at)
-                .or_else(|| self.misses.get(id).map(|entry| entry.next_at))
-                .is_none_or(|next_at| now >= next_at)
+            self.in_flight != Some(*id)
+                && !self.pending.contains(id)
+                && self.entry_next_at(id).is_none_or(|at| now >= at)
         })
     }
 }
@@ -261,31 +262,19 @@ impl LinkPreviewCache {
             state.in_flight = Some(id);
             return Next::Federation(id);
         }
+        let mut next_at = state.home_next_at;
         if !state.home_failed {
             if let Some(id) = state.next_observed(now) {
                 state.in_flight = Some(id);
                 return Next::Federation(id);
             }
+            for id in &state.observed {
+                if let Some(at) = state.entry_next_at(id) {
+                    next_at = Some(next_at.map_or(at, |cur| cur.min(at)));
+                }
+            }
         }
-        let next_at = state
-            .home_next_at
-            .into_iter()
-            .chain(
-                (!state.home_failed)
-                    .then_some(state.observed.iter())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| {
-                        state
-                            .federations
-                            .get(id)
-                            .map(|entry| entry.next_at)
-                            .or_else(|| state.misses.get(id).map(|entry| entry.next_at))
-                    }),
-            )
-            .min();
-        let wait = next_at.map_or(Duration::ZERO, |at| at.saturating_duration_since(now));
-        Next::Wait(wait)
+        Next::Wait(next_at.map_or(Duration::ZERO, |at| at.saturating_duration_since(now)))
     }
 
     fn finish_home(&self, result: anyhow::Result<(Preview, Vec<FederationId>)>, now: Instant) {
@@ -390,14 +379,11 @@ pub(crate) async fn refresh_loop(
     loop {
         match cache.take_next(Instant::now()) {
             Next::Home => {
-                let result = tokio::time::timeout(
-                    PREVIEW_DEADLINE,
-                    observer.home_preview_data(ASSET_DEADLINE),
-                )
-                .await
-                .context("The link preview took too long")
-                .and_then(|data| data)
-                .map(|(data, ids)| (home_preview(&data), ids));
+                let result = tokio::time::timeout(PREVIEW_DEADLINE, observer.home_preview_data())
+                    .await
+                    .context("The link preview took too long")
+                    .and_then(|data| data)
+                    .map(|(data, ids)| (home_preview(&data), ids));
                 cache.finish_home(result, Instant::now());
             }
             Next::Federation(id) => {
@@ -613,13 +599,7 @@ fn federation_preview(data: &FederationPreviewData) -> Preview {
             FederationHealth::Offline => "Offline",
         }
     };
-    let mut parts = vec![
-        status.to_owned(),
-        count(
-            u64::try_from(data.guardians).unwrap_or(u64::MAX),
-            "guardian",
-        ),
-    ];
+    let mut parts = vec![status.to_owned(), count(data.guardians as u64, "guardian")];
     if let Some(assets) = data.deposits.filter(|_| !data.shut_down) {
         parts.push(format!("{} reported", btc(assets)));
     }
