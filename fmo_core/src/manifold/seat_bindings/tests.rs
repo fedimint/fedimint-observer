@@ -119,7 +119,19 @@ fn conformance_vectors_parse_in_their_peer_order() {
 }
 
 #[test]
-fn equivalent_but_non_canonical_json_is_rejected() {
+fn canonical_json_and_parser_reject_non_canonical_inputs() {
+    let value = json!({ "b": [1, "x\u{1}\"y"], "a": { "z": true, "é": null, "A": 0 } });
+    assert_eq!(
+        canonical_json(&value).unwrap(),
+        r#"{"a":{"A":0,"z":true,"é":null},"b":[1,"x\u0001\"y"]}"#
+    );
+    for invalid in [json!(1.5), json!(-1), json!(1u64 << 53)] {
+        assert_eq!(
+            canonical_json(&invalid),
+            Err(SeatBindingsError::NonCanonical)
+        );
+    }
+
     let conformance: Value = serde_json::from_str(CONFORMANCE).unwrap();
     let value = conformance["vectors"][1]["canonical_value"]
         .as_str()
@@ -280,25 +292,4 @@ fn any_bad_binding_invalidates_the_directory() {
     let mut extra_seat = valid_bindings(&seats);
     extra_seat.push(sign(stranger, 3));
     assert_eq!(check(extra_seat), Err(SeatBindingsError::UnknownPeerId(4)));
-}
-
-#[test]
-fn canonical_json_follows_jcs() {
-    let value = json!({ "b": [1, "x\u{1}\"y"], "a": { "z": true, "é": null, "A": 0 } });
-    assert_eq!(
-        canonical_json(&value).unwrap(),
-        r#"{"a":{"A":0,"z":true,"é":null},"b":[1,"x\u0001\"y"]}"#
-    );
-    assert_eq!(
-        canonical_json(&json!(1.5)),
-        Err(SeatBindingsError::NonCanonical)
-    );
-    assert_eq!(
-        canonical_json(&json!(-1)),
-        Err(SeatBindingsError::NonCanonical)
-    );
-    assert_eq!(
-        canonical_json(&json!(1u64 << 53)),
-        Err(SeatBindingsError::NonCanonical)
-    );
 }

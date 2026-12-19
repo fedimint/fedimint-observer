@@ -32,7 +32,8 @@ just run                          # run fmo_server
 just watch                        # run with auto-reload
 just clippy                       # fastest compile and lint check
 just clippy-fix
-just test                         # all tests
+just test                         # all unit tests
+just test-postgres                # ignored PostgreSQL regressions (after `just pg_start`)
 just test_package fmo_core        # one crate
 just format
 just typos
@@ -50,10 +51,13 @@ npm ci
 npm run dev
 npm run lint
 npm run build
+npm test
 ```
 
-The frontend unit tests are the `test:` scripts in `package.json`
-(`npm run test:config`, `npm run test:gateways`, ...); CI runs all of them.
+The frontend unit tests live in `scripts/test-*.mjs` and run via `npm test`.
+To filter by name, put the option before the glob:
+`node --experimental-strip-types --test --test-name-pattern="..." "scripts/test-*.mjs"`;
+to run one file, `node --experimental-strip-types --test scripts/<file>.mjs`.
 
 Environment (`sample.env` is a template; the server doesn't load `.env`, so
 export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
@@ -145,7 +149,7 @@ export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
 
 ### Database
 
-PostgreSQL. Core migrations are `fmo_core/schema/v0.sql` to `v13.sql`; some
+PostgreSQL. Core migrations are `fmo_core/schema/v0.sql` to `v15.sql`; some
 modules also keep SQL in `fmo_modules/<module>/schema/`. A populated database
 upgrades only from v11 or newer (`MIN_UPGRADE_VERSION`); older ones need the
 previous release's backfills. Old migrations stay for fresh setups.

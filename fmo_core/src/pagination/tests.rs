@@ -35,37 +35,30 @@ fn keyset_pages_walk_the_whole_list_once_in_order() {
 }
 
 #[test]
-fn a_row_removed_between_pages_does_not_skip_or_repeat_others() {
+fn keyset_cursors_survive_deletions_omit_empty_tails_and_reject_bad_inputs() {
     let rows = vec![1, 2, 3, 4, 5, 6];
     let first = keyset_page(rows.clone(), |n| *n, None, 3).unwrap();
     assert_eq!(first.items, vec![1, 2, 3]);
     let next = keyset_page(vec![1, 4, 5, 6], |n| *n, first.next_after.as_deref(), 3).unwrap();
     assert_eq!(next.items, vec![4, 5, 6]);
     assert_eq!(next.next_after, None);
-}
 
-#[test]
-fn a_full_last_page_has_no_next_cursor_and_bad_cursors_are_rejected() {
-    let page = keyset_page(vec![1, 2], |n| *n, None, 2).unwrap();
-    assert_eq!(page.next_after, None);
+    let full_last = keyset_page(vec![1, 2], |n| *n, None, 2).unwrap();
+    assert_eq!(full_last.next_after, None);
     for cursor in ["not base64!", "bm90IGpzb24", &"A".repeat(2000)] {
         assert!(keyset_page(vec![1], |n| *n, Some(cursor), 2).is_err());
     }
 }
 
+/// The worst key a list builds.
 #[test]
-fn key_text_cuts_by_character_not_byte() {
-    use super::{key_text, KEY_TEXT_CHARS};
+fn large_multibyte_keys_truncate_by_character_and_fit_cursor_limits() {
+    use super::{key_text, KEY_TEXT_CHARS, MAX_CURSOR_BYTES};
     assert_eq!(key_text("short"), "short");
     let cut = key_text(&"𝔽".repeat(500));
     assert_eq!(cut.chars().count(), KEY_TEXT_CHARS);
     assert!(cut.chars().all(|c| c == '𝔽'));
-}
 
-/// The worst key a list builds.
-#[test]
-fn the_largest_possible_cursor_is_accepted() {
-    use super::{key_text, MAX_CURSOR_BYTES};
     let text = key_text(&"\u{1}".repeat(10_000));
     type Key = (bool, i128, Option<String>, String, String);
     let key = |n: i128| -> Key { (true, n, Some(text.clone()), text.clone(), "f".repeat(64)) };

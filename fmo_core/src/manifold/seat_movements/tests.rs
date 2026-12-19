@@ -13,9 +13,9 @@ use crate::manifold::SEAT_BINDINGS_OBSERVATION;
 use crate::pagination::Page;
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_MANIFOLD_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_manifold_seat_movements_follow_verified_observations() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_MANIFOLD_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let (mut client, connection) = tokio_postgres::connect(&database, NoTls).await?;
     let driver = tokio::spawn(connection);
     let schema = format!("fmo_test_manifold_seats_{}", std::process::id());

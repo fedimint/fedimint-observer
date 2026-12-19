@@ -112,20 +112,11 @@ fn discovery_budget_rotates_instead_of_disabling_large_target_sets() {
 }
 
 #[test]
-fn announcement_admission_size_is_checked_without_a_copy() {
-    assert!(json_fits_admission_limit(
-        &serde_json::json!({"route": "ok"}),
-        32
-    ));
-    assert!(!json_fits_admission_limit(
-        &serde_json::json!({"padding": "x".repeat(128)}),
-        64
-    ));
-}
+fn unknown_and_oversized_announcements_cannot_block_valid_rotations() {
+    use fedimint_core::net::api_announcement::ApiAnnouncement;
+    use fedimint_core::secp256k1::SECP256K1;
 
-#[test]
-fn unknown_announcements_cannot_suppress_a_known_rotation() {
-    let config = discovery_config(1);
+    let unknown_cfg = discovery_config(1);
     let known_peer = PeerId::from(0);
     let mut announcements = BTreeMap::from([(known_peer, discovery_announcement(known_peer))]);
     for index in 1..=80 {
@@ -134,7 +125,7 @@ fn unknown_announcements_cannot_suppress_a_known_rotation() {
     }
 
     let admitted =
-        admit_announcements(serde_json::to_value(announcements).unwrap(), &config).unwrap();
+        admit_announcements(serde_json::to_value(announcements).unwrap(), &unknown_cfg).unwrap();
     assert_eq!(
         admitted.rejected, 0,
         "unknown peers are ignored, not counted"
@@ -143,12 +134,6 @@ fn unknown_announcements_cannot_suppress_a_known_rotation() {
         admitted.announcements.keys().copied().collect::<Vec<_>>(),
         vec![known_peer]
     );
-}
-
-#[test]
-fn one_oversized_announcement_cannot_block_other_routes() {
-    use fedimint_core::net::api_announcement::ApiAnnouncement;
-    use fedimint_core::secp256k1::SECP256K1;
 
     let config = discovery_config(3);
     let oversized = ApiAnnouncement::new(
@@ -170,28 +155,14 @@ fn one_oversized_announcement_cannot_block_other_routes() {
         "the valid member's rotation must still be admitted"
     );
     assert!(admit_announcements(serde_json::json!([1, 2]), &config).is_none());
-}
-
-#[test]
-fn large_federation_rotates_bounded_announcement_windows() {
-    let announcements = (0..70)
-        .map(|index| {
-            let peer_id = PeerId::from(index);
-            (peer_id, discovery_announcement(peer_id))
-        })
-        .collect::<BTreeMap<_, _>>();
-
-    let first = bounded_announcement_window(announcements.clone(), 0, 64);
-    let second = bounded_announcement_window(announcements, first.next_start, 64);
-    assert_eq!(first.announcements.len(), 64);
-    assert_eq!(second.announcements.len(), 64);
-    let covered = first
-        .announcements
-        .keys()
-        .chain(second.announcements.keys())
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(covered.len(), 70, "both windows must cover every member");
+    assert!(json_fits_admission_limit(
+        &serde_json::json!({"route": "ok"}),
+        32
+    ));
+    assert!(!json_fits_admission_limit(
+        &serde_json::json!({"padding": "x".repeat(128)}),
+        64
+    ));
 }
 
 #[test]
@@ -227,14 +198,15 @@ fn block_heights_from_either_wallet() {
     assert_eq!(v2.block_height(serde_json::json!(u64::MAX)), None);
     assert_eq!(v2.endpoint(), "consensus_block_count");
     assert_eq!(v2.instance(), 1);
-}
 
-#[test]
-fn reported_session_counts_are_clamped() {
-    assert_eq!(clamp_to_u32(5), 5);
-    assert_eq!(clamp_to_u32(-1), 0);
-    assert_eq!(clamp_to_u32(i64::from(i32::MAX) + 1), 2_147_483_648);
-    assert_eq!(clamp_to_u32(i64::MAX), u32::MAX);
+    for (raw, expected) in [
+        (5, 5),
+        (-1, 0),
+        (i64::from(i32::MAX) + 1, 2_147_483_648),
+        (i64::MAX, u32::MAX),
+    ] {
+        assert_eq!(clamp_to_u32(raw), expected, "clamp_to_u32({raw})");
+    }
 }
 
 #[test]
@@ -255,6 +227,8 @@ fn short_replies_cannot_reset_another_sources_progress() {
     let first = cursors.window(source(0), full.clone());
     cursors.window(source(1), short);
     let second = cursors.window(source(0), full);
+    assert_eq!(first.announcements.len(), 64);
+    assert_eq!(second.announcements.len(), 64);
     let covered = first
         .announcements
         .keys()

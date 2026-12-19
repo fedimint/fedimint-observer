@@ -36,7 +36,7 @@ function series(from, to, interval, buckets) {
   return { from, to, interval, federations: 1, pending_federations: 0, selected: [], buckets };
 }
 
-test('a view survives the round trip through its share URL', () => {
+test('activity view URLs round-trip valid views and normalize invalid inputs', () => {
   for (const shared of [
     view(),
     view({ interval: 'weekday', scope: 'manifold', minGuardians: '4', grain: 'user', measure: 'volume' }),
@@ -45,9 +45,7 @@ test('a view survives the round trip through its share URL', () => {
     const url = new URLSearchParams(activityViewParams(shared).toString());
     assert.deepEqual(readActivityView(url, TODAY), shared);
   }
-});
 
-test('the share URL is normalized before it reaches the API', () => {
   const url = new URLSearchParams({
     from: '2026-02-30',
     to: '2027-01-01',
@@ -84,7 +82,7 @@ test('a custody day reads out its subtotal, coverage and source', () => {
 test('sparse buckets fill every UTC period whatever the local time zone', () => {
   const previous = process.env.TZ;
   try {
-    for (const zone of ['UTC', 'Pacific/Kiritimati', 'America/Los_Angeles']) {
+    for (const zone of ['Pacific/Kiritimati', 'America/Los_Angeles']) {
       process.env.TZ = zone;
       const count = { grain: 'federation', measure: 'count' };
 

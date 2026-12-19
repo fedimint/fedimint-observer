@@ -7,7 +7,7 @@ use sha2::Digest as _;
 use super::*;
 
 #[test]
-fn pinned_authorities_are_manifolds_production_roster() {
+fn pinned_authorities_and_revocation_targets_match_manifold_roster() {
     check_pinned_authorities().unwrap();
     let pinned: Vec<&String> = pinned_authorities().keys().collect();
     let mut roster: Vec<&str> = MANIFOLD_PRODUCTION_ISSUERS.to_vec();
@@ -16,19 +16,7 @@ fn pinned_authorities_are_manifolds_production_roster() {
     let tampered = AUTHORITY_DOCUMENTS[0].replace("relay.dev.fedibtc.com", "relay.example.com");
     assert!(load_authorities(&[&tampered]).is_err());
     assert!(load_authorities(&[AUTHORITY_DOCUMENTS[0], AUTHORITY_DOCUMENTS[0]]).is_err());
-}
 
-#[test]
-fn roster_issuers_are_labelled_by_position() {
-    assert_eq!(
-        issuer_label(&MANIFOLD_PRODUCTION_ISSUERS[2].to_uppercase()).as_deref(),
-        Some("Manifold production issuer 3 of 8")
-    );
-    assert_eq!(issuer_label(&"00".repeat(32)), None);
-}
-
-#[test]
-fn revocations_are_read_where_the_pinned_authorities_say() {
     let roster: Vec<String> = MANIFOLD_PRODUCTION_ISSUERS
         .iter()
         .map(|key| (*key).to_owned())

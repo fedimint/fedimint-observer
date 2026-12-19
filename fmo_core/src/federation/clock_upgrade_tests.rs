@@ -158,9 +158,9 @@ async fn timestamps(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_WORK_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_clock_registration_repairs_populated_upgrades() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_WORK_TEST_DATABASE")?;
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let pool = crate::runtime::pool(&database, 1, false)?;
     let single = federation(1, &[5])?;
     let multiple = federation(2, &[5, 6])?;
