@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildUptimeStrip,
+  formatCompactDuration,
   getGatewayStatus,
   toGatewayRow,
 } from '../src/features/gateways/lib/gatewayRows.ts';
@@ -35,6 +36,16 @@ test('gateway status, uptime strips, and activity scoring follow recency and pol
   assert.equal(getGatewayStatus(minutesAgo(16), NOW), 'degraded');
   assert.equal(getGatewayStatus(minutesAgo(31), NOW), 'offline');
   assert.equal(getGatewayStatus(minutesAgo(7 * 24 * 60 + 1), NOW), 'retired', 'gone for over a week');
+
+  for (const [minutes, expected] of [
+    [0, '0m'],
+    [-5, '0m'],
+    [45, '45m'],
+    [90, '2h'],
+    [36 * 60, '2d'],
+  ]) {
+    assert.equal(formatCompactDuration(minutes), expected, `${minutes}m`);
+  }
 
   const buckets = Array.from({ length: 30 }, (_, index) => ({
     total_samples: index === 0 ? 0 : 4,

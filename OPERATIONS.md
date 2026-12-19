@@ -401,22 +401,27 @@ cd fmo_frontend_react && npm ci && npm run lint && npm run build && npm test
 ```
 
 The database regressions are ignored by default and run in CI. They never use
-`FO_DATABASE`. Run them in a database you can drop. Only the wallet v2 and
-Lightning v2 regressions roll back their fixtures in one transaction, and the
-session-range check uses a temporary table. The others commit fixtures into a
-schema of their own and drop it only when they finish, so a failed run can
-leave schemas behind.
+`FO_DATABASE`. A manually supplied `FMO_TEST_DATABASE` must be empty,
+disposable, and exclusive to one run. The core activity metadata, work
+notification, wallet v2, and Lightning v2 regressions roll back their fixtures
+in one transaction; the core activity, custody, session-range, and most
+observer tests use temporary tables. The remaining tests commit fixtures into
+schemas they attempt to drop on completion — including the fixed `fmo_manifold`
+schema in the seat-movement test (not a unique per-test schema) — and cleanup
+is not guaranteed after interruption.
 
 Locally, after `just pg_start`, run `just test-postgres` inside `nix develop`.
 It reads one target, the server in `PGHOST`, `PGPORT`, `PGUSER` and
 `PGPASSWORD`. On that server it creates a scratch database for the Rust
 regressions, runs `fmo_core/tests/run-session-time-repair.sh` (which creates
-and drops its own databases to check upgrades from v11), and drops everything
-when it exits. It refuses to start if `FMO_TEST_DATABASE` is already set.
+and drops its own databases to check upgrades from v11), and attempts to drop
+them on exit. It refuses to start if `FMO_TEST_DATABASE`, `PGHOSTADDR`,
+`PGSERVICE`, or `PGSERVICEFILE` is set.
 
-To use an existing empty database for the Rust regressions, set
-`FMO_TEST_DATABASE` and run them directly. Run the shell suite separately, with
-`PG*` pointing at a server where it may create and drop databases:
+To use an existing empty, disposable database exclusively for one Rust test
+run, set `FMO_TEST_DATABASE` and run them directly. Run the shell suite
+separately, with `PG*` pointing at a server where it may create and drop
+databases (without `PGHOSTADDR`, `PGSERVICE`, or `PGSERVICEFILE` overrides):
 
 ```sh
 FMO_TEST_DATABASE=postgresql://... cargo test --workspace postgres_ -- --ignored --test-threads=1

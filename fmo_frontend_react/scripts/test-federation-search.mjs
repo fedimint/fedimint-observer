@@ -18,8 +18,15 @@ test('invite code detection strips protocol schemes and ignores names or federat
   assert.equal(normalizeSearchInput('web+fedimint:fed1example'), 'fed1example');
   assert.equal(normalizeSearchInput('Alpha Federation'), 'Alpha Federation');
 
-  assert.equal(isInviteCodeQuery('fed11qgqpyyrhwwaz7tes9cczuvpwxqyhnqvps'), true);
-  assert.equal(isInviteCodeQuery('  fedimint://fedimint...  '), true);
+  for (const invite of [
+    'fed11qgqpyyrhwwaz7tes9cczuvpwxqyhnqvps',
+    'FED11QGQPYYRH...',
+    'fedimint1qgqpyyrhwwaz',
+    'FEDIMINT1...',
+    '  fedimint://fedimint...  ',
+  ]) {
+    assert.equal(isInviteCodeQuery(invite), true, invite);
+  }
   assert.equal(isInviteCodeQuery('Mutiny Federation'), false);
   assert.equal(isInviteCodeQuery('fed'), false);
   assert.equal(isInviteCodeQuery('245806c0fa1a9412e8477ee3a4a7536d5b00c3c52a921d7b3da27d2c3df440e8'), false);

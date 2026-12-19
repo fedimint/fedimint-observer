@@ -198,6 +198,15 @@ fn block_heights_from_either_wallet() {
     assert_eq!(v2.block_height(serde_json::json!(u64::MAX)), None);
     assert_eq!(v2.endpoint(), "consensus_block_count");
     assert_eq!(v2.instance(), 1);
+
+    for (raw, expected) in [
+        (5, 5),
+        (-1, 0),
+        (i64::from(i32::MAX) + 1, 2_147_483_648),
+        (i64::MAX, u32::MAX),
+    ] {
+        assert_eq!(clamp_to_u32(raw), expected, "clamp_to_u32({raw})");
+    }
 }
 
 #[test]

@@ -101,6 +101,13 @@ test('Next, Previous, and refresh update the shown page only on success', () => 
 
   s = step(s, { type: 'refresh' });
   assert.equal(step(s, failed(s)), s);
+
+  s = step(s, { type: 'previous' });
+  assert.deepEqual(requestedCursors(s), []);
+  s = step(s, loaded(s, 'p1 again'));
+  assert.equal(shownPageNumber(s), 1);
+  assert.equal(s.data, 'p1 again');
+  assert.deepEqual(requestedCursors(s), []);
 });
 
 test('failed Next lets Next or Retry re-request that page while refresh reloads the shown page', () => {
