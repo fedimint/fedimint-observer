@@ -31,6 +31,7 @@ use tracing::{debug, info, info_span, warn, Instrument};
 
 use crate::config::meta::{MetaFields, MetaFieldsExt};
 use crate::config::FederationConfigCache;
+use crate::federation::closure::closure_statement;
 use crate::federation::db::Federation;
 use crate::federation::projector::ProjectorWakeups;
 use crate::federation::{activity_metadata, custody, db, instance_to_kind, list};
@@ -74,6 +75,7 @@ const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v13.sql"),
     include_str!("../../schema/v14.sql"),
     include_str!("../../schema/v15.sql"),
+    include_str!("../../schema/v16.sql"),
 ];
 const NO_ACTIVITY: FederationActivity = FederationActivity {
     num_transactions: 0,
@@ -1151,11 +1153,23 @@ impl FederationObserver {
             let assets =
                 covered_wallet_assets(&transaction, &federations, only, Some(&health)).await?;
             let snapshots = query_asset_snapshots(&transaction, only).await?;
+            let closure = match federations.first().filter(|_| only.is_some()) {
+                Some(federation) => closure_statement(&transaction, federation).await?,
+                None => None,
+            };
             transaction.commit().await?;
-            anyhow::Ok((federations, health, silent, assets, snapshots, metas))
+            anyhow::Ok((
+                federations,
+                health,
+                silent,
+                assets,
+                snapshots,
+                metas,
+                closure,
+            ))
         };
         let (
-            (federations, federation_health, silent, assets, snapshots, mut metas),
+            (federations, federation_health, silent, assets, snapshots, mut metas, mut closure),
             mut activity,
             mut ratings,
         ) = tokio::try_join!(
@@ -1228,6 +1242,7 @@ impl FederationObserver {
                     successor_name: None,
                     module_kinds,
                     network,
+                    closure: None,
                 })
             })
             .collect::<anyhow::Result<Vec<FederationSummary>>>()?;
@@ -1240,6 +1255,7 @@ impl FederationObserver {
             let successors: Vec<FederationId> = summaries
                 .iter()
                 .filter_map(|summary| summary.successor_id)
+                .chain(closure.as_ref().and_then(|closure| closure.successor_id))
                 .collect();
             for successor_id in successors {
                 if let Some(name) = self.federation_name(successor_id).await? {
@@ -1247,8 +1263,12 @@ impl FederationObserver {
                 }
             }
         }
+        if let Some(closure) = &mut closure {
+            closure.successor_name = closure.successor_id.and_then(|id| names.get(&id).cloned());
+        }
         for summary in &mut summaries {
             summary.successor_name = summary.successor_id.and_then(|id| names.get(&id).cloned());
+            summary.closure = closure.take();
         }
         Ok(summaries)
     }

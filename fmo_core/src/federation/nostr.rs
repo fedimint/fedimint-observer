@@ -22,6 +22,7 @@ use tokio::time::interval;
 use tracing::{debug, info, warn};
 
 use crate::error::ClientError;
+use crate::federation::closure::CLOSURE_STATEMENT_EVENT_KIND;
 use crate::federation::observer::{federation_filter, federation_id_from_db, FederationObserver};
 use crate::util::query;
 use crate::AppState;
@@ -35,7 +36,7 @@ const NOSTR_FULL_SYNC_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const NOSTR_SYNC_OVERLAP: Duration = Duration::from_secs(10 * 60);
 const NOSTR_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Both event kinds name their federation in a `d` tag
+/// Every event kind read here names its federation in a `d` tag
 fn federation_id_tag() -> SingleLetterTag {
     SingleLetterTag::from_char('d').expect("Tag is valid")
 }
@@ -75,18 +76,15 @@ impl FederationObserver {
             let federations = self.voted_federation_ids().await?;
             match since {
                 Some(since) => {
-                    let votes =
-                        fetch_events(&client, vec![votes_filter(federations, Some(since))]).await?;
-                    self.store_new_events::<ParsedRecommendationEvent>(votes)
-                        .await?;
+                    let events =
+                        fetch_events(&client, tagged_filters(&federations, Some(since))).await?;
+                    self.store_tagged_events(events).await?;
                 }
                 None => {
                     for federation_id in federations {
-                        let votes =
-                            fetch_events(&client, vec![votes_filter([federation_id], None)])
-                                .await?;
-                        self.store_new_events::<ParsedRecommendationEvent>(votes)
-                            .await?;
+                        let events =
+                            fetch_events(&client, tagged_filters(&[federation_id], None)).await?;
+                        self.store_tagged_events(events).await?;
                     }
                     last_full_sync = Some(Instant::now());
                 }
@@ -131,6 +129,15 @@ impl FederationObserver {
             .iter()
             .map(|row| federation_id_from_db(&row.get::<_, Vec<u8>>(0)))
             .collect()
+    }
+
+    async fn store_tagged_events(&self, events: Vec<Event>) -> anyhow::Result<()> {
+        let (closures, votes): (Vec<Event>, Vec<Event>) = events
+            .into_iter()
+            .partition(|event| event.kind == CLOSURE_STATEMENT_EVENT_KIND);
+        self.store_new_events::<ParsedRecommendationEvent>(votes)
+            .await?;
+        self.store_closure_events(&closures).await
     }
 
     async fn store_new_events<T: StoredEvent>(&self, events: Vec<Event>) -> anyhow::Result<()> {
@@ -433,19 +440,22 @@ fn since_filter(filter: Filter, since: Option<Timestamp>) -> Filter {
     }
 }
 
-fn votes_filter(
-    federations: impl IntoIterator<Item = FederationId>,
-    since: Option<Timestamp>,
-) -> Filter {
-    since_filter(
-        Filter::new().kind(RECOMMENDATION_EVENT_KIND).custom_tag(
-            federation_id_tag(),
-            federations
-                .into_iter()
-                .map(|federation_id| federation_id.to_string()),
-        ),
-        since,
-    )
+/// One filter per kind that names its federation: votes and closure statements
+fn tagged_filters(federations: &[FederationId], since: Option<Timestamp>) -> Vec<Filter> {
+    [RECOMMENDATION_EVENT_KIND, CLOSURE_STATEMENT_EVENT_KIND]
+        .into_iter()
+        .map(|kind| {
+            since_filter(
+                Filter::new().kind(kind).custom_tag(
+                    federation_id_tag(),
+                    federations
+                        .iter()
+                        .map(|federation_id| federation_id.to_string()),
+                ),
+                since,
+            )
+        })
+        .collect()
 }
 
 async fn fetch_events(client: &RelayPool, filters: Vec<Filter>) -> anyhow::Result<Vec<Event>> {

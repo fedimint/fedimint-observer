@@ -45,6 +45,7 @@ fn federation(
         successor_name: None,
         module_kinds: None,
         network: None,
+        closure: None,
     }
 }
 

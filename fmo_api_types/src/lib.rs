@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use bitcoin::address::NetworkUnchecked;
 use chrono::{DateTime, NaiveDate, Utc};
 use fedimint_core::config::FederationId;
-use fedimint_core::Amount;
+use fedimint_core::{Amount, PeerId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,6 +124,37 @@ pub struct FederationSummary {
     /// Wallet network; only the single-federation summary sets it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
+    /// Closure statement to show; only the single-federation summary sets it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closure: Option<ClosureStatement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosureStatement {
+    pub closed_at: u64,
+    pub issued_at: u64,
+    /// Successor's invite code; absent when it carries an API secret
+    pub successor: Option<String>,
+    pub successor_id: Option<FederationId>,
+    pub successor_name: Option<String>,
+    pub donations: Vec<ClosureDonation>,
+    pub message: Option<String>,
+    /// Guardians whose signature over the statement is valid
+    pub signers: Vec<PeerId>,
+    /// Signatures the federation needed to act; fewer leave it unconfirmed
+    pub threshold: u32,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosureDonation {
+    pub recipient: String,
+    /// Only `https` links are passed on
+    pub recipient_url: Option<String>,
+    pub amount_sat: u64,
+    pub txid: bitcoin::Txid,
+    /// Only `https` links are passed on
+    pub receipt_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
 pub(crate) mod activity;
 mod activity_metadata;
 pub(crate) mod api_clients;
+pub(crate) mod closure;
 mod custody;
 pub mod db;
 pub mod endpoints;
