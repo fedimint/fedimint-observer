@@ -4,6 +4,8 @@ import { Alert } from '../../../components/ui/Alert';
 import { ListMessage } from '../../../components/ui/ListCard';
 import type { ActivityScale } from '../lib/federationList';
 import { FederationRow } from './FederationRow';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { HOME_HELP } from '../../help/lib/homeTopics';
 
 interface FederationListProps {
   federations: FederationSummary[];
@@ -24,13 +26,14 @@ function FederationListHeader({ secondaryColumn }: { secondaryColumn: 'assets' |
   const shutDown = secondaryColumn === 'operational';
   return (
     <div className={`hidden md:grid bg-surface-2 px-3 sm:px-6 py-3 text-xs text-ink-2 font-medium gap-4 border-y border-line ${shutDown ? 'grid-cols-2' : 'grid-cols-3'}`}>
-      <div>Name</div>
-      <div title={shutDown ? 'Estimated times of the first and last sessions this observer recorded, not announced start or shutdown dates' : undefined}>
+      <div className="flex items-center gap-1">Name<TopicHelp topic={HOME_HELP.name} /></div>
+      <div className="flex items-center gap-1">
         {shutDown ? 'Observed session dates (UTC)' : 'Total assets'}
+        <TopicHelp topic={shutDown ? HOME_HELP.sessionDates : HOME_HELP.totalAssets} />
       </div>
       {!shutDown && (
         <div className="flex items-center gap-3">
-          <span>Activity, last 7 days</span>
+          <span className="flex items-center gap-1">Activity, last 7 days<TopicHelp topic={HOME_HELP.activity} /></span>
           {/* Same colours as the bars in CombinedMiniChart */}
           <span className="inline-flex items-center gap-1 font-normal"><span aria-hidden="true" className="size-2 rounded-[2px]" style={{ backgroundColor: '#3b82f6' }} />Transactions</span>
           <span className="inline-flex items-center gap-1 font-normal"><span aria-hidden="true" className="size-2 rounded-[2px] bg-ok" />Volume</span>

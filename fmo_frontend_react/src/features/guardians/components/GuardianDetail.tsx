@@ -14,12 +14,15 @@ import { HeatmapGrid, HeatmapLegend } from './AvailabilityHeatmap';
 import { GuardianStatePill } from './GuardianBits';
 import { seatBindingsExplanation } from '../lib/seatBindings';
 import { OperationalWarnings } from './OperationalWarnings';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GUARDIAN_HELP } from '../../help/lib/guardianTopics';
+import type { HelpTopic } from '../../help/lib/topic';
 
-function Section({ title, children, meta }: { title: string; children: ReactNode; meta?: ReactNode }) {
+function Section({ title, help, children, meta }: { title: string; help: HelpTopic; children: ReactNode; meta?: ReactNode }) {
   return (
     <section className="rounded-xl border border-line bg-surface p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-ink">{title}</h3>
+        <h3 className="flex items-center gap-1 text-sm font-semibold text-ink">{title}<TopicHelp topic={help} /></h3>
         {meta}
       </div>
       {children}
@@ -61,7 +64,7 @@ export function GuardianDetail({ row, federation, broadcastKey, history7d, matri
     >
       {row.warnings.length > 0 && <OperationalWarnings warnings={row.warnings} limit={6} />}
 
-      <Section title="Identity">
+      <Section title="Identity" help={GUARDIAN_HELP.identity}>
         <dl className="divide-y divide-line">
           <Field label="Guardian ID"><span className="font-mono">{row.id}</span></Field>
           <Field label="Name in config">{row.configName ?? <span className="text-ink-3">Not set</span>}</Field>
@@ -94,7 +97,7 @@ export function GuardianDetail({ row, federation, broadcastKey, history7d, matri
         {!row.binding && <p className="mt-2 text-xs leading-relaxed text-ink-3">{seatBindingsExplanation(seatBindings)}</p>}
       </Section>
 
-      <Section title="Block height" meta={<DataStamp kind="live" at={liveAt} staleAfterSeconds={180} />}>
+      <Section title="Block height" help={GUARDIAN_HELP.blockHeight} meta={<DataStamp kind="live" at={liveAt} staleAfterSeconds={180} />}>
         <p className="text-xs text-ink">
           {row.blockHeight === null ? '—' : (
             <span className="inline-flex items-center gap-2 tabular">
@@ -105,7 +108,7 @@ export function GuardianDetail({ row, federation, broadcastKey, history7d, matri
         </p>
       </Section>
 
-      <Section title="Health timeline" meta={<DataStamp kind="historical" at={history7d?.generated_at} scope="7d" />}>
+      <Section title="Health timeline" help={GUARDIAN_HELP.timeline} meta={<DataStamp kind="historical" at={history7d?.generated_at} scope="7d" />}>
         <p className="mb-3 text-xs text-ink-3">30-day mean latency <span className="tabular text-ink">{formatMs(row.avgLatency30d)}</span></p>
         {history7d ? (
           <>
@@ -115,7 +118,7 @@ export function GuardianDetail({ row, federation, broadcastKey, history7d, matri
         ) : <Skeleton className="h-6 w-full" />}
       </Section>
 
-      <Section title="Peer connectivity" meta={<DataStamp kind="live" at={row.live?.answered_at} staleAfterSeconds={300} />}>
+      <Section title="Peer connectivity" help={GUARDIAN_HELP.connectivity} meta={<DataStamp kind="live" at={row.live?.answered_at} staleAfterSeconds={300} />}>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <h4 className="mb-2 text-xs font-medium text-ink-2">How this guardian sees its peers</h4>

@@ -315,10 +315,27 @@
   animation: fmo-live 2.4s var(--fmo-ease) infinite;
 }
 
+/* The tour's spotlight: its shadow dims everything outside the element a step points at */
+@keyframes fmo-tour-spot {
+  from { outline-offset: 8px; outline-color: transparent; }
+  to { outline-offset: 0; }
+}
+
+.fmo-tour-spot {
+  outline: 2px solid var(--fmo-accent);
+  box-shadow: 0 0 0 200vmax rgb(11 18 32 / 0.55);
+  animation: fmo-tour-spot 220ms var(--fmo-ease);
+}
+
+.dark .fmo-tour-spot {
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.62);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton,
   .fmo-live-halo,
-  .fmo-section-enter {
+  .fmo-section-enter,
+  .fmo-tour-spot {
     animation: none;
   }
 }

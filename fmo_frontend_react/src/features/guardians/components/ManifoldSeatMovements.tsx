@@ -7,6 +7,8 @@ import { useCursorPages } from '../../../hooks/useCursorPages';
 import { api } from '../../../services/api';
 import type { ManifoldSeatMovementsPage } from '../../../types/api';
 import { formatUtcDateTime } from '../../../utils/time';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GUARDIAN_HELP } from '../../help/lib/guardianTopics';
 
 const PAGE_SIZE = 10;
 const REFRESH_MS = 60_000;
@@ -24,6 +26,7 @@ export function ManifoldSeatMovements({ federationId }: { federationId: string }
       <CardHeader
         id="seat-movements-title"
         title="Manifold Guardian changes"
+        help={<TopicHelp topic={GUARDIAN_HELP.changes} />}
         description="History of the verified assignments"
       />
       {pages.error && (

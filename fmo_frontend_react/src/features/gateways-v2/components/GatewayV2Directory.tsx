@@ -16,6 +16,8 @@ import { GatewayV2AvailabilityTrend } from './GatewayV2AvailabilityTrend';
 import { GatewayV2Row } from './GatewayV2Row';
 import { GatewayV2Detail } from './GatewayV2Detail';
 import { capitalize } from '../../../utils/format';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GATEWAY_V2_HELP } from '../../help/lib/gatewayTopics';
 
 const REFRESH_MS = 60_000;
 const nextAfter = (registry: GatewayV2Registry) => registry.next_after;
@@ -64,16 +66,16 @@ export function GatewayV2Directory({ id, instance, timeWindow }: GatewayV2Direct
     <>
       {error && <p role="alert" className="mb-4 rounded-lg bg-warn-soft p-4 text-sm text-warn-ink">{error}. <button type="button" className="underline" onClick={pages.restart}>Try again</button></p>}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Registered gateways" value={totals ? totals.registered.toLocaleString() : '—'} detail={registry?.next_after || pages.onLaterPage ? 'Across all pages' : 'With this federation'} />
-        <StatTile label="Online now" value={totals ? totals.online.toLocaleString() : '—'} detail={totals ? `${totals.degraded} degraded · ${totals.offline} offline · ${totals.unknown} unknown` : '—'} />
-        <StatTile label={`${timeWindow.toUpperCase()} probe success`} value={samples ? `${(successful / samples * 100).toFixed(1)}%` : '—'} detail={samples ? `${samples.toLocaleString()} checks` : 'History starts with the first probe'} />
-        <StatTile label="Median response" value={medianLatency === null ? '—' : `${medianLatency.toLocaleString()} ms`} detail="Latest successful checks" />
+        <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.registered} />} label="Registered gateways" value={totals ? totals.registered.toLocaleString() : '—'} detail={registry?.next_after || pages.onLaterPage ? 'Across all pages' : 'With this federation'} />
+        <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.onlineNow} />} tour={totals ? 'gateways-v2-online' : undefined} label="Online now" value={totals ? totals.online.toLocaleString() : '—'} detail={totals ? `${totals.degraded} degraded · ${totals.offline} offline · ${totals.unknown} unknown` : '—'} />
+        <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.probeSuccess} />} tour={samples ? 'gateways-v2-probes' : undefined} label={`${timeWindow.toUpperCase()} probe success`} value={samples ? `${(successful / samples * 100).toFixed(1)}%` : '—'} detail={samples ? `${samples.toLocaleString()} checks` : 'History starts with the first probe'} />
+        <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.medianResponse} />} label="Median response" value={medianLatency === null ? '—' : `${medianLatency.toLocaleString()} ms`} detail="Latest successful checks" />
       </div>
       {registry && !registry.activity_caught_up && <p role="status" className={`mb-3 text-xs ${muted}`}>Historical contract activity is being indexed. Totals may increase as the backfill catches up.</p>}
       <GatewayV2AvailabilityTrend trend={registry?.availability_trend ?? []} timeWindow={timeWindow} />
       {registry && (
         <div className={`mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs ${muted}`}>
-          <span>Registry: {registry.successful_guardians}/{registry.total_guardians} guardians answered</span>
+          <span className="inline-flex items-center gap-1">Registry: {registry.successful_guardians}/{registry.total_guardians} guardians answered<TopicHelp topic={GATEWAY_V2_HELP.registry} /></span>
           <span>Updated {observedDate(registry.observed_at)}</span>
           {registry.stale && <span className="text-warn-ink">Registry collection delayed</span>}
           {registry.successful_guardians < registry.total_guardians && <span>Previous registrations are retained during partial coverage.</span>}
@@ -83,7 +85,10 @@ export function GatewayV2Directory({ id, instance, timeWindow }: GatewayV2Direct
         <div className="border-b border-line p-4 sm:p-5">
           <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
             <div>
-              <h2 className="text-base font-medium text-ink">Gateway directory</h2>
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-base font-medium text-ink">Gateway directory</h2>
+                <TopicHelp topic={GATEWAY_V2_HELP.directory} />
+              </div>
               <p className={`mt-1 text-xs ${muted}`}>{visible.length} of {gateways.length} {gateways.length === 1 ? 'gateway' : 'gateways'} · {timeWindow.toUpperCase()} history{(pages.hasNext || pages.onLaterPage) && ' · Search, sort and filters cover this page only'} · Select one for keys, fees and activity</p>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">

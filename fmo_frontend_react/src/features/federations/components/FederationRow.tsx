@@ -146,7 +146,7 @@ export const FederationRow = memo(function FederationRow({
         </div>
 
         {/* Assets for live lists; observed operating range for shut-down federations */}
-        <div className="text-right md:text-left">
+        <div data-tour={shutDown ? undefined : 'home-assets'} className="text-right md:text-left">
           <span className="meta-label block mb-1 md:hidden">
             {shutDown ? 'Observed session dates (UTC)' : 'Total assets'}
           </span>
@@ -160,7 +160,7 @@ export const FederationRow = memo(function FederationRow({
           </span>
         </div>
 
-        {!shutDown && <div className="col-span-2 md:col-span-1">
+        {!shutDown && <div data-tour="home-activity" className="col-span-2 md:col-span-1">
           <span className="meta-label block mb-1 md:hidden">Activity, last 7 days</span>
           <CombinedMiniChart
             transactionData={transactionData}

@@ -7,7 +7,7 @@ import { Segmented } from '../components/ui/Segmented';
 import { Select } from '../components/ui/Select';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { TextInput } from '../components/ui/TextInput';
-import { InfoTip } from '../components/ui/Tooltip';
+import { HelpTip } from '../components/ui/HelpTip';
 import { ActivityChart } from '../features/activity/ActivityChart';
 import { CustodyChart } from '../features/activity/CustodyChart';
 import { FederationFilter } from '../features/activity/FederationFilter';
@@ -176,9 +176,9 @@ export function Activity() {
             </div>
             <div className="ml-auto flex items-center gap-2">
               {data && <span className="text-xs text-ink-3" aria-live="polite">{data.federations} public {data.federations === 1 ? 'federation' : 'federations'} matched</span>}
-              <InfoTip label="How activity is counted" align="end" icon="info">
+              <HelpTip label="How activity is counted">
                 Federation activity counts each transaction once, under its main module (Lightning, then wallet, stability pool, mint); volume is the sum of its inputs. User activity counts operations such as deposits, withdrawals and Lightning fundings; one person or payment can make several. Volume uses known amounts. Dates are UTC.
-              </InfoTip>
+              </HelpTip>
             </div>
           </div>
           {result.failed && !pending ? (

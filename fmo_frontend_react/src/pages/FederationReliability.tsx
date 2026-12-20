@@ -14,6 +14,8 @@ import {
   ReachabilityChart,
 } from '../features/reliability/components/ReliabilityCharts';
 import { EventTimeline, type TimelineEvent } from '../features/reliability/components/EventTimeline';
+import { TopicHelp } from '../features/help/components/TopicHelp';
+import { FEDERATION_HELP } from '../features/help/lib/federationTopics';
 
 function ChartSkeleton({ height = 220 }: { height?: number }) {
   return (
@@ -53,6 +55,8 @@ export function FederationReliability() {
     return list;
   }, [history.data, rows]);
 
+  const charted = Boolean(history.data?.guardians.length && rows.length);
+
   const historyBody = (render: () => ReactNode) =>
     history.failed ? (
       <ErrorState title="Could not load the health history" onRetry={history.reload} />
@@ -81,18 +85,20 @@ export function FederationReliability() {
 
       <div aria-busy={history.switching} className={`space-y-4 transition-opacity duration-200 sm:space-y-5 ${history.switching ? 'opacity-55' : ''}`}>
         <div className="grid gap-4 sm:gap-5 xl:grid-cols-5">
-          <Card className="min-w-0 xl:col-span-3" aria-labelledby="reachability-title">
+          <Card className="min-w-0 xl:col-span-3" aria-labelledby="reachability-title" tour={charted ? 'reliability-reachability' : undefined}>
             <CardHeader
               id="reachability-title"
               title="Historical reachability"
+              help={<TopicHelp topic={FEDERATION_HELP.reachability} />}
               description="Guardians answering the observer's polls, averaged per period, against the consensus threshold"
             />
             {historyBody(() => <ReachabilityChart history={history.data!} rows={rows} res={res} />)}
           </Card>
-          <Card className="min-w-0 xl:col-span-2" aria-labelledby="offline-title">
+          <Card className="min-w-0 xl:col-span-2" aria-labelledby="offline-title" tour={history.data ? 'reliability-offline' : undefined}>
             <CardHeader
               id="offline-title"
               title="Offline periods"
+              help={<TopicHelp topic={FEDERATION_HELP.offlinePeriods} />}
               description="Guardians that answered none of the observer's polls for an extended period"
             />
             {!history.data && !history.failed ? <ChartSkeleton /> : (
@@ -104,10 +110,11 @@ export function FederationReliability() {
         </div>
 
         <div>
-          <Card className="min-w-0" aria-labelledby="latency-trend-title">
+          <Card className="min-w-0" aria-labelledby="latency-trend-title" tour={charted ? 'reliability-latency' : undefined}>
             <CardHeader
               id="latency-trend-title"
               title="Latency over time"
+              help={<TopicHelp topic={FEDERATION_HELP.latency} />}
               description="Mean response time of one guardian per period"
               actions={rows.length > 0 && (
                 <label className="inline-flex items-center gap-2 text-xs text-ink-3">

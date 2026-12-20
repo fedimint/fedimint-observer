@@ -120,7 +120,7 @@ test('activeAssetsStat and federationRingCounts track coverage without treating 
   const base = { federations: 3, tx_count: 1, tx_volume: 0 };
   const none = activeAssetsStat({ ...base, active_assets: null, active_assets_unknown: 2, active_assets_reporting: 0 });
   assert.equal(none.kind, 'unavailable');
-  assert.match(none.title, /no active public federation has reported/);
+  assert.match(none.note, /no active public federation has reported/);
   assert.equal(activeAssetsStat(base).kind, 'unavailable');
 
   assert.deepEqual(
@@ -128,7 +128,7 @@ test('activeAssetsStat and federationRingCounts track coverage without treating 
     {
       kind: 'held',
       msat: 0,
-      title: 'BTC reported by active public federations on this Observer. Offline and shut-down federations are left out, so this can drop without any BTC moving.',
+      note: null,
       coverage: '1 active public federation',
     },
   );
@@ -137,7 +137,7 @@ test('activeAssetsStat and federationRingCounts track coverage without treating 
   const partial = activeAssetsStat({ ...base, active_assets: 1400, active_assets_unknown: 2, active_assets_reporting: 12 });
   assert.equal(partial.kind, 'held');
   assert.equal(partial.coverage, '12 of 14 active public federations counted');
-  assert.match(partial.title, /active public federations on this Observer/);
+  assert.equal(partial.note, 'The total includes available balances.');
   assert.equal(activeAssetsStat({ ...base, active_assets: 1400, active_assets_unknown: 2 }).coverage, '2 missing a balance');
 
   assert.deepEqual(

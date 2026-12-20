@@ -6,6 +6,8 @@ import { useTheme } from '../../../hooks/useTheme';
 import { chartTheme } from '../../reliability/lib/chartTheme';
 import { formatUtcDate } from '../../../utils/time';
 import { ErrorBoundary, ReloadMessage } from '../../../components/ui/ErrorBoundary';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GATEWAY_HELP } from '../../help/lib/gatewayTopics';
 
 
 
@@ -42,10 +44,13 @@ export function UptimeTrendSection({ timeWindow, points, placeholder }: UptimeTr
   }), [colors, labels, points]);
 
   return (
-    <section className="mb-4 rounded-xl border border-line bg-surface px-4 pt-4 shadow-xs sm:px-5" aria-labelledby="uptime-trend-heading">
+    <section data-tour={points.length ? 'gateways-trend' : undefined} className="mb-4 rounded-xl border border-line bg-surface px-4 pt-4 shadow-xs sm:px-5" aria-labelledby="uptime-trend-heading">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <h2 id="uptime-trend-heading" className="text-base font-semibold text-ink">Gateway availability trend ({timeWindow.toUpperCase()})</h2>
+          <div className="flex items-center gap-1.5">
+            <h2 id="uptime-trend-heading" className="text-base font-semibold text-ink">Gateway availability trend ({timeWindow.toUpperCase()})</h2>
+            <TopicHelp topic={GATEWAY_HELP.trend} />
+          </div>
           <p className="mt-0.5 text-xs text-ink-3">Each point combines every gateway poll snapshot recorded on that day. Days are in UTC.</p>
         </div>
         {points.length > 0 && <span className="text-xs text-ink-3">{points.length} day{points.length === 1 ? '' : 's'} with data</span>}

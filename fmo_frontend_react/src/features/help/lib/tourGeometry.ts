@@ -1,0 +1,64 @@
+import type { Box, Size } from '../../../utils/popoverPosition.ts';
+
+export type TourSide = 'bottom' | 'top' | 'right' | 'left' | 'corner';
+
+export interface TourCardPlacement {
+  left: number;
+  top: number;
+  side: TourSide;
+  arrow: number | null;
+}
+
+export interface TourInsets {
+  top: number;
+  bottom: number;
+}
+
+const ARROW_INSET = 18;
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(min, max), Math.max(min, value));
+}
+
+/** The first side of the target with room for the card: below, above, right, left; otherwise the viewport's bottom right corner */
+export function placeTourCard(target: Box, card: Size, viewport: Size, insetTop = 0, gap = 14, margin = 12): TourCardPlacement {
+  const right = target.left + target.width;
+  const bottom = target.top + target.height;
+  const minTop = insetTop + margin;
+  const maxTop = viewport.height - margin - card.height;
+  const maxLeft = viewport.width - margin - card.width;
+  const centreX = target.left + target.width / 2;
+  const centreY = target.top + target.height / 2;
+  const alongX = () => {
+    const left = clamp(centreX - card.width / 2, margin, maxLeft);
+    return { left, arrow: clamp(centreX - left, ARROW_INSET, card.width - ARROW_INSET) };
+  };
+  const alongY = () => {
+    const top = clamp(centreY - card.height / 2, minTop, maxTop);
+    return { top, arrow: clamp(centreY - top, ARROW_INSET, card.height - ARROW_INSET) };
+  };
+
+  if (bottom + gap + card.height <= viewport.height - margin) return { ...alongX(), top: bottom + gap, side: 'bottom' };
+  if (target.top - gap - card.height >= minTop) return { ...alongX(), top: target.top - gap - card.height, side: 'top' };
+  if (right + gap + card.width <= viewport.width - margin) return { ...alongY(), left: right + gap, side: 'right' };
+  if (target.left - gap - card.width >= margin) return { ...alongY(), left: target.left - gap - card.width, side: 'left' };
+  return { left: Math.max(margin, maxLeft), top: Math.max(minTop, maxTop), side: 'corner', arrow: null };
+}
+
+/** How far to scroll so the target sits in the part of the viewport the header and the step card leave free; 0 when it already does */
+export function scrollDelta(target: Box, viewportHeight: number, insets: TourInsets): number {
+  const safeTop = insets.top;
+  const room = viewportHeight - insets.bottom - safeTop;
+  if (target.top >= safeTop && target.top + target.height <= safeTop + room) return 0;
+  const wanted = target.height >= room ? safeTop : safeTop + (room - target.height) / 2;
+  return Math.round(target.top - wanted);
+}
+
+/** The target's box grown by `pad` and cut to the viewport, so the spotlight never leaves the screen */
+export function spotlightBox(target: Box, viewport: Size, pad = 6): Box {
+  const left = Math.max(0, target.left - pad);
+  const top = Math.max(0, target.top - pad);
+  const right = Math.min(viewport.width, target.left + target.width + pad);
+  const bottom = Math.min(viewport.height, target.top + target.height + pad);
+  return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}

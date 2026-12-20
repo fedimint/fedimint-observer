@@ -17,6 +17,8 @@ import {
   type HistorySlot,
 } from '../lib/guardianModel';
 import { formatMs, formatPct } from '../lib/format';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { FEDERATION_HELP } from '../../help/lib/federationTopics';
 
 const LEGEND: { level: AvailabilityLevel; label: string }[] = [
   { level: 'ok', label: '≥ 98%' },
@@ -195,10 +197,11 @@ export function AvailabilityHeatmap({ federationId, rows, initialWindow = '7d', 
   const history = useGuardianHistory(federationId, window);
 
   return (
-    <Card aria-labelledby="availability-title" className={className}>
+    <Card aria-labelledby="availability-title" className={className} tour={history.data?.guardians.length && rows.length ? 'fed-availability' : undefined}>
       <CardHeader
         id="availability-title"
         title="Guardian availability"
+        help={<TopicHelp topic={FEDERATION_HELP.availability} />}
         description={`Share of the observer's status polls each guardian answered (${SLOT_DESCRIPTION[window]})`}
         meta={<DataStamp kind="historical" at={history.data?.generated_at} scope={`${history.data?.window ?? window} window`} />}
         actions={<Segmented label="Time range" options={WINDOW_OPTIONS} value={window} onChange={setWindow} onIntent={(next) => prefetchGuardianHistory(federationId, next)} />}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { FederationSearchBox } from '../../features/federations/components/FederationSearchBox';
+import { useTour } from '../../features/help/hooks/useTour';
 import type { Theme } from '../../hooks/useTheme';
 import { Icon, type IconName } from '../ui/Icon';
 
@@ -167,6 +168,23 @@ function ThemeButton({ theme, onToggleTheme, showLabel = false }: { theme: Theme
   );
 }
 
+function TourButton({ onStart, inMenu = false }: { onStart: () => void; inMenu?: boolean }) {
+  return (
+    <button
+      type="button"
+      data-tour-entry={inMenu ? undefined : ''}
+      onClick={onStart}
+      title={inMenu ? undefined : 'Take a tour of this page'}
+      className={inMenu
+        ? 'flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink'
+        : 'inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm font-medium whitespace-nowrap text-ink-2 hover:bg-surface-2 hover:text-ink'}
+    >
+      <Icon name="compass" className={inMenu ? 'size-4 text-ink-3' : 'size-4'} />
+      <span className={inMenu ? undefined : 'sr-only xl:not-sr-only'}>Take a tour</span>
+    </button>
+  );
+}
+
 function SourceLink() {
   return (
     <a
@@ -202,6 +220,7 @@ interface AppShellProps {
 /** Sticky top bar lined up with the page content, so screenshots carry the brand; below `lg` its links move into a menu and its search into the home page */
 export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
   const { pathname } = useLocation();
+  const { tour, start } = useTour();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
@@ -233,12 +252,14 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
           <TopNav />
           <FederationSearchBox className="ml-auto hidden max-w-xl flex-1 lg:block [&_input]:bg-surface-2" />
           <div className="hidden items-center gap-1 lg:flex">
+            {tour && <TourButton onStart={start} />}
             <ThemeButton theme={theme} onToggleTheme={onToggleTheme} />
             <SourceLink />
           </div>
           <button
             ref={menuButton}
             type="button"
+            data-tour-entry=""
             onClick={() => setMenuOpen((open) => !open)}
             aria-expanded={menuOpen}
             aria-controls="mobile-navigation"
@@ -260,9 +281,12 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
             className="absolute top-2 right-4 sm:right-6 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100vw-2rem)] origin-top-right flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl"
           >
             <MenuNav onNavigate={() => setMenuOpen(false)} />
-            <div className="flex items-center gap-1 border-t border-line px-3 py-3">
-              <ThemeButton theme={theme} onToggleTheme={onToggleTheme} showLabel />
-              <SourceLink />
+            <div className="space-y-1 border-t border-line px-3 py-3">
+              {tour && <TourButton inMenu onStart={() => { setMenuOpen(false); start(); }} />}
+              <div className="flex items-center gap-1">
+                <ThemeButton theme={theme} onToggleTheme={onToggleTheme} showLabel />
+                <SourceLink />
+              </div>
             </div>
           </div>
         </div>

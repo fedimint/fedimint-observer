@@ -43,7 +43,7 @@ export function GatewayTableRow({ gateway, strip, now, dataWindow, windowMinutes
           Node: {shortMiddle(gateway.node_pub_key, 8, 8, '...')}
         </div>
       </td>
-      <td className={cell}>
+      <td data-tour="gateways-availability" className={cell}>
         <div className="flex items-center justify-between gap-3">
           <span className={`rounded-md px-2.5 py-1 text-xs font-medium ${statusClasses(gateway.status)}`}>
             {gateway.status}
@@ -61,12 +61,12 @@ export function GatewayTableRow({ gateway, strip, now, dataWindow, windowMinutes
           <span>Unknown {formatCompactDuration(gateway.estimatedUnknownMinutes)}</span>
         </div>
       </td>
-      <td className={`${cell} text-ink-2`}>
+      <td data-tour="gateways-activity" className={`${cell} text-ink-2`}>
         <MobileLabel>Activity</MobileLabel>
         {gateway.realActivityScore !== null ? (
           <>
             <div className="font-semibold text-ink">
-              {gateway.realActivityScore.toLocaleString()} <span className="cursor-help text-xs font-normal text-ink-3" title="Activity score: funds + 3 × settles − 1.5 × cancels, plus a small bonus for volume">score</span>
+              {gateway.realActivityScore.toLocaleString()} <span className="text-xs font-normal text-ink-3">score</span>
             </div>
             <div className="mt-1 text-xs leading-5 text-ink-3">
               {metricsWindow} · {gateway.fundCountWindow} funds · {gateway.settleCountWindow} settles · {gateway.cancelCountWindow} cancels<br />
