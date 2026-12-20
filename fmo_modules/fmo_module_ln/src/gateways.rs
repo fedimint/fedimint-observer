@@ -457,26 +457,25 @@ impl Gateways<'_> {
         let peer_ids: Vec<fedimint_core::PeerId> =
             config.global.api_endpoints.keys().copied().collect();
 
-        let mut interval = tokio::time::interval(POLL_INTERVAL);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut pace = self.services.guardian_pace(federation_id);
         loop {
-            interval.tick().await;
-            let api = match self.services.federation_api(&config.global) {
-                Ok(api) => api,
+            let round_started = tokio::time::Instant::now();
+            match self.services.federation_api(&config.global) {
+                Ok(api) => match self
+                    .fetch_and_store_gateways(federation_id, &api, ln_instance_id, &peer_ids)
+                    .await
+                {
+                    Ok(()) => pace.report_answer(),
+                    Err(e) => warn!(
+                        %federation_id,
+                        "Gateway poll round failed, no snapshot recorded: {e:#}"
+                    ),
+                },
                 Err(err) => {
                     warn!(%federation_id, %err, "No guardian API client for gateway poll round, no snapshot recorded");
-                    continue;
                 }
-            };
-            if let Err(e) = self
-                .fetch_and_store_gateways(federation_id, &api, ln_instance_id, &peer_ids)
-                .await
-            {
-                warn!(
-                    %federation_id,
-                    "Gateway poll round failed, no snapshot recorded: {e:#}"
-                );
             }
+            pace.rest(round_started, POLL_INTERVAL).await;
         }
     }
 

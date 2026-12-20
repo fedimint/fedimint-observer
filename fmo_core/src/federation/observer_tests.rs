@@ -46,6 +46,7 @@ async fn endpoint_test_observer(
         guardian_endpoint_revision: Default::default(),
         modules: crate::module::ModuleRegistry::new(Vec::new())?,
         projector_wakeups: Default::default(),
+        guardian_silence: Default::default(),
         nostr_pool: Default::default(),
         spawned_federations: Default::default(),
     })
@@ -599,7 +600,8 @@ async fn postgres_totals_keep_the_counters_when_the_asset_read_stalls_or_fails(
              );
              CREATE TEMP TABLE guardian_health_hourly(
                  federation_id BYTEA NOT NULL, guardian_id INTEGER NOT NULL, hour TIMESTAMP NOT NULL,
-                 online_samples INTEGER NOT NULL
+                 online_samples INTEGER NOT NULL, samples INTEGER NOT NULL DEFAULT 60,
+                 polled_s BIGINT NOT NULL DEFAULT 3600
              );
              INSERT INTO federation_totals VALUES (5, 7000), (2, 1000);
              INSERT INTO session_time_repairs VALUES (-1, NULL);
@@ -884,7 +886,9 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
                  federation_id BYTEA NOT NULL,
                  guardian_id INTEGER NOT NULL,
                  hour TIMESTAMP NOT NULL,
-                 online_samples INTEGER NOT NULL
+                 online_samples INTEGER NOT NULL,
+                 samples INTEGER NOT NULL DEFAULT 60,
+                 polled_s BIGINT NOT NULL DEFAULT 3600
              );
              CREATE TEMP TABLE federation_totals(
                  federation_id BYTEA NOT NULL,
@@ -1132,7 +1136,8 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
 
 const HOURLY_HEALTH_TABLE: &str = "CREATE TEMP TABLE guardian_health_hourly(
      federation_id BYTEA NOT NULL, guardian_id INTEGER NOT NULL, hour TIMESTAMP NOT NULL,
-     online_samples INTEGER NOT NULL, PRIMARY KEY (federation_id, guardian_id, hour))";
+     online_samples INTEGER NOT NULL, samples INTEGER NOT NULL DEFAULT 60,
+     polled_s BIGINT NOT NULL DEFAULT 3600, PRIMARY KEY (federation_id, guardian_id, hour))";
 
 fn utc_time(time: &str) -> anyhow::Result<chrono::NaiveDateTime> {
     Ok(chrono::NaiveDateTime::parse_from_str(
@@ -1344,6 +1349,107 @@ async fn postgres_a_presumed_shut_down_ends_with_one_reply_or_a_polling_gap() ->
     );
     tx.rollback().await?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
+async fn postgres_six_hourly_polls_keep_a_federation_presumed_shut_down() -> anyhow::Result<()> {
+    use fmo_api_types::FederationHealth;
+
+    use crate::federation::guardians::silence;
+    use crate::federation::list::{
+        group_for, presumed_shut_down_since, FederationGroup, SILENCE_LOOKBACK,
+    };
+
+    let pool = crate::runtime::pool(&std::env::var("FMO_TEST_DATABASE")?, 1, false)?;
+    let mut connection = pool.get().await?;
+    let tx = connection.transaction().await?;
+    tx.batch_execute(HOURLY_HEALTH_TABLE).await?;
+    let federation = format!("{:064x}", 1).parse::<FederationId>()?;
+    let key = federation.consensus_encode_to_vec();
+    tx.execute(
+        "INSERT INTO guardian_health_hourly
+         SELECT $1::bytea, guardian_id, hour, 0
+         FROM generate_series(0, 3) AS guardian_id,
+              generate_series(TIMESTAMP '2026-10-09 00:00', TIMESTAMP '2026-11-07 23:00',
+                              INTERVAL '1 hour') AS hour",
+        &[&key],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO guardian_health_hourly
+         SELECT $1::bytea, guardian_id, hour, 0, 1, 21600
+         FROM generate_series(0, 3) AS guardian_id,
+              generate_series(TIMESTAMP '2026-11-08 00:00', TIMESTAMP '2026-12-20 18:00',
+                              INTERVAL '6 hours') AS hour",
+        &[&key],
+    )
+    .await?;
+    let silence_at = |time: &'static str| {
+        let tx = &tx;
+        async move {
+            let now = utc_seconds(time)?;
+            let silent = silence(tx, &[federation], now, SILENCE_LOOKBACK).await?;
+            anyhow::Ok((silent.get(&federation).copied(), now))
+        }
+    };
+    let group_at = |time: &'static str| async move {
+        let (silent, now) = silence_at(time).await?;
+        let presumed = presumed_shut_down_since(None, FederationHealth::Offline, silent, now);
+        anyhow::Ok(group_for(None, FederationHealth::Offline, presumed, now))
+    };
+
+    let (silent, _) = silence_at("2026-12-21 00:30").await?;
+    assert_eq!(
+        silent.map(|silence| silence.polled_hours),
+        Some(720),
+        "four polls a day stand for all 24 hours"
+    );
+    assert_eq!(
+        group_at("2026-12-21 00:30").await?,
+        FederationGroup::ShutDown
+    );
+    assert_eq!(
+        group_at("2026-12-24 00:30").await?,
+        FederationGroup::ShutDown,
+        "three days without polls leave 90% of the month polled"
+    );
+    assert_eq!(
+        group_at("2026-12-24 06:30").await?,
+        FederationGroup::Offline,
+        "a longer polling gap still ends it"
+    );
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_session_fetch_is_paced_only_after_a_month_without_a_session() {
+    use crate::federation::list::PRESUMED_SHUT_DOWN_AFTER;
+
+    let gate = super::SessionFetchGate::new(10);
+    assert_eq!(gate.unanswered_since(), None);
+
+    gate.record(false);
+    assert_eq!(
+        gate.unanswered_since(),
+        Some(tokio::time::Instant::now()),
+        "nothing fetched since the start"
+    );
+
+    gate.record(true);
+    assert_eq!(gate.unanswered_since(), None);
+    tokio::time::advance(PRESUMED_SHUT_DOWN_AFTER - Duration::from_secs(1)).await;
+    gate.record(false);
+    assert_eq!(
+        gate.unanswered_since(),
+        None,
+        "a session arrived within the month"
+    );
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    gate.record(false);
+    assert_eq!(gate.unanswered_since(), Some(tokio::time::Instant::now()));
 }
 
 #[tokio::test]
@@ -1929,7 +2035,8 @@ async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> any
         .batch_execute(
             "CREATE TEMP TABLE guardian_health_hourly(
                  federation_id BYTEA NOT NULL, guardian_id INTEGER NOT NULL,
-                 hour TIMESTAMP NOT NULL, online_samples INTEGER NOT NULL);
+                 hour TIMESTAMP NOT NULL, online_samples INTEGER NOT NULL,
+                 samples INTEGER NOT NULL DEFAULT 60, polled_s BIGINT NOT NULL DEFAULT 3600);
              INSERT INTO guardian_health_hourly
                  SELECT federation_id, guardian_id, date_trunc('hour', time), 1 FROM guardian_health;",
         )

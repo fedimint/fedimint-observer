@@ -5,7 +5,7 @@ import { DataStamp } from '../../../components/ui/DataStamp';
 import { Segmented } from '../../../components/ui/Segmented';
 import { EmptyState, ErrorState, Skeleton } from '../../../components/ui/States';
 import { formatUtcDate, formatUtcDayHour } from '../../../utils/time';
-import { LEVEL_FILL, SLOT_DESCRIPTION, WINDOW_OPTIONS, describeSlot, slotRange } from '../lib/heatmap';
+import { LEVEL_FILL, SLOT_DESCRIPTION, WINDOW_OPTIONS, describeSlot, slotPolls, slotRange } from '../lib/heatmap';
 import { prefetchGuardianHistory, useGuardianHistory } from '../hooks/useGuardianObservability';
 import {
   availabilityLevel,
@@ -156,7 +156,7 @@ export function HeatmapGrid({ history, rows, compact = false }: HeatmapGridProps
               <div className="font-semibold text-ink">{name(grid[active.r].row)}</div>
               <div>{slotRange(activeSlot, history.window)}</div>
               <div className="tabular">
-                {slotUptime(activeSlot) === null ? 'Not polled' : `${formatPct(slotUptime(activeSlot))} available · ${activeSlot.samples} polls`}
+                {slotUptime(activeSlot) === null ? 'Not polled' : `${formatPct(slotUptime(activeSlot))} available · ${slotPolls(activeSlot)}`}
               </div>
               {activeSlot.latencyMs !== null && <div className="tabular">Mean latency {formatMs(activeSlot.latencyMs)}</div>}
             </div>

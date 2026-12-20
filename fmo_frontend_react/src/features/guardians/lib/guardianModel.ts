@@ -15,6 +15,8 @@ export const ONLINE_WITHIN_S = 5 * 60;
 
 export const POLLED_WITHIN_S = 35 * 60;
 
+const POLL_SLACK_S = 5 * 60;
+
 export type GuardianState = 'online' | 'offline' | 'unknown';
 
 export interface GuardianRow {
@@ -69,7 +71,8 @@ export function guardianState(live: GuardianLiveStatus | undefined, generatedAt:
   const now = Date.parse(generatedAt);
   const age = (time: string | null) => (time === null ? Infinity : (now - Date.parse(time)) / 1000);
   if (age(live.answered_at) <= ONLINE_WITHIN_S) return 'online';
-  if (age(live.polled_at) <= POLLED_WITHIN_S) return 'offline';
+  const polledWithin = Math.max(POLLED_WITHIN_S, (live.poll_interval_s ?? 0) + POLL_SLACK_S);
+  if (age(live.polled_at) <= polledWithin) return 'offline';
   return 'unknown';
 }
 

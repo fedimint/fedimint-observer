@@ -19,6 +19,7 @@ pub use crate::config::INVITE_FETCH_TIMEOUT;
 pub use crate::error::{AppError as ApiError, ClientError, Result as ApiResult};
 pub use crate::federation::db::Federation;
 use crate::federation::observer::FederationObserver;
+pub use crate::federation::pace::GuardianPace;
 pub use crate::pagination::{key_text, keyset_page, KeysetPage, Page};
 pub use crate::util::{module_instance_id, query, query_one, query_opt, query_value};
 
@@ -92,6 +93,11 @@ impl Services {
     /// A pooled database connection
     pub async fn connection(&self) -> anyhow::Result<deadpool_postgres::Object> {
         self.0.connection().await
+    }
+
+    /// The pace a loop that polls the federation's guardians should keep
+    pub fn guardian_pace(&self, federation_id: FederationId) -> GuardianPace {
+        self.0.guardian_silence.pace(federation_id)
     }
 
     /// Connections to federations' guardians

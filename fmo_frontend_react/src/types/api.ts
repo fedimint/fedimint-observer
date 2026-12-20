@@ -500,6 +500,8 @@ export interface GuardianLiveStatus {
 
   polled_at: string | null;
 
+  poll_interval_s: number | null;
+
   answered_at: string | null;
   latency_ms: number | null;
   session_count: number | null;

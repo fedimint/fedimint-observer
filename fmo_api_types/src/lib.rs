@@ -576,7 +576,7 @@ pub struct GuardianHealthSeries {
     pub uptime_pct: Option<f32>,
     pub avg_latency_ms: Option<f32>,
     pub last_online_hour: Option<DateTime<Utc>>,
-    /// Sampled buckets, oldest first. An absent bucket was unpolled.
+    /// Buckets a poll stands for, oldest first. An absent bucket was unpolled.
     pub buckets: Vec<GuardianHealthBucket>,
 }
 
@@ -600,6 +600,8 @@ pub struct FederationLiveHealth {
 pub struct GuardianLiveStatus {
     pub guardian_id: u16,
     pub polled_at: Option<DateTime<Utc>>,
+    /// Seconds from `polled_at` until the next poll is due
+    pub poll_interval_s: Option<u32>,
     pub answered_at: Option<DateTime<Utc>>,
     pub latency_ms: Option<u32>,
     pub session_count: Option<u64>,

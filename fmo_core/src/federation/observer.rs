@@ -175,6 +175,7 @@ pub struct FederationObserver {
     guardian_endpoint_revision: Arc<tokio::sync::Mutex<i64>>,
     modules: ModuleRegistry,
     projector_wakeups: ProjectorWakeups,
+    pub(crate) guardian_silence: crate::federation::pace::GuardianSilence,
     nostr_pool: Arc<tokio::sync::OnceCell<nostr_sdk::RelayPool>>,
     spawned_federations: Arc<std::sync::Mutex<std::collections::HashSet<FederationId>>>,
 }
@@ -232,6 +233,7 @@ impl FederationObserver {
             guardian_endpoint_revision: Default::default(),
             modules,
             projector_wakeups: Default::default(),
+            guardian_silence: Default::default(),
             nostr_pool: Default::default(),
             spawned_federations: Default::default(),
         };
@@ -1619,6 +1621,7 @@ impl FederationObserver {
         debug!("Next session {next_session}");
         let gate = SessionFetchGate::new(next_session);
         let fetch_gate = gate.clone();
+        let pace = self.guardian_silence.pace(federation_id);
         let observer = self.clone();
         let global = config.global.clone();
         let mut session_stream = futures::stream::iter(next_session..)
@@ -1628,12 +1631,16 @@ impl FederationObserver {
                 let global = global.clone();
                 let decoders_single = decoders.clone();
                 let gate = fetch_gate.clone();
+                let pace = pace.clone();
                 async move {
                     let signed_session_outcome = retry(
                         format!("Waiting for session {session_index}"),
                         background_backoff(),
                         || async {
                             gate.wait_turn(session_index).await;
+                            if let Some(failed_at) = gate.unanswered_since() {
+                                pace.clone().rest(failed_at, Duration::ZERO).await;
+                            }
                             let api = match observer.federation_api(&global) {
                                 Ok(api) => api,
                                 Err(e) => {
@@ -1653,6 +1660,9 @@ impl FederationObserver {
                                 )),
                             };
                             gate.record(result.is_ok());
+                            if result.is_ok() {
+                                pace.report_answer();
+                            }
                             result
                         },
                     )
@@ -2676,8 +2686,15 @@ impl FederationObserver {
 #[derive(Clone)]
 struct SessionFetchGate(Arc<SessionFetchGateState>);
 
+#[derive(Default)]
+struct FetchAttempts {
+    failed_at: Option<tokio::time::Instant>,
+    succeeded_at: Option<tokio::time::Instant>,
+}
+
 struct SessionFetchGateState {
     failing: AtomicBool,
+    attempts: std::sync::Mutex<FetchAttempts>,
     next_to_store: AtomicU64,
     changed: Notify,
 }
@@ -2686,6 +2703,7 @@ impl SessionFetchGate {
     fn new(next_to_store: u64) -> Self {
         Self(Arc::new(SessionFetchGateState {
             failing: AtomicBool::new(false),
+            attempts: Default::default(),
             next_to_store: AtomicU64::new(next_to_store),
             changed: Notify::new(),
         }))
@@ -2705,10 +2723,26 @@ impl SessionFetchGate {
     }
 
     fn record(&self, succeeded: bool) {
+        let now = tokio::time::Instant::now();
+        let mut attempts = self.0.attempts.lock().expect("not poisoned");
+        attempts.failed_at = (!succeeded).then_some(now);
+        if succeeded {
+            attempts.succeeded_at = Some(now);
+        }
+        drop(attempts);
         let was_failing = self.0.failing.swap(!succeeded, Ordering::SeqCst);
         if was_failing && succeeded {
             self.0.changed.notify_waiters();
         }
+    }
+
+    /// When the latest fetch failed, if none has succeeded for 30 days
+    fn unanswered_since(&self) -> Option<tokio::time::Instant> {
+        let attempts = self.0.attempts.lock().expect("not poisoned");
+        let answered_lately = attempts
+            .succeeded_at
+            .is_some_and(|at| at.elapsed() < list::PRESUMED_SHUT_DOWN_AFTER);
+        attempts.failed_at.filter(|_| !answered_lately)
     }
 
     fn stored(&self, session_index: u64) {
