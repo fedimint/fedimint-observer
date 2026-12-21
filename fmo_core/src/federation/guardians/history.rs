@@ -53,7 +53,7 @@ fn window_start(now: DateTime<Utc>, window: GuardianHealthWindow) -> DateTime<Ut
     current - bucket * (count as i32 - 1)
 }
 
-/// Splits a slow poll over the buckets it stands for, up to the next poll
+/// Splits a slow poll over its buckets, plus one for drift, up to the next poll
 fn spread_polls(
     sampled: Vec<GuardianHealthBucket>,
     bucket: TimeDelta,
@@ -66,8 +66,9 @@ fn spread_polls(
     let mut spread = BTreeMap::new();
     for sample in sampled {
         let per_poll = sample.polled_s / u64::from(sample.samples.max(1));
-        let reach = per_poll.div_ceil(bucket_s).clamp(1, max_reach);
-        let (polled_s, online_s) = (sample.polled_s / reach, sample.online_s / reach);
+        let share = per_poll.div_ceil(bucket_s).clamp(1, max_reach);
+        let reach = share + u64::from(per_poll > bucket_s);
+        let (polled_s, online_s) = (sample.polled_s / share, sample.online_s / share);
         for step in 1..reach {
             let slot = sample.start + bucket * step as i32;
             if slot >= end || polled.contains(&slot) {
@@ -183,10 +184,7 @@ impl FederationObserver {
         let start = window_start(now, window);
         let (bucket_count, bucket, unit) = window_buckets(window);
         let end = start + bucket * bucket_count as i32;
-        let lead = TimeDelta::from_std(SILENT_POLL_INTERVAL)?
-            .checked_sub(&bucket)
-            .unwrap_or_default()
-            .max(TimeDelta::zero());
+        let lead = TimeDelta::from_std(SILENT_POLL_INTERVAL)?;
         let id = federation_id.consensus_encode_to_vec();
         let connection = self.connection().await?;
 

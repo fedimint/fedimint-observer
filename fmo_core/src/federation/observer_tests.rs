@@ -1378,10 +1378,11 @@ async fn postgres_six_hourly_polls_keep_a_federation_presumed_shut_down() -> any
     .await?;
     tx.execute(
         "INSERT INTO guardian_health_hourly
-         SELECT $1::bytea, guardian_id, hour, 0, 1, 21600
+         SELECT $1::bytea, guardian_id, poll.hour + drift.lag, 0, 1, 21600
          FROM generate_series(0, 3) AS guardian_id,
-              generate_series(TIMESTAMP '2026-11-08 00:00', TIMESTAMP '2026-12-20 18:00',
-                              INTERVAL '6 hours') AS hour",
+              generate_series(TIMESTAMP '2026-11-08 00:00', TIMESTAMP '2026-12-20 12:00',
+                              INTERVAL '12 hours') AS poll(hour),
+              (VALUES (INTERVAL '0 hours'), (INTERVAL '7 hours')) AS drift(lag)",
         &[&key],
     )
     .await?;
@@ -1403,7 +1404,7 @@ async fn postgres_six_hourly_polls_keep_a_federation_presumed_shut_down() -> any
     assert_eq!(
         silent.map(|silence| silence.polled_hours),
         Some(720),
-        "four polls a day stand for all 24 hours"
+        "four polls a day stand for all 24 hours, also when one ends just past the hour"
     );
     assert_eq!(
         group_at("2026-12-21 00:30").await?,

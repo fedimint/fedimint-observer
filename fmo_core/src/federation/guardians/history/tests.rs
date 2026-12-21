@@ -69,6 +69,19 @@ fn a_six_hourly_poll_fills_the_hours_until_the_next_one() {
         ]
     );
 
+    let drifted = spread_polls(
+        vec![sampled(5, 1, 21_600, 0), sampled(12, 1, 21_600, 0)],
+        TimeDelta::hours(1),
+        hour(5),
+        hour(14),
+    );
+    assert_eq!(
+        drifted.iter().map(|b| b.start).collect::<Vec<_>>(),
+        (5..14).map(hour).collect::<Vec<_>>(),
+        "a poll that ends just past the hour leaves no gap"
+    );
+    assert!(drifted.iter().all(|b| b.polled_s == 3_600));
+
     let day = |d: u32| Utc.with_ymd_and_hms(2026, 11, d, 0, 0, 0).unwrap();
     let daily = spread_polls(
         vec![GuardianHealthBucket {

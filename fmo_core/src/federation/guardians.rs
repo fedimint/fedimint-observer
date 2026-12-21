@@ -476,16 +476,19 @@ pub(crate) async fn silence(
                  FROM guardians g
                  JOIN LATERAL (
                      SELECT hh.hour, hh.online_samples,
-                            GREATEST(1, LEAST($4::int, CEIL(
-                                hh.polled_s / (GREATEST(hh.samples, 1) * 3600.0)
-                            )::int)) AS polled_hours
+                            hh.polled_s / (GREATEST(hh.samples, 1) * 3600.0) AS poll_hours
                      FROM guardian_health_hourly hh
                      WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
                        AND hh.hour >= $2
                  ) recent ON true
+                 CROSS JOIN LATERAL (
+                     SELECT GREATEST(1, LEAST($4::int + 1,
+                         CEIL(recent.poll_hours)::int + (recent.poll_hours > 1)::int
+                     )) AS polled_hours
+                 ) reach
                  CROSS JOIN LATERAL generate_series(
                      recent.hour,
-                     recent.hour + (recent.polled_hours - 1) * INTERVAL '1 hour',
+                     recent.hour + (reach.polled_hours - 1) * INTERVAL '1 hour',
                      INTERVAL '1 hour'
                  ) AS covered(hour)
                  WHERE g.guardian_id IS NOT NULL
