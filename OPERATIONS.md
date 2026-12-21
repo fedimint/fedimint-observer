@@ -332,15 +332,25 @@ keeps only what a guardian signed:
   no broadcast keys (before Fedimint 0.4) shows no statement.
 - Events without a valid Nostr signature are refused, and so are statements
   over 16 KiB, of a version other than 1, or dated after the year 9999.
+- Each event's signature for a guardian is checked once, however often the
+  event names that guardian. An event that adds no signature is remembered
+  (up to 65,536 events, until the collector restarts) and not checked again,
+  and at most 512 new events per federation are checked per sync; the rest
+  wait for the next one.
 - `nostr_closure_signatures` holds one row per guardian signature and
   statement, so republishing a statement in more events adds nothing. Each
-  guardian's signature is kept on at most 16 statements per federation: first
-  those that more guardians signed, then the newest.
+  guardian's signature is kept on at most 16 statements per federation: the
+  statement shown on the federation page, then the newest by `issued_at`. A
+  guardian that floods statements therefore crowds out only its own older
+  ones, never the shown statement.
 
 The federation page shows the newest statement signed by the federation's
 threshold of guardians (3 of 4), or else the newest signed by any guardian,
-marked unconfirmed. A successor invite code that carries an API secret and
-links that are not `https` are not passed on to the API.
+marked unconfirmed. An unconfirmed statement shows only its signers and
+closing date: its successor, donations and message are passed on only once the
+threshold signed, so one compromised guardian cannot point members to another
+federation. A successor invite code that carries an API secret and links that
+are not `https` are not passed on to the API.
 
 ## Monitoring
 

@@ -46,6 +46,7 @@ async fn endpoint_test_observer(
         guardian_endpoint_revision: Default::default(),
         modules: crate::module::ModuleRegistry::new(Vec::new())?,
         projector_wakeups: Default::default(),
+        closure_events_ignored: Default::default(),
         nostr_pool: Default::default(),
         spawned_federations: Default::default(),
     })

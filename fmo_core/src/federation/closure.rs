@@ -1,5 +1,5 @@
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use anyhow::{bail, ensure, Context};
 use bitcoin::hashes::{sha256, HashEngine};
@@ -13,7 +13,7 @@ use fedimint_core::secp256k1::{Message, XOnlyPublicKey, SECP256K1};
 use fedimint_core::util::SafeUrl;
 use fedimint_core::{BitcoinHash, NumPeers, PeerId};
 use fmo_api_types::{ClosureDonation, ClosureStatement};
-use nostr_sdk::{Event, Kind};
+use nostr_sdk::{Event, EventId, Kind};
 use serde::Deserialize;
 use tracing::{debug, info, warn};
 
@@ -28,6 +28,8 @@ const STATEMENT_VERSION: u64 = 1;
 const MAX_CONTENT_BYTES: usize = 16 * 1024;
 const MAX_GUARDIAN_TAGS: usize = 256;
 const MAX_STATEMENTS_PER_GUARDIAN: i64 = 16;
+const MAX_EVENTS_CHECKED_PER_SYNC: usize = 512;
+const MAX_IGNORED_EVENTS: usize = 65_536;
 const END_OF_YEAR_9999: u64 = 253_402_300_799;
 
 const INSERT_SIGNATURES_SQL: &str = "
@@ -36,26 +38,38 @@ const INSERT_SIGNATURES_SQL: &str = "
     SELECT $1, $2, signed.peer_id, $3, $4, signed.signature, $5, $6
     FROM UNNEST($7::integer[], $8::bytea[]) AS signed (peer_id, signature)
     ON CONFLICT DO NOTHING
+    RETURNING peer_id
 ";
 
 const PRUNE_SIGNATURES_SQL: &str = "
-    DELETE FROM nostr_closure_signatures stored
-    USING (
-        SELECT content_hash, peer_id,
+    WITH backed AS (
+        SELECT content_hash, peer_id, issued_at,
+               COUNT(*) OVER (PARTITION BY content_hash) AS signers
+        FROM nostr_closure_signatures
+        WHERE federation_id = $1
+    ), shown AS (
+        SELECT content_hash
+        FROM backed
+        WHERE signers >= $3
+        ORDER BY issued_at DESC, signers DESC, content_hash
+        LIMIT 1
+    ), ranked AS (
+        SELECT backed.content_hash, backed.peer_id,
                row_number() OVER (
-                   PARTITION BY peer_id ORDER BY signers DESC, issued_at DESC, content_hash
+                   PARTITION BY backed.peer_id
+                   ORDER BY shown.content_hash IS NOT NULL DESC, backed.issued_at DESC,
+                            backed.signers DESC, backed.content_hash
                ) AS rank
-        FROM (
-            SELECT content_hash, peer_id, issued_at,
-                   COUNT(*) OVER (PARTITION BY content_hash) AS signers
-            FROM nostr_closure_signatures
-            WHERE federation_id = $1
-        ) backed
-    ) ranked
+        FROM backed
+        LEFT JOIN shown ON shown.content_hash = backed.content_hash
+    )
+    DELETE FROM nostr_closure_signatures stored
+    USING ranked
     WHERE stored.federation_id = $1
       AND stored.content_hash = ranked.content_hash
       AND stored.peer_id = ranked.peer_id
       AND ranked.rank > $2
+    RETURNING stored.content_hash, stored.peer_id
 ";
 
 const SHOWN_STATEMENT_SQL: &str = "
@@ -236,13 +250,12 @@ pub(crate) fn verify_closure_event(
 
     let message = signing_message(federation_id, &event.content);
     let mut signatures = BTreeMap::new();
+    let mut checked = HashSet::new();
     for (peer_id, signature) in tagged_signatures(event) {
         let Some(key) = keys.keys.get(&peer_id) else {
             continue;
         };
-        if !signatures.contains_key(&peer_id)
-            && SECP256K1.verify_schnorr(&signature, &message, key).is_ok()
-        {
+        if checked.insert(peer_id) && SECP256K1.verify_schnorr(&signature, &message, key).is_ok() {
             signatures.insert(peer_id, signature);
         }
     }
@@ -257,10 +270,12 @@ pub(crate) fn verify_closure_event(
     })
 }
 
-/// Adds a verified event's signatures, then trims each guardian to its quota
+/// Adds a verified event's signatures, trims each guardian's quota and counts
+/// new ones kept
 async fn store_signatures(
     client: &impl GenericClient,
     verified: &VerifiedClosure,
+    threshold: usize,
 ) -> anyhow::Result<u64> {
     let federation_id = verified.federation_id.consensus_encode_to_vec();
     let content_hash = content_hash(&verified.content).to_vec();
@@ -276,7 +291,7 @@ async fn store_signatures(
         .collect::<Vec<_>>();
 
     let inserted = client
-        .execute(
+        .query(
             INSERT_SIGNATURES_SQL,
             &[
                 &federation_id,
@@ -289,16 +304,28 @@ async fn store_signatures(
                 &signatures,
             ],
         )
-        .await?;
-    if inserted > 0 {
-        client
-            .execute(
-                PRUNE_SIGNATURES_SQL,
-                &[&federation_id, &MAX_STATEMENTS_PER_GUARDIAN],
-            )
-            .await?;
+        .await?
+        .iter()
+        .map(|row| row.get::<_, i32>(0))
+        .collect::<HashSet<_>>();
+    if inserted.is_empty() {
+        return Ok(0);
     }
-    Ok(inserted)
+    let pruned = client
+        .query(
+            PRUNE_SIGNATURES_SQL,
+            &[
+                &federation_id,
+                &MAX_STATEMENTS_PER_GUARDIAN,
+                &(threshold as i64),
+            ],
+        )
+        .await?
+        .iter()
+        .filter(|row| row.get::<_, Vec<u8>>(0) == content_hash)
+        .map(|row| row.get::<_, i32>(1))
+        .collect::<HashSet<_>>();
+    Ok(inserted.difference(&pruned).count() as u64)
 }
 
 /// Newest statement signed by a threshold of guardians, else by any guardian
@@ -339,14 +366,17 @@ async fn shown_statement(
     Ok(Some(api_statement(statement, signers, keys)))
 }
 
+/// What the API shows; a statement below the threshold keeps no successor,
+/// donations or message
 fn api_statement(
     statement: Statement,
     signers: Vec<PeerId>,
     keys: &GuardianKeys,
 ) -> ClosureStatement {
+    let confirmed = signers.len() >= keys.threshold();
     let successor = statement
         .successor
-        .filter(|invite| invite.federation_id() != keys.federation_id);
+        .filter(|invite| confirmed && invite.federation_id() != keys.federation_id);
     ClosureStatement {
         closed_at: statement.closed_at,
         issued_at: statement.issued_at,
@@ -358,6 +388,7 @@ fn api_statement(
         donations: statement
             .donations
             .into_iter()
+            .filter(|_| confirmed)
             .map(|donation| ClosureDonation {
                 recipient: donation.recipient,
                 recipient_url: donation.recipient_url.and_then(https_link),
@@ -366,7 +397,7 @@ fn api_statement(
                 receipt_url: donation.receipt_url.and_then(https_link),
             })
             .collect(),
-        message: statement.message,
+        message: statement.message.filter(|_| confirmed),
         signers,
         threshold: keys.threshold() as u32,
         total: keys.total() as u32,
@@ -383,6 +414,7 @@ fn https_link(url: SafeUrl) -> Option<String> {
 struct ObservedFederation {
     keys: GuardianKeys,
     stored: HashMap<Vec<u8>, HashSet<PeerId>>,
+    checked: usize,
 }
 
 /// An observed federation's keys and its stored signers per statement hash
@@ -420,7 +452,11 @@ async fn observed_federation(
             .or_default()
             .insert(PeerId::from(row.get::<_, i32>(1) as u16));
     }
-    Ok(Some(ObservedFederation { keys, stored }))
+    Ok(Some(ObservedFederation {
+        keys,
+        stored,
+        checked: 0,
+    }))
 }
 
 /// Whether an event tags a guardian not yet stored as a signer of its statement
@@ -434,11 +470,42 @@ fn tags_new_signer(event: &Event, federation: &ObservedFederation) -> bool {
     })
 }
 
+/// Closure events that added no signature, so later syncs skip them
+#[derive(Debug, Default)]
+pub(crate) struct IgnoredEvents {
+    ids: HashSet<EventId>,
+    order: VecDeque<EventId>,
+}
+
+impl IgnoredEvents {
+    fn contains(&self, id: &EventId) -> bool {
+        self.ids.contains(id)
+    }
+
+    fn insert(&mut self, id: EventId) {
+        if self.ids.insert(id) {
+            self.order.push_back(id);
+        }
+        if self.order.len() > MAX_IGNORED_EVENTS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.ids.remove(&oldest);
+            }
+        }
+    }
+}
+
 /// Stores valid guardian signatures of closure events for observed federations
-async fn store_events(client: &mut impl GenericClient, events: &[Event]) -> anyhow::Result<u64> {
+async fn store_events(
+    client: &mut impl GenericClient,
+    events: &[Event],
+    ignored: &mut IgnoredEvents,
+) -> anyhow::Result<u64> {
     let mut federations: HashMap<FederationId, Option<ObservedFederation>> = HashMap::new();
     let mut stored = 0;
     for event in events {
+        if ignored.contains(&event.id) {
+            continue;
+        }
         let federation_id = match tagged_closure_federation(event) {
             Ok(federation_id) => federation_id,
             Err(error) => {
@@ -458,30 +525,44 @@ async fn store_events(client: &mut impl GenericClient, events: &[Event]) -> anyh
         if !tags_new_signer(event, federation) {
             continue;
         }
+        federation.checked += 1;
+        if federation.checked > MAX_EVENTS_CHECKED_PER_SYNC {
+            if federation.checked == MAX_EVENTS_CHECKED_PER_SYNC + 1 {
+                warn!(
+                    %federation_id,
+                    limit = MAX_EVENTS_CHECKED_PER_SYNC,
+                    "Too many new closure events; checking the rest on the next sync"
+                );
+            }
+            continue;
+        }
         let verified = match verify_closure_event(event, &federation.keys) {
             Ok(verified) => verified,
             Err(error) => {
                 debug!(%federation_id, event_id = %event.id, %error, "Skipping closure event");
+                ignored.insert(event.id);
                 continue;
             }
         };
         let transaction = client.transaction().await?;
-        let inserted = store_signatures(&transaction, &verified).await?;
+        let kept = store_signatures(&transaction, &verified, federation.keys.threshold()).await?;
         transaction.commit().await?;
         federation
             .stored
             .entry(content_hash(&verified.content).to_vec())
             .or_default()
             .extend(verified.signatures.keys().copied());
-        if inserted > 0 {
-            info!(
-                %federation_id,
-                event_id = %event.id,
-                signers = ?verified.signatures.keys().collect::<Vec<_>>(),
-                "Stored closure statement signatures"
-            );
+        if kept == 0 {
+            ignored.insert(event.id);
+            continue;
         }
-        stored += inserted;
+        info!(
+            %federation_id,
+            event_id = %event.id,
+            signers = ?verified.signatures.keys().collect::<Vec<_>>(),
+            "Stored closure statement signatures"
+        );
+        stored += kept;
     }
     Ok(stored)
 }
@@ -502,7 +583,8 @@ impl FederationObserver {
         if events.is_empty() {
             return Ok(());
         }
-        let stored = store_events(&mut self.connection().await?, events).await?;
+        let mut ignored = self.closure_events_ignored.lock().await;
+        let stored = store_events(&mut self.connection().await?, events, &mut ignored).await?;
         debug!(
             fetched = events.len(),
             stored, "Synced closure statement signatures"

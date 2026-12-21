@@ -12,8 +12,8 @@ use serde_json::json;
 
 use super::{
     api_statement, parse_statement, shown_statement, signing_message, store_events,
-    verify_closure_event, GuardianKeys, CLOSURE_STATEMENT_EVENT_KIND, MAX_CONTENT_BYTES,
-    MAX_STATEMENTS_PER_GUARDIAN,
+    verify_closure_event, GuardianKeys, IgnoredEvents, CLOSURE_STATEMENT_EVENT_KIND,
+    MAX_CONTENT_BYTES, MAX_IGNORED_EVENTS, MAX_STATEMENTS_PER_GUARDIAN,
 };
 
 const TOOL_FIXTURE: &str = include_str!("fixtures/fedimint_pr9740_tool.json");
@@ -190,6 +190,39 @@ fn invalid_duplicate_and_unknown_guardian_tags_are_dropped() {
     );
 
     assert_eq!(signers(&event, &federation.keys), [0, 1]);
+
+    let mut bogus = valid(1);
+    bogus[1] = "0".to_owned();
+    let repeated = closure_event(
+        federation.keys.federation_id,
+        &content,
+        &[bogus.clone(), bogus, valid(0), valid(1)],
+    );
+    assert_eq!(
+        signers(&repeated, &federation.keys),
+        [1],
+        "each guardian's signature is checked once per event"
+    );
+}
+
+#[test]
+fn ignored_events_are_bounded() {
+    let mut ignored = IgnoredEvents::default();
+    let federation = federation(1, 1);
+    let content = statement(1, "x");
+    let first = signed_event(&federation, &content, &[0]).id;
+    ignored.insert(first);
+    ignored.insert(first);
+    assert_eq!(ignored.order.len(), 1);
+    for index in 0..MAX_IGNORED_EVENTS {
+        let bytes = [index.to_le_bytes(), [0; 8], [0; 8], [1; 8]].concat();
+        ignored.insert(nostr_sdk::EventId::from_slice(&bytes).unwrap());
+    }
+    assert_eq!(ignored.ids.len(), MAX_IGNORED_EVENTS);
+    assert!(
+        !ignored.contains(&first),
+        "the oldest event is forgotten first"
+    );
 }
 
 #[test]
@@ -360,10 +393,30 @@ fn secrets_and_unsafe_links_are_withheld() {
         .to_string();
         api_statement(
             parse_statement(&content).unwrap(),
-            vec![PeerId::from(0)],
+            vec![PeerId::from(0), PeerId::from(1), PeerId::from(2)],
             &federation.keys,
         )
     };
+
+    let content = json!({
+        "version": 1, "closed_at": 10, "issued_at": 20, "message": "Join us",
+        "successor": invite(&successor, None),
+        "donations": [{"recipient": "A", "amount_sat": 1, "txid": TXID}],
+    })
+    .to_string();
+    let unconfirmed = api_statement(
+        parse_statement(&content).unwrap(),
+        vec![PeerId::from(0), PeerId::from(1)],
+        &federation.keys,
+    );
+    assert_eq!(
+        (unconfirmed.successor, unconfirmed.successor_id),
+        (None, None),
+        "below the threshold no guardian can point members elsewhere"
+    );
+    assert!(unconfirmed.donations.is_empty());
+    assert_eq!(unconfirmed.message, None);
+    assert_eq!(unconfirmed.signers.len(), 2);
 
     let open = shown(invite(&successor, None));
     assert_eq!(open.successor, Some(invite(&successor, None)));
@@ -391,7 +444,12 @@ async fn store(
     content: &str,
     peers: &[u16],
 ) -> anyhow::Result<u64> {
-    store_events(client, &[signed_event(federation, content, peers)]).await
+    store_events(
+        client,
+        &[signed_event(federation, content, peers)],
+        &mut IgnoredEvents::default(),
+    )
+    .await
 }
 
 async fn shown(
@@ -425,10 +483,11 @@ async fn postgres_closure_signatures_are_bounded_and_ranked() -> anyhow::Result<
         .await?;
 
     let unobserved = federation(3, 4);
+    let busy = federation(4, 4);
     let lone = federation(2, 4);
     let federation = federation(1, 4);
     let federation_id = federation.keys.federation_id.consensus_encode_to_vec();
-    for observed in [&federation, &lone] {
+    for observed in [&federation, &lone, &busy] {
         let config = ClientConfig {
             global: observed.config.clone(),
             modules: BTreeMap::new(),
@@ -448,14 +507,34 @@ async fn postgres_closure_signatures_are_bounded_and_ranked() -> anyhow::Result<
 
     let unsigned = closure_event(federation.keys.federation_id, &first, &[]);
     let elsewhere = signed_event(&unobserved, &first, &[0, 1, 2]);
-    assert_eq!(store_events(&mut tx, &[unsigned, elsewhere]).await?, 0);
+    let mut forged_tag = guardian_tag(&federation, 1, &first);
+    forged_tag[1] = "0".to_owned();
+    let forged = closure_event(federation.keys.federation_id, &first, &[forged_tag]);
+    let mut ignored = IgnoredEvents::default();
+    assert_eq!(
+        store_events(
+            &mut tx,
+            &[unsigned.clone(), elsewhere, forged.clone()],
+            &mut ignored
+        )
+        .await?,
+        0
+    );
+    assert!(
+        ignored.contains(&forged.id),
+        "a refused event is not checked again"
+    );
+    assert!(!ignored.contains(&unsigned.id));
     assert_eq!(shown_statement(&tx, &federation.keys).await?, None);
 
     assert_eq!(store(&mut tx, &federation, &first, &[0, 1, 2]).await?, 3);
     assert_eq!(store(&mut tx, &federation, &first, &[0, 1, 2]).await?, 0);
     let repeated = signed_event(&federation, &first, &[0, 1]);
     let batch = [repeated.clone(), repeated];
-    assert_eq!(store_events(&mut tx, &batch).await?, 0);
+    assert_eq!(
+        store_events(&mut tx, &batch, &mut IgnoredEvents::default()).await?,
+        0
+    );
     assert_eq!(shown(&tx, &federation).await?, (100, vec![0, 1, 2]));
 
     assert_eq!(store(&mut tx, &federation, &first, &[0, 1, 2, 3]).await?, 1);
@@ -471,14 +550,14 @@ async fn postgres_closure_signatures_are_bounded_and_ranked() -> anyhow::Result<
             &mut tx,
             &federation,
             &statement(1000 + index, "flood"),
-            &[2],
+            &[0],
         )
         .await?;
     }
     let flooder = tx
         .query_one(
             "SELECT COUNT(*), MIN(issued_at) FILTER (WHERE issued_at >= 1000)
-             FROM nostr_closure_signatures WHERE federation_id = $1 AND peer_id = 2",
+             FROM nostr_closure_signatures WHERE federation_id = $1 AND peer_id = 0",
             &[&federation_id],
         )
         .await?;
@@ -492,8 +571,34 @@ async fn postgres_closure_signatures_are_bounded_and_ranked() -> anyhow::Result<
         .get(0);
     assert_eq!(flooder.get::<_, i64>(0), MAX_STATEMENTS_PER_GUARDIAN);
     assert_eq!(flooder.get::<_, i64>(1), 1005);
-    assert_eq!(first_signers, 4);
-    assert_eq!(shown(&tx, &federation).await?, (200, vec![0, 1, 3]));
+    assert_eq!(first_signers, 3, "the flooder's superseded signature goes");
+    assert_eq!(
+        shown(&tx, &federation).await?,
+        (200, vec![0, 1, 3]),
+        "a flood never prunes the shown statement"
+    );
+
+    let mut ignored = IgnoredEvents::default();
+    let late = signed_event(&federation, &statement(300, "late"), &[0]);
+    let late_batch = [late.clone()];
+    assert_eq!(store_events(&mut tx, &late_batch, &mut ignored).await?, 0);
+    assert!(
+        ignored.contains(&late.id),
+        "a statement pruned on arrival is not checked again"
+    );
+
+    for index in 0..16 {
+        store(&mut tx, &busy, &statement(10 + index, "old"), &[0, 1, 2]).await?;
+    }
+    let renewed = statement(400, "new");
+    for peer in [0, 1, 2] {
+        assert_eq!(store(&mut tx, &busy, &renewed, &[peer]).await?, 1);
+    }
+    assert_eq!(
+        shown(&tx, &busy).await?,
+        (400, vec![0, 1, 2]),
+        "a newer statement signed one guardian at a time is kept"
+    );
 
     store(&mut tx, &lone, &statement(50, "older"), &[0]).await?;
     store(&mut tx, &lone, &statement(60, "newer"), &[1]).await?;

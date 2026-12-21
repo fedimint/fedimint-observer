@@ -96,9 +96,9 @@ export function ClosureNotice({ closure, network }: { closure: ClosureStatement;
         )}
       </p>
 
-      <Successor closure={closure} />
+      {confirmed && <Successor closure={closure} />}
 
-      {closure.donations.length > 0 && (
+      {confirmed && closure.donations.length > 0 && (
         <div className="mt-3">
           <h3 className="text-sm font-semibold">Donations of leftover funds</h3>
           <ul className="mt-1 space-y-1 text-sm">
@@ -109,7 +109,7 @@ export function ClosureNotice({ closure, network }: { closure: ClosureStatement;
         </div>
       )}
 
-      {message && (
+      {confirmed && message && (
         <blockquote className="mt-3 border-l-2 border-line-strong pl-3 text-sm whitespace-pre-wrap break-words">
           {message}
         </blockquote>

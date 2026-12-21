@@ -177,6 +177,8 @@ pub struct FederationObserver {
     guardian_endpoint_revision: Arc<tokio::sync::Mutex<i64>>,
     modules: ModuleRegistry,
     projector_wakeups: ProjectorWakeups,
+    pub(crate) closure_events_ignored:
+        Arc<tokio::sync::Mutex<crate::federation::closure::IgnoredEvents>>,
     nostr_pool: Arc<tokio::sync::OnceCell<nostr_sdk::RelayPool>>,
     spawned_federations: Arc<std::sync::Mutex<std::collections::HashSet<FederationId>>>,
 }
@@ -234,6 +236,7 @@ impl FederationObserver {
             guardian_endpoint_revision: Default::default(),
             modules,
             projector_wakeups: Default::default(),
+            closure_events_ignored: Default::default(),
             nostr_pool: Default::default(),
             spawned_federations: Default::default(),
         };

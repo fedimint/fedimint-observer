@@ -133,10 +133,12 @@ pub struct FederationSummary {
 pub struct ClosureStatement {
     pub closed_at: u64,
     pub issued_at: u64,
-    /// Successor's invite code; absent when it carries an API secret
+    /// Successor's invite code; absent when it carries an API secret or below
+    /// the threshold
     pub successor: Option<String>,
     pub successor_id: Option<FederationId>,
     pub successor_name: Option<String>,
+    /// Empty below the threshold, like `successor_id` and `message`
     pub donations: Vec<ClosureDonation>,
     pub message: Option<String>,
     /// Guardians whose signature over the statement is valid
