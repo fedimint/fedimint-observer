@@ -6,12 +6,15 @@ use std::time::{Duration, Instant};
 use anyhow::{ensure, Context};
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use deadpool_postgres::{GenericClient, Transaction};
+use fedimint_api_client::api::FederationApiExt;
 use fedimint_connectors::ConnectorRegistry;
 use fedimint_core::config::{ClientConfig, FederationId};
 use fedimint_core::core::{DynModuleConsensusItem, ModuleInstanceId};
 use fedimint_core::encoding::{Decodable, Encodable};
+use fedimint_core::endpoint_constants::SESSION_COUNT_ENDPOINT;
 use fedimint_core::epoch::ConsensusItem;
 use fedimint_core::invite_code::InviteCode;
+use fedimint_core::module::ApiRequestErased;
 use fedimint_core::session_outcome::SessionOutcome;
 use fedimint_core::task::TaskGroup;
 use fedimint_core::util::backoff_util::background_backoff;
@@ -21,6 +24,7 @@ use fmo_api_types::{
     CustodySnapshot, FederationActivity, FederationHealth, FederationRating, FederationSummary,
     FedimintTotals,
 };
+use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use postgres_from_row::FromRow;
 use subtle::ConstantTimeEq;
@@ -44,6 +48,8 @@ mod endpoint_restore_tests;
 
 const ESPLORA_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SESSION_FETCH_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(90);
+const SESSION_COUNT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_SESSION_FETCHES: usize = 32;
 const ACTIVE_ASSETS_DEADLINE: Duration = Duration::from_secs(5);
 const CUSTODY_SAMPLE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const CUSTODY_HISTORY_DAYS: i32 = 90;
@@ -1662,10 +1668,17 @@ impl FederationObserver {
                     (session_index, signed_session_outcome)
                 }
             })
-            .buffered(32);
+            .buffered(MAX_SESSION_FETCHES);
 
         let mut progress = SyncProgress::new("session", next_session);
-        while let Some((session_index, signed_session_outcome)) = session_stream.next().await {
+        loop {
+            if gate.needs_session_count() {
+                self.learn_session_count(federation_id, &config.global, &gate)
+                    .await;
+            }
+            let Some((session_index, signed_session_outcome)) = session_stream.next().await else {
+                break;
+            };
             let _permit = self.work_budget.acquire().await?;
             let mut connection = self.connection().await?;
             let dbtx = connection.transaction().await?;
@@ -1696,6 +1709,64 @@ impl FederationObserver {
         }
 
         unreachable!("Session stream should never end")
+    }
+
+    /// Asks each guardian once; the consensus call loops while counts differ
+    async fn learn_session_count(
+        &self,
+        federation_id: FederationId,
+        global: &fedimint_core::config::GlobalClientConfig,
+        gate: &SessionFetchGate,
+    ) {
+        let api = match self.federation_api(global) {
+            Ok(api) => api,
+            Err(err) => {
+                debug!(%federation_id, ?err, "No guardian API client for the session count; fetching one session at a time");
+                return;
+            }
+        };
+        let guardians = global.api_endpoints.len();
+        let next_session = gate.next_to_store();
+        let mut answers = global
+            .api_endpoints
+            .keys()
+            .map(|&peer_id| {
+                let api = &api;
+                async move {
+                    let request = api.request_single_peer::<u64>(
+                        SESSION_COUNT_ENDPOINT.to_owned(),
+                        ApiRequestErased::default(),
+                        peer_id,
+                    );
+                    match tokio::time::timeout(SESSION_COUNT_TIMEOUT, request).await {
+                        Ok(Ok(count)) => Some(count),
+                        Ok(Err(err)) => {
+                            debug!(%federation_id, answering_peer = %peer_id, ?err, "Guardian session count request failed");
+                            None
+                        }
+                        Err(_) => {
+                            debug!(%federation_id, answering_peer = %peer_id, "Guardian session count request timed out");
+                            None
+                        }
+                    }
+                }
+            })
+            .collect::<FuturesUnordered<_>>();
+        let mut counts = Vec::with_capacity(guardians);
+        while let Some(count) = answers.next().await {
+            counts.extend(count);
+            if !more_counts_matter(&counts, answers.len(), guardians, next_session) {
+                break;
+            }
+        }
+        match answerable_session_count(counts, guardians) {
+            Some(session_count) if session_count > next_session => {
+                gate.report_session_count(session_count);
+            }
+            _ => {
+                debug!(%federation_id, next_session, "Too few guardians closed the next session; fetching one session at a time");
+            }
+        }
     }
 
     /// Stores a session and its items.
@@ -2673,12 +2744,31 @@ impl FederationObserver {
     }
 }
 
+/// Sessions at least a threshold of guardians closed, so `await_block` answers
+fn answerable_session_count(mut counts: Vec<u64>, guardians: usize) -> Option<u64> {
+    if guardians == 0 {
+        return None;
+    }
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+    counts
+        .get(NumPeers::from(guardians).threshold() - 1)
+        .copied()
+}
+
+/// Whether the missing answers decide if a threshold closed the next session
+fn more_counts_matter(counts: &[u64], missing: usize, guardians: usize, next_session: u64) -> bool {
+    let threshold = NumPeers::from(guardians).threshold();
+    let closed = counts.iter().filter(|&&count| count > next_session).count();
+    closed < threshold && closed + missing >= threshold
+}
+
 #[derive(Clone)]
 struct SessionFetchGate(Arc<SessionFetchGateState>);
 
 struct SessionFetchGateState {
     failing: AtomicBool,
     next_to_store: AtomicU64,
+    session_count: AtomicU64,
     changed: Notify,
 }
 
@@ -2687,20 +2777,40 @@ impl SessionFetchGate {
         Self(Arc::new(SessionFetchGateState {
             failing: AtomicBool::new(false),
             next_to_store: AtomicU64::new(next_to_store),
+            session_count: AtomicU64::new(next_to_store),
             changed: Notify::new(),
         }))
     }
 
-    /// Returns once the session's fetch may ask the guardians
+    /// Returns once the session is next, or closed while fetches succeed
     async fn wait_turn(&self, session_index: u64) {
         loop {
             let changed = self.0.changed.notified();
-            if !self.0.failing.load(Ordering::SeqCst)
-                || self.0.next_to_store.load(Ordering::SeqCst) >= session_index
+            if self.0.next_to_store.load(Ordering::SeqCst) >= session_index
+                || (!self.0.failing.load(Ordering::SeqCst)
+                    && session_index < self.0.session_count.load(Ordering::SeqCst))
             {
                 return;
             }
             changed.await;
+        }
+    }
+
+    fn next_to_store(&self) -> u64 {
+        self.0.next_to_store.load(Ordering::SeqCst)
+    }
+
+    fn needs_session_count(&self) -> bool {
+        self.next_to_store() >= self.0.session_count.load(Ordering::SeqCst)
+    }
+
+    fn report_session_count(&self, session_count: u64) {
+        let known = self
+            .0
+            .session_count
+            .fetch_max(session_count, Ordering::SeqCst);
+        if session_count > known {
+            self.0.changed.notify_waiters();
         }
     }
 
@@ -3244,28 +3354,8 @@ mod session_range_tests;
 
 #[cfg(test)]
 mod tests {
-    use futures::FutureExt;
-
-    use crate::federation::observer::{last_n_day_iter, summary_or_default, SessionFetchGate};
+    use crate::federation::observer::{last_n_day_iter, summary_or_default};
     use crate::module::{InputSummary, OutputSummary};
-
-    #[tokio::test]
-    async fn only_the_next_session_is_fetched_while_fetches_fail() {
-        let gate = SessionFetchGate::new(10);
-        assert!(gate.wait_turn(12).now_or_never().is_some());
-
-        gate.record(false);
-        assert!(gate.wait_turn(10).now_or_never().is_some());
-        let mut later = Box::pin(gate.wait_turn(12));
-        assert!((&mut later).now_or_never().is_none());
-
-        gate.stored(10);
-        assert!(gate.wait_turn(11).now_or_never().is_some());
-        assert!((&mut later).now_or_never().is_none());
-
-        gate.record(true);
-        assert!(later.now_or_never().is_some());
-    }
 
     #[test]
     fn unsummarizable_items_are_stored_without_summary() {

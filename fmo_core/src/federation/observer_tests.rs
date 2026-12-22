@@ -2097,3 +2097,109 @@ async fn postgres_custody_estimates_count_a_lagging_federation_as_unknown() -> a
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn only_the_next_session_is_fetched_while_fetches_fail() {
+    use futures::FutureExt;
+
+    let gate = super::SessionFetchGate::new(10);
+    gate.report_session_count(20);
+    assert!(gate.wait_turn(12).now_or_never().is_some());
+
+    gate.record(false);
+    assert!(gate.wait_turn(10).now_or_never().is_some());
+    let mut later = Box::pin(gate.wait_turn(12));
+    assert!((&mut later).now_or_never().is_none());
+
+    gate.stored(10);
+    assert!(gate.wait_turn(11).now_or_never().is_some());
+    assert!((&mut later).now_or_never().is_none());
+
+    gate.record(true);
+    assert!(later.now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn only_sessions_the_guardians_closed_are_fetched_ahead() {
+    use futures::FutureExt;
+
+    let gate = super::SessionFetchGate::new(10);
+    assert!(gate.needs_session_count());
+    assert!(
+        gate.wait_turn(10).now_or_never().is_some(),
+        "the next session always asks"
+    );
+    let mut ahead = Box::pin(gate.wait_turn(12));
+    assert!(
+        (&mut ahead).now_or_never().is_none(),
+        "no session is known closed yet"
+    );
+
+    gate.report_session_count(13);
+    assert!(!gate.needs_session_count());
+    assert!(ahead.now_or_never().is_some());
+    assert!(
+        gate.wait_turn(13).now_or_never().is_none(),
+        "the open session waits until it is next"
+    );
+
+    gate.report_session_count(11);
+    assert!(
+        gate.wait_turn(12).now_or_never().is_some(),
+        "a lower count never takes back a closed session"
+    );
+
+    gate.stored(12);
+    assert!(gate.needs_session_count());
+    assert!(gate.wait_turn(13).now_or_never().is_some());
+    assert!(gate.wait_turn(14).now_or_never().is_none());
+}
+
+#[test]
+fn the_session_count_is_what_a_threshold_of_guardians_closed() {
+    use super::answerable_session_count;
+
+    assert_eq!(answerable_session_count(vec![10, 12, 11, 12], 4), Some(11));
+    assert_eq!(
+        answerable_session_count(vec![12, 9, 12], 4),
+        Some(9),
+        "a guardian that is down leaves the lagging one deciding"
+    );
+    assert_eq!(
+        answerable_session_count(vec![u64::MAX, 12, 12, 11], 4),
+        Some(12),
+        "one guardian alone cannot raise the count"
+    );
+    assert_eq!(
+        answerable_session_count(vec![12, 12], 4),
+        None,
+        "fewer answers than the threshold give no count"
+    );
+    assert_eq!(answerable_session_count(vec![5], 1), Some(5));
+    assert_eq!(answerable_session_count(vec![7, 3, 7], 3), Some(3));
+    assert_eq!(answerable_session_count(vec![], 0), None);
+}
+
+#[test]
+fn a_hanging_guardian_is_only_awaited_while_its_count_matters() {
+    use super::more_counts_matter;
+
+    assert!(
+        !more_counts_matter(&[11, 11, 11], 1, 4, 10),
+        "a threshold closed the next session"
+    );
+    assert!(
+        !more_counts_matter(&[10, 10], 2, 4, 10),
+        "a threshold can no longer have closed the next session"
+    );
+    assert!(
+        more_counts_matter(&[11, 11, 4], 1, 4, 10),
+        "a lagging guardian leaves the last answer deciding"
+    );
+    assert!(
+        !more_counts_matter(&[11, 11], 0, 4, 10),
+        "nothing is left to wait for"
+    );
+    assert!(more_counts_matter(&[], 4, 4, 10));
+    assert!(!more_counts_matter(&[11], 0, 1, 10));
+}
