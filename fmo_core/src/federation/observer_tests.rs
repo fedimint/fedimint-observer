@@ -10,6 +10,7 @@ use fedimint_core::secp256k1::{Keypair, PublicKey, SecretKey, SECP256K1};
 use fedimint_core::task::TaskGroup;
 use fedimint_core::util::SafeUrl;
 use fedimint_core::PeerId;
+use futures::StreamExt;
 
 use super::{load_guardian_endpoint_inputs, FederationObserver};
 use crate::federation::api_clients::{ApiClients, ApiLimits};
@@ -2124,7 +2125,11 @@ async fn only_sessions_the_guardians_closed_are_fetched_ahead() {
     use futures::FutureExt;
 
     let gate = super::SessionFetchGate::new(10);
-    assert!(gate.needs_session_count());
+    assert_eq!(gate.session_count_needed(None).now_or_never(), Some(10));
+    assert!(
+        gate.session_count_needed(Some(10)).now_or_never().is_none(),
+        "one session is only asked about once"
+    );
     assert!(
         gate.wait_turn(10).now_or_never().is_some(),
         "the next session always asks"
@@ -2136,7 +2141,7 @@ async fn only_sessions_the_guardians_closed_are_fetched_ahead() {
     );
 
     gate.report_session_count(13);
-    assert!(!gate.needs_session_count());
+    assert!(gate.session_count_needed(None).now_or_never().is_none());
     assert!(ahead.now_or_never().is_some());
     assert!(
         gate.wait_turn(13).now_or_never().is_none(),
@@ -2150,7 +2155,7 @@ async fn only_sessions_the_guardians_closed_are_fetched_ahead() {
     );
 
     gate.stored(12);
-    assert!(gate.needs_session_count());
+    assert_eq!(gate.session_count_needed(Some(10)).now_or_never(), Some(13));
     assert!(gate.wait_turn(13).now_or_never().is_some());
     assert!(gate.wait_turn(14).now_or_never().is_none());
 }
@@ -2180,26 +2185,198 @@ fn the_session_count_is_what_a_threshold_of_guardians_closed() {
     assert_eq!(answerable_session_count(vec![], 0), None);
 }
 
-#[test]
-fn a_hanging_guardian_is_only_awaited_while_its_count_matters() {
-    use super::more_counts_matter;
+struct FakeGuardians {
+    gate: super::SessionFetchGate,
+    counts: [Option<(Duration, u64)>; 4],
+    closed: u64,
+    count_requests: std::sync::Mutex<Vec<PeerId>>,
+    fetched: std::sync::Mutex<Vec<u64>>,
+    stored: std::sync::Mutex<Vec<u64>>,
+}
 
-    assert!(
-        !more_counts_matter(&[11, 11, 11], 1, 4, 10),
-        "a threshold closed the next session"
+impl FakeGuardians {
+    fn new(next_session: u64, closed: u64, counts: [Option<(Duration, u64)>; 4]) -> Self {
+        Self {
+            gate: super::SessionFetchGate::new(next_session),
+            counts,
+            closed,
+            count_requests: Default::default(),
+            fetched: Default::default(),
+            stored: Default::default(),
+        }
+    }
+
+    async fn sync(&self) -> anyhow::Result<()> {
+        let sessions = futures::stream::iter(self.gate.next_to_store()..)
+            .map(|session_index| async move {
+                self.gate.wait_turn(session_index).await;
+                self.fetched.lock().unwrap().push(session_index);
+                if session_index >= self.closed {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(FETCH).await;
+                (session_index, ())
+            })
+            .buffered(super::MAX_SESSION_FETCHES);
+        super::sync_sessions(
+            &self.gate,
+            &(0..4).map(PeerId::from).collect::<Vec<_>>(),
+            |peer_id| {
+                self.count_requests.lock().unwrap().push(peer_id);
+                let answer = self.counts[peer_id.to_usize()];
+                async move {
+                    let Some((delay, count)) = answer else {
+                        return std::future::pending().await;
+                    };
+                    tokio::time::sleep(delay).await;
+                    Ok(count)
+                }
+            },
+            sessions,
+            |session_index, ()| async move {
+                self.stored.lock().unwrap().push(session_index);
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    fn fetched(&self) -> Vec<u64> {
+        self.fetched.lock().unwrap().clone()
+    }
+
+    fn stored(&self) -> Vec<u64> {
+        self.stored.lock().unwrap().clone()
+    }
+
+    fn count_requests(&self, peer_id: u16) -> usize {
+        let requests = self.count_requests.lock().unwrap();
+        requests
+            .iter()
+            .filter(|&&asked| asked == PeerId::from(peer_id))
+            .count()
+    }
+}
+
+const PROMPT: Duration = Duration::from_millis(10);
+const FETCH: Duration = Duration::from_millis(100);
+
+#[tokio::test(start_paused = true)]
+async fn a_ready_session_is_stored_while_a_session_count_is_pending() {
+    let guardians = FakeGuardians::new(
+        10,
+        11,
+        [
+            Some((PROMPT, 11)),
+            Some((PROMPT, 11)),
+            Some((PROMPT, 10)),
+            None,
+        ],
     );
-    assert!(
-        !more_counts_matter(&[10, 10], 2, 4, 10),
-        "a threshold can no longer have closed the next session"
+    let mut sync = Box::pin(guardians.sync());
+
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut sync)
+        .await
+        .is_err());
+    assert_eq!(guardians.stored(), [10]);
+    assert_eq!(
+        guardians.fetched(),
+        [10, 11],
+        "sessions no threshold closed are not asked for ahead"
     );
-    assert!(
-        more_counts_matter(&[11, 11, 4], 1, 4, 10),
-        "a lagging guardian leaves the last answer deciding"
+    assert_eq!(guardians.count_requests(0), 2);
+    assert_eq!(
+        guardians.count_requests(3),
+        1,
+        "a hanging guardian has one request open"
     );
-    assert!(
-        !more_counts_matter(&[11, 11], 0, 4, 10),
-        "nothing is left to wait for"
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_session_count_widens_the_fetch_window() {
+    let late = Duration::from_secs(5);
+    let guardians = FakeGuardians::new(
+        100,
+        100,
+        [
+            Some((PROMPT, 10_000)),
+            Some((PROMPT, 10_000)),
+            Some((PROMPT, 101)),
+            Some((late, 10_000)),
+        ],
     );
-    assert!(more_counts_matter(&[], 4, 4, 10));
-    assert!(!more_counts_matter(&[11], 0, 1, 10));
+    let mut sync = Box::pin(guardians.sync());
+
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut sync)
+        .await
+        .is_err());
+    assert_eq!(guardians.fetched(), [100]);
+
+    assert!(tokio::time::timeout(late, &mut sync).await.is_err());
+    let window = 100..100 + super::MAX_SESSION_FETCHES as u64;
+    assert_eq!(guardians.fetched(), window.collect::<Vec<_>>());
+    assert_eq!(guardians.count_requests(3), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_session_count_still_helps_once_its_session_is_stored() {
+    let late = Duration::from_secs(5);
+    let guardians = FakeGuardians::new(
+        100,
+        101,
+        [
+            Some((PROMPT, 10_000)),
+            Some((PROMPT, 10_000)),
+            Some((PROMPT, 101)),
+            Some((late, 10_000)),
+        ],
+    );
+    let mut sync = Box::pin(guardians.sync());
+
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut sync)
+        .await
+        .is_err());
+    assert_eq!(guardians.stored(), [100]);
+    assert_eq!(guardians.fetched(), [100, 101]);
+
+    assert!(tokio::time::timeout(late, &mut sync).await.is_err());
+    let asked_ahead = 100..101 + super::MAX_SESSION_FETCHES as u64;
+    assert_eq!(guardians.fetched(), asked_ahead.collect::<Vec<_>>());
+    assert_eq!(guardians.count_requests(3), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_guardian_whose_session_count_timed_out_is_asked_again_for_the_next_session() {
+    let guardians = FakeGuardians::new(10, 10, [Some((PROMPT, 10)), None, None, None]);
+    let mut sync = Box::pin(guardians.sync());
+
+    let timed_out = super::SESSION_COUNT_TIMEOUT + Duration::from_secs(1);
+    assert!(tokio::time::timeout(timed_out, &mut sync).await.is_err());
+    assert_eq!(
+        guardians.count_requests(3),
+        1,
+        "nobody is asked again before a session is stored"
+    );
+
+    guardians.gate.stored(10);
+    assert!(tokio::time::timeout(PROMPT, &mut sync).await.is_err());
+    assert_eq!(guardians.count_requests(0), 2);
+    assert_eq!(guardians.count_requests(3), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_store_ends_the_sync_while_a_session_count_is_pending() {
+    let gate = super::SessionFetchGate::new(10);
+    let guardians = [PeerId::from(0)];
+    let sync = super::sync_sessions(
+        &gate,
+        &guardians,
+        |_| std::future::pending(),
+        futures::stream::iter([(10, ())]),
+        |_, ()| async { anyhow::bail!("database is down") },
+    );
+
+    let result = tokio::time::timeout(Duration::from_secs(1), sync).await;
+    assert!(result.expect("the sync ends").is_err());
+    assert_eq!(gate.next_to_store(), 10);
 }
