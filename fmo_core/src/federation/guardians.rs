@@ -863,9 +863,9 @@ fn discovery_targets(
 const BACKED_OFF_RETRY_DELAY: Duration = Duration::from_secs(30);
 const GUARDIAN_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Upper bound from a health round's start to its stored `time`: two rounds of
-/// four sequential requests and the retry delay, plus a minute of slack
+/// three sequential requests and the retry delay, plus a minute of slack
 pub(crate) const MAX_HEALTH_ROUND: Duration = Duration::from_secs(
-    8 * GUARDIAN_REQUEST_TIMEOUT.as_secs() + BACKED_OFF_RETRY_DELAY.as_secs() + 60,
+    6 * GUARDIAN_REQUEST_TIMEOUT.as_secs() + BACKED_OFF_RETRY_DELAY.as_secs() + 60,
 );
 
 fn health_poll_interval(offline_for: Option<TimeDelta>) -> Duration {
@@ -900,7 +900,9 @@ async fn poll_guardians(
     join_all(peer_ids.iter().map(|&peer_id| {
         let api = api.clone();
         async move {
-            let status = tokio::time::timeout(
+            // TODO: Measure bitcoind response latency and caching.
+            let start_time = Instant::now();
+            let answer = tokio::time::timeout(
                 GUARDIAN_REQUEST_TIMEOUT,
                 api.request_single_peer(
                     STATUS_ENDPOINT.to_owned(),
@@ -910,24 +912,11 @@ async fn poll_guardians(
             )
             .await
             .ok()
-            .and_then(Result::ok)
-            .and_then(|json| serde_json::from_value::<StatusResponse>(json).ok());
-
-            // TODO: Measure bitcoind response latency and caching.
-            let start_time = Instant::now();
-            let timed_status = tokio::time::timeout(
-                GUARDIAN_REQUEST_TIMEOUT,
-                api.request_single_peer::<StatusResponse>(
-                    STATUS_ENDPOINT.to_owned(),
-                    ApiRequestErased::default(),
-                    peer_id,
-                ),
-            )
-            .await;
-            let api_latency = match timed_status {
-                Ok(Ok(_)) => Some(start_time.elapsed().as_millis() as i32),
-                _ => None,
-            };
+            .and_then(Result::ok);
+            let answered_in = start_time.elapsed();
+            let status =
+                answer.and_then(|json| serde_json::from_value::<StatusResponse>(json).ok());
+            let api_latency = status.as_ref().map(|_| answered_in.as_millis() as i32);
             let block_height = match block_source {
                 Some(source) => tokio::time::timeout(
                     GUARDIAN_REQUEST_TIMEOUT,
