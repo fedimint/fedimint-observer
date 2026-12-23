@@ -5,6 +5,8 @@ import { explorerAddressUrl, explorerTxUrl } from '../../../../utils/network';
 import { ExplorerLink, TxidLinkedText } from '../../../../components/ui/ExplorerLink';
 import { Skeleton } from '../../../../components/ui/States';
 import { shortOutpoint, UTXO_KIND_STYLES, type UtxoInventoryRow } from '../../lib/utxos';
+import { TopicHelp } from '../../../help/components/TopicHelp';
+import { FEDERATION_HELP } from '../../../help/lib/federationTopics';
 import type { FederationUtxos } from '../../hooks/useFederationUtxos';
 
 function dotClass(state: GuardianClaimedUtxoState | undefined): string {
@@ -95,7 +97,7 @@ export function UtxoTable({ utxos, network }: { utxos: FederationUtxos; network:
       </colgroup>
       <thead className="border-b border-line bg-surface-2 text-xs font-medium text-ink-3">
         <tr>
-          <th scope="col" className="px-4 py-2 sm:px-6">Outpoint</th>
+          <th scope="col" className="px-4 py-2 sm:px-6"><span className="inline-flex items-center gap-1">Outpoint<TopicHelp topic={FEDERATION_HELP.outpoint} /></span></th>
           <th scope="col" className="hidden px-2 py-2 sm:table-cell">Guardians</th>
           <th scope="col" className="hidden px-2 py-2 sm:table-cell">Status</th>
           <th scope="col" className="px-4 py-2 text-right sm:px-6">Amount</th>

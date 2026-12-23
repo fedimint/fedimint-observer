@@ -20,8 +20,9 @@ const gateways: HelpTopic = {
 const uptime: HelpTopic = {
   title: 'Uptime and observed',
   body: [
-    'Uptime is the share of the observed time in which the gateways were seen in the registry, averaged over the gateways.',
-    'Observed is the share of the selected window the observer has polls for. The rest is unknown and is left out of uptime.',
+    'Uptime is the share of the observed time in which the gateways were seen in the registry, averaged over the gateways with at least one poll in the selected window.',
+    'Observed is the share of the window the observer has polls for, averaged over all gateways, including those without a poll. The rest is unknown and is left out of uptime.',
+    'Retired gateways are in neither figure.',
   ],
 };
 

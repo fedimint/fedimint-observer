@@ -6,9 +6,9 @@ import { GATEWAY_HELP, GATEWAY_V2_HELP } from '../src/features/help/lib/gatewayT
 import { GUARDIAN_HELP } from '../src/features/help/lib/guardianTopics.ts';
 import { HOME_HELP } from '../src/features/help/lib/homeTopics.ts';
 import { DOCS, termOf } from '../src/features/help/lib/topic.ts';
-import { placeTourCard, scrollDelta, spotlightBox } from '../src/features/help/lib/tourGeometry.ts';
+import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox } from '../src/features/help/lib/tourGeometry.ts';
 import { tourForPath } from '../src/features/help/lib/tourRoutes.ts';
-import { indexAfterLoss, TOURS } from '../src/features/help/lib/tours.ts';
+import { keepStep, stepBeside, TOURS } from '../src/features/help/lib/tours.ts';
 import { placePopover } from '../src/utils/popoverPosition.ts';
 
 const TOPICS = [HOME_HELP, FEDERATION_HELP, GUARDIAN_HELP, GATEWAY_HELP, GATEWAY_V2_HELP].flatMap(Object.values);
@@ -65,7 +65,7 @@ test('each tour uses registered topics and names each target only once', () => {
   }
 });
 
-test('each tour target is set by exactly one component', () => {
+test('each tour target is named in exactly one component\'s source', () => {
   const source = readdirSync('src', { recursive: true })
     .filter((file) => file.endsWith('.tsx') && !file.includes('features/help/'))
     .map((file) => readFileSync(`src/${file}`, 'utf8'))
@@ -73,13 +73,26 @@ test('each tour target is set by exactly one component', () => {
   for (const { target } of Object.values(TOURS).flat()) assert.equal(source.split(`'${target}'`).length + source.split(`"${target}"`).length - 2, 1, target);
 });
 
-test('a tour that loses its step continues with the next remaining one', () => {
+test('a tour keeps its step while other steps come and go, and moves on in order when it loses it', () => {
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((target) => ({ target, topic: HOME_HELP.name }));
   const order = [a, b, c, d];
-  assert.equal(indexAfterLoss(order, [c, d], b), 0);
-  assert.equal(indexAfterLoss(order, [a, c, d], b), 1);
-  assert.equal(indexAfterLoss(order, [a, b], d), 1);
-  assert.equal(indexAfterLoss(order, [], a), 0);
+  assert.equal(keepStep(order, [a, b, c], c), c);
+  assert.equal(keepStep(order, [c], c), c);
+  assert.equal(keepStep(order, [c, d], b), c);
+  assert.equal(keepStep(order, [a, b], d), b);
+  assert.equal(keepStep(order, [b, d], undefined), b);
+  assert.equal(keepStep(order, [], a), undefined);
+  assert.equal(stepBeside(order, [a, b, c, d], b, 1), c);
+  assert.equal(stepBeside(order, [a, b, d], b, 1), d);
+  assert.equal(stepBeside(order, [a, b], b, 1), undefined);
+  assert.equal(stepBeside(order, [a, c, d], c, -1), a);
+});
+
+test('the phone sheet leaves a band of the page visible under the header', () => {
+  for (const height of [320, 480, 568, 667, 900]) {
+    const sheet = sheetMaxHeight(height, 56);
+    assert.ok(sheet >= 176 && height - 12 - sheet - 56 >= 70, `${height}: ${sheet}`);
+  }
 });
 
 test('tourForPath offers a tour on the home, federation and gateway pages only', () => {

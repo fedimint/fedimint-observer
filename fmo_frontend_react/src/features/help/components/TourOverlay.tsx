@@ -3,14 +3,15 @@ import { createPortal } from 'react-dom';
 import { Button } from '../../../components/ui/Button';
 import { Icon } from '../../../components/ui/Icon';
 import type { Box } from '../../../utils/popoverPosition';
-import { placeTourCard, scrollDelta, spotlightBox, type TourCardPlacement } from '../lib/tourGeometry';
+import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, type TourCardPlacement } from '../lib/tourGeometry';
 import type { TourId } from '../lib/tourRoutes';
-import { indexAfterLoss, TOURS, type TourStep } from '../lib/tours';
+import { keepStep, stepBeside, TOURS, type TourStep } from '../lib/tours';
 import { TopicBody } from './TopicBody';
 
 const SHEET_BELOW_PX = 640;
 const EDGE = 16;
 const SCROLL_STEP_PX = 48;
+const TARGET_ATTRIBUTES = ['data-tour', 'class', 'hidden', 'inert', 'aria-hidden'];
 const FOCUSABLE = 'a[href], button:not([disabled])';
 const ARROW: Record<'bottom' | 'top' | 'right' | 'left', string> = {
   bottom: '-top-[5px] border-t border-l',
@@ -22,6 +23,7 @@ const ARROW: Record<'bottom' | 'top' | 'right' | 'left', string> = {
 interface Geometry {
   spot: Box;
   card: TourCardPlacement | null;
+  sheetHeight: number;
 }
 
 /** The element a step points at, if it is on the page and shown */
@@ -34,6 +36,11 @@ function findTarget(name: string): HTMLElement | null {
 
 function presentSteps(tour: TourId): TourStep[] {
   return TOURS[tour].filter((step) => findTarget(step.target) !== null);
+}
+
+/** Another modal dialog on the page, which then keeps the focus */
+function otherDialog(card: HTMLElement | null) {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')].find((dialog) => dialog !== card);
 }
 
 function reducedMotion() {
@@ -49,29 +56,32 @@ interface TourOverlayProps {
 export function TourOverlay({ tour, onClose }: TourOverlayProps) {
   const id = useId();
   const [steps, setSteps] = useState(() => presentSteps(tour));
-  const [index, setIndex] = useState(0);
+  const [step, setStep] = useState<TourStep | undefined>(steps[0]);
   const [geometry, setGeometry] = useState<Geometry | null>(null);
   const card = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const next = useRef<HTMLButtonElement>(null);
-  const step = steps[Math.min(index, steps.length - 1)] as TourStep | undefined;
-  const last = index >= steps.length - 1;
+  const index = step ? steps.indexOf(step) : -1;
+  const last = index === steps.length - 1;
+
+  const reconcile = useCallback(() => {
+    const present = presentSteps(tour);
+    setSteps((current) => (current.length === present.length && current.every((item, position) => item === present[position]) ? current : present));
+    setStep((current) => keepStep(TOURS[tour], present, current));
+    return present;
+  }, [tour]);
 
   const measure = useCallback((scroll: boolean) => {
     if (!step || !card.current || !text.current) return;
     const target = findTarget(step.target);
-    if (!target) {
-      const present = presentSteps(tour);
-      setSteps(present);
-      setIndex(indexAfterLoss(TOURS[tour], present, step));
-      return;
-    }
+    if (!target) return;
     const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
     const sheet = viewport.width < SHEET_BELOW_PX;
-    const scrolledAway = sheet ? 0 : text.current.scrollHeight - text.current.offsetHeight;
-    const size = { width: card.current.offsetWidth, height: card.current.offsetHeight + scrolledAway };
-    document.body.style.paddingBottom = sheet ? `${size.height + 2 * EDGE}px` : '';
     const headerBottom = Math.max(0, document.querySelector('header')?.getBoundingClientRect().bottom ?? 0);
+    const sheetHeight = sheetMaxHeight(viewport.height, headerBottom);
+    const fullHeight = card.current.offsetHeight + text.current.scrollHeight - text.current.offsetHeight;
+    const size = { width: card.current.offsetWidth, height: sheet ? Math.min(fullHeight, sheetHeight) : fullHeight };
+    document.body.style.paddingBottom = sheet ? `${size.height + 2 * EDGE}px` : '';
     const rect = target.getBoundingClientRect();
     if (scroll) {
       const delta = scrollDelta(rect, viewport.height, { top: headerBottom + EDGE, bottom: sheet ? size.height + 2 * EDGE : EDGE });
@@ -81,55 +91,96 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     const placed = sheet ? null : placeTourCard(spot, size, viewport, headerBottom);
     setGeometry((current) => {
       const same = current
+        && current.sheetHeight === sheetHeight
         && current.spot.left === spot.left && current.spot.top === spot.top
         && current.spot.width === spot.width && current.spot.height === spot.height
         && current.card?.left === placed?.left && current.card?.top === placed?.top
         && current.card?.side === placed?.side && current.card?.arrow === placed?.arrow
         && current.card?.maxHeight === placed?.maxHeight;
-      return same ? current : { spot, card: placed };
+      return same ? current : { spot, card: placed, sheetHeight };
     });
-  }, [step, tour]);
+  }, [step]);
 
   useLayoutEffect(() => {
     if (text.current) text.current.scrollTop = 0;
     measure(true);
     let frame = 0;
-    const follow = () => {
+    let reposition = false;
+    const follow = (scroll: boolean) => () => {
+      reposition ||= scroll;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => measure(false));
+      frame = requestAnimationFrame(() => {
+        measure(reposition);
+        reposition = false;
+      });
     };
-    const resize = new ResizeObserver(follow);
+    const keepUp = follow(false);
+    const bringBack = follow(true);
+    const resize = new ResizeObserver(keepUp);
     resize.observe(document.body);
     if (card.current) resize.observe(card.current);
-    window.addEventListener('resize', follow);
-    window.addEventListener('scroll', follow, { capture: true, passive: true });
+    window.addEventListener('resize', bringBack);
+    window.addEventListener('scroll', keepUp, { capture: true, passive: true });
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
-      window.removeEventListener('resize', follow);
-      window.removeEventListener('scroll', follow, { capture: true });
+      window.removeEventListener('resize', bringBack);
+      window.removeEventListener('scroll', keepUp, { capture: true });
     };
   }, [measure]);
 
+  useLayoutEffect(() => {
+    let frame = 0;
+    const check = () => {
+      if (otherDialog(card.current)) onClose();
+      else reconcile();
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(check);
+    };
+    check();
+    const page = new MutationObserver(schedule);
+    page.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: TARGET_ATTRIBUTES });
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      page.disconnect();
+      window.removeEventListener('resize', schedule);
+    };
+  }, [reconcile, onClose]);
+
+  useEffect(() => () => {
+    document.body.style.paddingBottom = '';
+  }, []);
+
   useEffect(() => {
+    const own = card.current;
+    if (otherDialog(own)) return;
     const root = document.getElementById('root');
     root?.setAttribute('inert', '');
-    card.current?.focus({ preventScroll: true });
+    own?.focus({ preventScroll: true });
     return () => {
       root?.removeAttribute('inert');
-      document.body.style.paddingBottom = '';
-      [...document.querySelectorAll<HTMLElement>('[data-tour-entry]')].find((entry) => entry.getClientRects().length > 0)?.focus();
+      const dialog = otherDialog(own);
+      if (!dialog) [...document.querySelectorAll<HTMLElement>('[data-tour-entry]')].find((entry) => entry.getClientRects().length > 0)?.focus();
+      else if (!dialog.contains(document.activeElement)) dialog.focus();
     };
   }, []);
 
+  const move = useCallback((direction: 1 | -1) => {
+    const beside = step && stepBeside(TOURS[tour], reconcile(), step, direction);
+    if (beside) setStep(beside);
+    return beside;
+  }, [step, tour, reconcile]);
   const forward = useCallback(() => {
     if (last) onClose();
-    else setIndex((current) => current + 1);
-  }, [last, onClose]);
+    else move(1);
+  }, [last, move, onClose]);
   const back = useCallback(() => {
-    if (index === 1) next.current?.focus();
-    setIndex((current) => Math.max(0, current - 1));
-  }, [index]);
+    const beside = move(-1);
+    if (beside && beside === steps[0]) next.current?.focus();
+  }, [move, steps]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -183,9 +234,9 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
         aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-body`}
         tabIndex={-1}
-        style={placed ? { left: placed.left, top: placed.top, maxHeight: placed.maxHeight } : undefined}
+        style={placed ? { left: placed.left, top: placed.top, maxHeight: placed.maxHeight } : { maxHeight: geometry?.sheetHeight }}
         className={`fixed flex flex-col rounded-xl border border-line-strong bg-surface p-4 text-left shadow-2xl outline-none ${
-          placed ? 'w-88 max-w-[calc(100vw-1.5rem)]' : 'inset-x-3 bottom-3 max-h-[max(70dvh,min(16rem,calc(100dvh-1.5rem)))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-88'
+          placed ? 'w-88 max-w-[calc(100vw-1.5rem)]' : 'inset-x-3 bottom-3 max-h-[70dvh] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-88'
         }`}
       >
         {placed && placed.side !== 'corner' && placed.arrow !== null && (
@@ -197,7 +248,7 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
         )}
         <div className="flex shrink-0 items-start justify-between gap-3">
           <p className="pt-1 text-xs font-medium text-accent-ink tabular">
-            {step ? `Step ${Math.min(index, steps.length - 1) + 1} of ${steps.length}` : 'Tour'}
+            {step ? `Step ${index + 1} of ${steps.length}` : 'Tour'}
           </p>
           <button
             type="button"

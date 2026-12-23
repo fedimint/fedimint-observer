@@ -71,6 +71,8 @@ fedimint.org link) per figure, grouped in `homeTopics.ts`,
 `federationTopics.ts`, `guardianTopics.ts` and `gatewayTopics.ts`.
 
 - A new figure gets a topic and `<TopicHelp topic={…} />` beside its label.
+  `Kpi` brings its own "i": pass it `help={<TopicBody topic={…} />}`, since a
+  `TopicHelp` there would nest one "i" in another.
   Inside a link or a button, where an "i" cannot go, put it on the panel title
   with the figure as a legend row (`termOf`).
 - Topics are static text and render as text. Never build one from API data;
@@ -80,6 +82,9 @@ fedimint.org link) per figure, grouped in `homeTopics.ts`,
   name on the element only while it shows data (a measured zero counts), since a
   step whose element is absent is skipped and a list's step points at the first
   row that has it. `lib/tourRoutes.ts` says which pages have a tour.
+- `scripts/test-tour-anchors.mjs` checks the rendered markup, not what a browser
+  shows. After changing the tour, a popover or a step's element, walk through
+  the tour in a browser too, also on a short phone screen (375×320).
 - Whether the first-visit offer was answered is one `localStorage` flag
   (`tourPromptDismissed`). Neither the help nor the tour sends a request, apart
   from loading the tour's own code when a tour starts.

@@ -17,6 +17,8 @@ export interface TourInsets {
 
 const ARROW_INSET = 18;
 const MIN_CARD_HEIGHT = 240;
+const MIN_SHEET_HEIGHT = 176;
+const TARGET_BAND = 96;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(min, max), Math.max(min, value));
@@ -47,6 +49,11 @@ export function placeTourCard(target: Box, card: Size, viewport: Size, insetTop 
   if (right + gap + card.width <= viewport.width - margin) return { ...alongY(), left: right + gap, side: 'right', maxHeight };
   if (target.left - gap - card.width >= margin) return { ...alongY(), left: target.left - gap - card.width, side: 'left', maxHeight };
   return { left: Math.max(margin, maxLeft), top: Math.max(minTop, maxTop), side: 'corner', arrow: null, maxHeight };
+}
+
+/** How tall the phone sheet may grow while a band of the page stays visible between it and the header */
+export function sheetMaxHeight(viewportHeight: number, headerBottom: number, margin = 12): number {
+  return Math.max(MIN_SHEET_HEIGHT, Math.min(viewportHeight * 0.7, viewportHeight - headerBottom - TARGET_BAND - margin));
 }
 
 /** How far to scroll so the target sits in the part of the viewport the header and the step card leave free; 0 when it already does */

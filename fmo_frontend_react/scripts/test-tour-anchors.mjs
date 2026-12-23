@@ -128,7 +128,7 @@ test('the wallet steps need a shown balance and listed operations', async () => 
   assert.deepEqual(shown({ transactions: [operation], balance: null }), names.slice(1));
 });
 
-test('the session dates help of the shut-down list is not hidden on phones and sits outside the row links', async () => {
+test('the markup of the shut-down list has the session dates help outside the row links and under no hidden class', async () => {
   const { FederationList } = await load('features/federations/components/FederationList.tsx');
   const federation = { id: 'one', name: 'One', deposits: 0, health: 'offline', last_7d_activity: EMPTY_DAYS };
   const html = render(h(FederationList, {

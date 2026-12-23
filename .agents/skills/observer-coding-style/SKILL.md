@@ -83,7 +83,8 @@ The observer has to keep working as federations, sessions and gateways grow.
   them in links or images.
 - Support light and dark mode and phone widths.
 - Give every new figure, column heading and panel title a help topic in
-  `features/help/lib/` and an "i" beside it (`TopicHelp`). Inside a link or a
+  `features/help/lib/` and an "i" beside it: `TopicHelp`, or a `TopicBody` in `help` on
+  a `Kpi`, which brings its own "i". Inside a link or a
   button, where an "i" cannot go, put it on the panel title or section heading
   instead; see "Help and tours" in the frontend README. Help text is static
   and never built from API data, and explanations never rely on hover alone.

@@ -58,11 +58,18 @@ const gatewaysV2: TourStep[] = [
   { target: 'gateways-v2-contracts', topic: GATEWAY_V2_HELP.contracts },
 ];
 
-/** Where to continue when the shown step's element is gone: the next remaining step in tour order, or the last one */
-export function indexAfterLoss(order: readonly TourStep[], remaining: readonly TourStep[], lost: TourStep): number {
-  const position = order.indexOf(lost);
-  const following = remaining.findIndex((step) => order.indexOf(step) >= position);
-  return following >= 0 ? following : Math.max(0, remaining.length - 1);
+/** The nearest present step after (1) or before (-1) the given one, in tour order */
+export function stepBeside(order: readonly TourStep[], present: readonly TourStep[], from: TourStep, direction: 1 | -1): TourStep | undefined {
+  const position = order.indexOf(from);
+  return direction === 1
+    ? present.find((step) => order.indexOf(step) > position)
+    : present.filter((step) => order.indexOf(step) < position).at(-1);
+}
+
+/** The step to show once the present ones changed: the same one while it is there, else the next one, else the last */
+export function keepStep(order: readonly TourStep[], present: readonly TourStep[], shown: TourStep | undefined): TourStep | undefined {
+  if (!shown) return present[0];
+  return present.includes(shown) ? shown : stepBeside(order, present, shown, 1) ?? present.at(-1);
 }
 
 export const TOURS: Record<TourId, readonly TourStep[]> = { home, federation, gateways, gatewaysV2 };

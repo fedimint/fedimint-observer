@@ -100,7 +100,7 @@ const invite: HelpTopic = {
   title: 'Invite link',
   body: [
     'Scan the code or copy the invite into a Fedimint wallet to join this federation.',
-    'The invite is hidden while no guardian can be reached or the federation has announced a shutdown, because joining would fail.',
+    'The invite is hidden while the observer sees no guardian online, and once the federation has announced a shutdown, even a future one. When the guardian check itself failed, the invite can still be shown, with a warning.',
   ],
   link: DOCS.wallets,
 };
@@ -161,6 +161,11 @@ const utxos: HelpTopic = {
   ],
 };
 
+const outpoint: HelpTopic = {
+  title: 'Outpoint',
+  body: ['Names one Bitcoin output: the ID of the transaction that created it, then the output\'s number in that transaction, starting at 0.'],
+};
+
 const wallet: HelpTopic = {
   title: 'Federation wallet',
   body: [
@@ -200,5 +205,5 @@ const config: HelpTopic = {
 
 export const FEDERATION_HELP = {
   status, infrastructure, reachable, threshold, manifold, lastAnswer, attention, availability, modules, confirmations, invite,
-  reachability, offlinePeriods, latency, activityTotal, activityChart, utxos, wallet, balanceHistory, operations, config,
+  reachability, offlinePeriods, latency, activityTotal, activityChart, utxos, outpoint, wallet, balanceHistory, operations, config,
 };
