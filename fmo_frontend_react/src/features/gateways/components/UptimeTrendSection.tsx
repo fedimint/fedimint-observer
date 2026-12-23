@@ -51,13 +51,13 @@ export function UptimeTrendSection({ timeWindow, points, placeholder }: UptimeTr
             <h2 id="uptime-trend-heading" className="text-base font-semibold text-ink">Gateway availability trend ({timeWindow.toUpperCase()})</h2>
             <TopicHelp topic={GATEWAY_HELP.trend} />
           </div>
-          <p className="mt-0.5 text-xs text-ink-3">Each point combines every gateway poll snapshot recorded on that day. Days are in UTC.</p>
+          <p className="mt-0.5 text-xs text-ink-3">Each point combines the gateway polls of one day, without those made more than 7 days after a gateway was last seen. Days are in UTC.</p>
         </div>
         {points.length > 0 && <span className="text-xs text-ink-3">{points.length} day{points.length === 1 ? '' : 's'} with data</span>}
       </div>
       {points.length > 0 ? (
         <ErrorBoundary fallback={<div className="flex h-52 items-center justify-center"><ReloadMessage message="The availability chart could not be loaded." /></div>}>
-          <Chart option={option} height={210} />
+          <div data-tour-figure><Chart option={option} height={210} /></div>
         </ErrorBoundary>
       ) : (
         <div className="flex h-52 items-center justify-center text-sm text-ink-3">{placeholder}</div>

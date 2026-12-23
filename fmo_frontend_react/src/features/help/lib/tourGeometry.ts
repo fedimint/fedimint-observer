@@ -62,19 +62,24 @@ export function sheetMaxHeight(viewportHeight: number, headerBottom: number, mar
   return Math.max(MIN_SHEET_HEIGHT, Math.min(viewportHeight * 0.7, viewportHeight - headerBottom - TARGET_BAND - margin));
 }
 
-/** How far to scroll so the target sits in the part of the viewport the header and the step card leave free; 0 when it already does */
-export function scrollDelta(target: Box, viewportHeight: number, insets: TourInsets): number {
+/** Whether the target fits the part of the viewport the header and the step card leave free */
+export function fitsRoom(target: Box, viewportHeight: number, insets: TourInsets): boolean {
+  return target.height <= viewportHeight - insets.top - insets.bottom;
+}
+
+/** How far to scroll so the target sits in the part of the viewport the header and the step card leave free; 0 when it already does. `focus` picks the part of a taller target to show, from its top (0) to its bottom (1) */
+export function scrollDelta(target: Box, viewportHeight: number, insets: TourInsets, focus = 0): number {
   const safeTop = insets.top;
   const room = viewportHeight - insets.bottom - safeTop;
   if (target.top >= safeTop && target.top + target.height <= safeTop + room) return 0;
-  const wanted = target.height >= room ? safeTop : safeTop + (room - target.height) / 2;
+  const wanted = target.height >= room ? safeTop - (target.height - room) * focus : safeTop + (room - target.height) / 2;
   return Math.round(target.top - wanted);
 }
 
-/** The target's box grown by `pad` and cut to the viewport, so the spotlight never leaves the screen */
-export function spotlightBox(target: Box, viewport: Size, pad = 6): Box {
+/** The target's box grown by `pad` and cut to the viewport below the header, so the spotlight never leaves the screen */
+export function spotlightBox(target: Box, viewport: Size, insetTop = 0, pad = 6): Box {
   const left = Math.max(0, target.left - pad);
-  const top = Math.max(0, target.top - pad);
+  const top = Math.max(insetTop, target.top - pad);
   const right = Math.min(viewport.width, target.left + target.width + pad);
   const bottom = Math.min(viewport.height, target.top + target.height + pad);
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };

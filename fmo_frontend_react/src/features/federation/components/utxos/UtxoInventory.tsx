@@ -43,7 +43,7 @@ export function UtxoInventory({ utxos, overview, overviewFailed, network }: Utxo
 
         <UtxoNotices utxos={utxos} overview={overview} overviewFailed={overviewFailed} />
         <UtxoToolbar utxos={utxos} />
-        <UtxoTable utxos={utxos} network={network} />
+        <div data-tour-figure><UtxoTable utxos={utxos} network={network} /></div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 sm:px-6">
           <PageSizeSelect value={utxos.pageSize} onChange={utxos.setPageSize} disabled={utxos.loading} />
           <NumberedPagination label="UTXO pages" page={utxos.currentPage} pageCount={utxos.pageCount} onChange={utxos.setPage} />

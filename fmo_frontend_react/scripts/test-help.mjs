@@ -6,7 +6,7 @@ import { GATEWAY_HELP, GATEWAY_V2_HELP } from '../src/features/help/lib/gatewayT
 import { GUARDIAN_HELP } from '../src/features/help/lib/guardianTopics.ts';
 import { HOME_HELP } from '../src/features/help/lib/homeTopics.ts';
 import { DOCS, termOf } from '../src/features/help/lib/topic.ts';
-import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, usesSheet } from '../src/features/help/lib/tourGeometry.ts';
+import { fitsRoom, placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, usesSheet } from '../src/features/help/lib/tourGeometry.ts';
 import { tourForPath } from '../src/features/help/lib/tourRoutes.ts';
 import { keepStep, stepBeside, TOURS } from '../src/features/help/lib/tours.ts';
 import { placePopover } from '../src/utils/popoverPosition.ts';
@@ -178,11 +178,20 @@ test('scrollDelta leaves a visible target alone, centres a hidden one and top-al
   assert.equal(scrollDelta(box(0, 900, 300, 200), 800, insets), 900 - (80 + (704 - 200) / 2));
   assert.equal(scrollDelta(box(0, 20, 300, 200), 800, insets), 20 - 332);
   assert.equal(scrollDelta(box(0, 500, 300, 900), 800, insets), 420);
+  assert.equal(scrollDelta(box(0, 500, 300, 904), 800, insets, 0.5), 520);
   assert.equal(scrollDelta(box(0, 300, 300, 200), 800, { top: 72, bottom: 400 }), 300 - (72 + (328 - 200) / 2));
+});
+
+test('fitsRoom tells a card that shows whole from one whose figure needs the spotlight', () => {
+  const sheet = { top: 72, bottom: 188 };
+  assert.equal(fitsRoom(box(0, 900, 300, 60), 320, sheet), true);
+  assert.equal(fitsRoom(box(0, 0, 300, 61), 320, sheet), false);
+  assert.equal(fitsRoom(box(0, 0, 300, 400), 900, { top: 72, bottom: 16 }), true);
 });
 
 test('spotlightBox pads the target and never leaves the viewport', () => {
   assert.deepEqual(spotlightBox(box(100, 100, 200, 50), VIEWPORT), box(94, 94, 212, 62));
   assert.deepEqual(spotlightBox(box(-20, -10, 2000, 100), VIEWPORT), box(0, 0, 1200, 96));
   assert.deepEqual(spotlightBox(box(100, 900, 200, 50), VIEWPORT), box(94, 894, 212, 0));
+  assert.deepEqual(spotlightBox(box(100, -200, 200, 400), VIEWPORT, 56), box(94, 56, 212, 150));
 });

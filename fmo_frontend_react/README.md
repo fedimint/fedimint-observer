@@ -82,6 +82,11 @@ fedimint.org link) per figure, grouped in `homeTopics.ts`,
   name on the element only while it shows data (a measured zero counts), since a
   step whose element is absent is skipped and a list's step points at the first
   row that has it. `lib/tourRoutes.ts` says which pages have a tour.
+- In a card with a heading above its chart, table or list, put
+  `data-tour-figure` on that figure. The tour points at it when the screen is
+  too short for the whole card. When even the figure does not fit, it shows the
+  top, or the part a number from 0 (top) to 1 (bottom) names, as on the activity
+  chart, whose values sit near the baseline.
 - `scripts/test-tour-anchors.mjs` checks the rendered markup, not what a browser
   shows. After changing the tour, a popover or a step's element, walk through
   the tour in a browser too, also on a short phone screen (375×320).

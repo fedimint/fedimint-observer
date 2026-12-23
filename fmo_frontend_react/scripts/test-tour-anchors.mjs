@@ -105,6 +105,7 @@ test('the reliability steps need polls, and the latency step a timed answer from
       rows: ids.map((id) => ({ id, configName: null })), resilience: { total: 2, threshold: 2 },
     }));
     assert.equal(html.includes('No timed answers'), Boolean(data) && data.guardians.find((guardian) => guardian.guardian_id === ids[0]).buckets.every((slot) => slot.avg_latency_ms === null));
+    if (data) assert.equal(html.split('data-tour-figure').length - 1, names.length);
     return names.filter((name) => anchors(html, name) === 1);
   };
   const guardians = [{ guardian_id: 0, buckets: [bucket(0)] }, { guardian_id: 1, buckets: [bucket(60)] }];
@@ -134,7 +135,7 @@ function assertHelpInReach(html, label, from = 0) {
   const open = [];
   for (const [tag, name] of html.slice(0, help).matchAll(/<\/?([a-z0-9]+)[^>]*>/g)) {
     if (tag.startsWith('</')) open.pop();
-    else if (!['br', 'path', 'img', 'input'].includes(name)) open.push(tag);
+    else if (!['br', 'img', 'input'].includes(name)) open.push(tag);
   }
   for (const tag of open) assert.doesNotMatch(tag, /class="(?:[^"]* )?hidden[ "]/, `${label}: ${tag}`);
   for (const tag of open) assert.doesNotMatch(tag, /^<(?:a|button)[ >]/, `${label}: ${tag}`);

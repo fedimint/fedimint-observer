@@ -222,7 +222,7 @@ export function AvailabilityHeatmap({ federationId, rows, initialWindow = '7d', 
         </EmptyState>
       ) : (
         <>
-          <div aria-busy={history.switching} className={`transition-opacity duration-200 ${history.switching ? 'opacity-55' : ''}`}>
+          <div data-tour-figure aria-busy={history.switching} className={`transition-opacity duration-200 ${history.switching ? 'opacity-55' : ''}`}>
             <HeatmapGrid history={history.data} rows={rows} />
           </div>
           <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">

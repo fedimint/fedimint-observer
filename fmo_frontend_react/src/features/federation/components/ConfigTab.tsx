@@ -32,6 +32,7 @@ export function ConfigTab({ config }: { config: ClientConfig | undefined }) {
       />
       {config ? (
         <pre
+          data-tour-figure
           tabIndex={0}
           aria-label="Client config JSON"
           className="max-h-[min(70vh,40rem)] overflow-auto rounded-lg border border-line bg-surface-2 p-4 font-mono text-xs leading-relaxed text-ink-2 scrollbar-thin"

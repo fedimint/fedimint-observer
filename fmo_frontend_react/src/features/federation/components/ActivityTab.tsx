@@ -36,7 +36,7 @@ function ActivityChart({ activity }: { activity: FederationActivity }) {
         </span>
         <span className="block text-xs text-ink-3">Days in UTC</span>
       </h4>
-      <div className="w-full px-4 sm:px-0">
+      <div data-tour-figure="0.68" className="w-full px-4 sm:px-0">
           <TransactionChart
             data={histogram}
             chartMetric={chartMetric}

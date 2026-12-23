@@ -17,7 +17,7 @@ export function GatewayV2AvailabilityTrend({ trend, timeWindow }: { trend: Gatew
         <span className={`text-xs ${muted}`}>Gaps mean no observation · UTC</span>
       </div>
       {hasSamples ? (
-        <GatewayAvailabilityChart buckets={trend} />
+        <div data-tour-figure><GatewayAvailabilityChart buckets={trend} /></div>
       ) : (
         <div className={`flex h-52 flex-col items-center justify-center gap-2 text-center text-sm ${muted}`}>
           <span>No probe history yet</span>

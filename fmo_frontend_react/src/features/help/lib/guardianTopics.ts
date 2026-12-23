@@ -66,7 +66,10 @@ const issues: HelpTopic = {
 
 const table: HelpTopic = {
   title: 'Reading a guardian',
-  body: ['Guardians run the federation together. It keeps working while enough of them agree, so one guardian offline is not a federation failure.'],
+  body: [
+    'Guardians run the federation together, and it keeps working while enough of them agree. Each guardian lost leaves less margin, and one too many stops the federation.',
+    'Offline means the guardian is not answering the observer. That alone does not show that the guardian, or the federation, is down.',
+  ],
   terms: [
     termOf(status),
     { term: '7d and 30d', text: 'Estimated share of the observed time in the last 7 and 30 days in which the guardian answered the observer.' },

@@ -28,7 +28,10 @@ const uptime: HelpTopic = {
 
 const trend: HelpTopic = {
   title: 'Gateway availability trend',
-  body: ['Each point combines every gateway poll recorded on that day: the share in which the polled gateways were seen. Days are in UTC.'],
+  body: [
+    'Each point combines the gateway polls recorded on that day: the share in which the polled gateways were seen. Days are in UTC.',
+    'Polls made more than 7 days after a gateway was last seen are left out, so a retired gateway stops lowering the trend.',
+  ],
 };
 
 const gateway: HelpTopic = {

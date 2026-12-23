@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Button } from '../../../components/ui/Button';
 import { Icon } from '../../../components/ui/Icon';
 import type { Box } from '../../../utils/popoverPosition';
-import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, usesSheet, type TourCardPlacement } from '../lib/tourGeometry';
+import { fitsRoom, placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, usesSheet, type TourCardPlacement, type TourInsets } from '../lib/tourGeometry';
 import type { TourId } from '../lib/tourRoutes';
 import { keepStep, stepBeside, TOURS, type TourStep } from '../lib/tours';
 import { TopicBody } from './TopicBody';
@@ -31,6 +31,13 @@ function findTarget(name: string): HTMLElement | null {
     if (element.getClientRects().length > 0 && !element.closest('[inert]:not(#root), [aria-hidden="true"]')) return element;
   }
   return null;
+}
+
+/** What the spotlight frames: the target, or just the figure in it when the target is too tall to show whole */
+function framedElement(target: HTMLElement, viewportHeight: number, insets: TourInsets): HTMLElement {
+  if (fitsRoom(target.getBoundingClientRect(), viewportHeight, insets)) return target;
+  const figure = target.querySelector<HTMLElement>('[data-tour-figure]');
+  return figure && figure.getClientRects().length > 0 ? figure : target;
 }
 
 function presentSteps(tour: TourId): TourStep[] {
@@ -82,14 +89,16 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     const fullHeight = card.current.offsetHeight + text.current.scrollHeight - text.current.offsetHeight;
     const size = { width: card.current.offsetWidth, height: sheet ? Math.min(fullHeight, sheetHeight) : fullHeight };
     document.body.style.paddingBottom = sheet ? `${size.height + 2 * EDGE}px` : '';
-    const rect = target.getBoundingClientRect();
-    const replaced = spotted.current !== target;
-    spotted.current = target;
+    const insets = { top: headerBottom + EDGE, bottom: sheet ? size.height + 2 * EDGE : EDGE };
+    const framed = framedElement(target, viewport.height, insets);
+    const rect = framed.getBoundingClientRect();
+    const replaced = spotted.current !== framed;
+    spotted.current = framed;
     if (scroll || replaced) {
-      const delta = scrollDelta(rect, viewport.height, { top: headerBottom + EDGE, bottom: sheet ? size.height + 2 * EDGE : EDGE });
+      const delta = scrollDelta(rect, viewport.height, insets, Number(framed.dataset.tourFigure) || 0);
       if (delta !== 0) window.scrollBy({ top: delta, behavior: reducedMotion() ? 'auto' : 'smooth' });
     }
-    const spot = spotlightBox(rect, viewport);
+    const spot = spotlightBox(rect, viewport, headerBottom);
     const placed = sheet ? null : placeTourCard(spot, size, viewport, headerBottom);
     setGeometry((current) => {
       const same = current

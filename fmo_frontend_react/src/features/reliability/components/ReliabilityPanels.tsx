@@ -72,7 +72,7 @@ export function ReliabilityPanels({ history, window, rows, resilience: res }: Re
             help={<TopicHelp topic={FEDERATION_HELP.reachability} />}
             description="Guardians answering the observer's polls, averaged per period, against the consensus threshold"
           />
-          {historyBody(() => <ReachabilityChart history={history.data!} rows={rows} res={res} />)}
+          <div data-tour-figure>{historyBody(() => <ReachabilityChart history={history.data!} rows={rows} res={res} />)}</div>
         </Card>
         <Card className="min-w-0 xl:col-span-2" aria-labelledby="offline-title" tour={polled ? 'reliability-offline' : undefined}>
           <CardHeader
@@ -82,7 +82,7 @@ export function ReliabilityPanels({ history, window, rows, resilience: res }: Re
             description="Guardians that answered none of the observer's polls for an extended period"
           />
           {!history.data && !history.failed ? <ChartSkeleton /> : (
-            <div className="max-h-80 overflow-y-auto pr-1 scrollbar-thin">
+            <div data-tour-figure className="max-h-80 overflow-y-auto pr-1 scrollbar-thin">
               <EventTimeline events={events} emptyText={`No guardian was offline for an extended period in the last ${history.data?.window ?? window}`} />
             </div>
           )}
@@ -107,7 +107,7 @@ export function ReliabilityPanels({ history, window, rows, resilience: res }: Re
               </label>
             )}
           />
-          {historyBody(() => (trendRow ? <LatencyTrendChart history={history.data!} row={trendRow} /> : null))}
+          <div data-tour-figure>{historyBody(() => (trendRow ? <LatencyTrendChart history={history.data!} row={trendRow} /> : null))}</div>
         </Card>
       </div>
 

@@ -86,7 +86,7 @@ export function FederationGuardians() {
               }
             />
           </div>
-          <div className="px-2 pb-3 sm:px-3">
+          <div data-tour-figure className="px-2 pb-3 sm:px-3">
             {live.failed && !live.data && (
               <div className="px-2 pb-3">
                 <ErrorState title="Could not load the live guardian status" message="Status and latency are unknown until it loads." onRetry={live.reload} />
@@ -119,7 +119,7 @@ export function FederationGuardians() {
               help={<TopicHelp topic={GUARDIAN_HELP.connectivity} />}
               description="As each answering guardian reports it; the observer cannot see the P2P network itself"
             />
-            {live.data ? <ConnectivityMatrix matrix={matrix} /> : <LoadingBlock label="Loading peer connectivity" rows={3} />}
+            <div data-tour-figure>{live.data ? <ConnectivityMatrix matrix={matrix} /> : <LoadingBlock label="Loading peer connectivity" rows={3} />}</div>
           </Card>
 
           <Card aria-labelledby="bindings-title" className="min-w-0" tour={seatBindings.data ? 'guardians-assignments' : undefined}>
@@ -135,7 +135,7 @@ export function FederationGuardians() {
             ) : !seatBindings.data ? (
               <LoadingBlock label="Loading Manifold Guardian assignments" rows={3} />
             ) : (
-              <div className="space-y-3">
+              <div data-tour-figure className="space-y-3">
                 <SeatBindingsPill report={seatBindings.data} />
                 <p className="text-xs leading-relaxed text-ink-3">{seatBindingsExplanation(seatBindings.data)}</p>
                 {seatBindings.data.status === 'verified' && (

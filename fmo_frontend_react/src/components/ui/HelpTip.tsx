@@ -15,11 +15,17 @@ type Mode = 'closed' | 'peek' | 'pinned';
 const HOVER_DELAY_MS = 120;
 const FOCUSABLE = 'a[href], button:not([disabled])';
 
+/** The modal dialog around the trigger, whose focus trap and accessibility tree the popover has to stay in, or the page */
+function popoverHost(trigger: Element | null): Element {
+  return trigger?.closest('[aria-modal="true"]') ?? document.body;
+}
+
 /** An "i" that opens its help in a popover: pinned by click, tap, Enter or Space, and shown while a mouse rests on it */
 export function HelpTip({ label, title, children, className = '' }: HelpTipProps) {
   const id = useId();
   const [mode, setMode] = useState<Mode>('closed');
   const [placement, setPlacement] = useState<PopoverPlacement | null>(null);
+  const [host, setHost] = useState<Element | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -33,6 +39,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
 
   const hover = (next: Mode) => (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
+    if (next === 'peek') setHost(popoverHost(button.current));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setMode((current) => (current === 'pinned' ? current : next)), HOVER_DELAY_MS);
   };
@@ -113,6 +120,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
         onClick={(event) => {
           event.stopPropagation();
           clearTimeout(timer.current);
+          setHost(popoverHost(event.currentTarget));
           setMode((current) => (current === 'pinned' ? 'closed' : 'pinned'));
         }}
         onPointerEnter={hover('peek')}
@@ -121,7 +129,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
       >
         <Icon name="info" className="size-3.5" />
       </button>
-      {open && createPortal(
+      {open && host && createPortal(
         <div
           ref={panel}
           id={id}
@@ -147,7 +155,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
             {children}
           </div>
         </div>,
-        document.body,
+        host,
       )}
     </>
   );
