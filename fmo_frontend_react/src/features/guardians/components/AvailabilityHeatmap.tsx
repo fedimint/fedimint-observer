@@ -10,6 +10,7 @@ import { prefetchGuardianHistory, useGuardianHistory } from '../hooks/useGuardia
 import {
   availabilityLevel,
   guardianSlots,
+  hasPolls,
   heatmapGrouping,
   slotUptime,
   type AvailabilityLevel,
@@ -195,9 +196,10 @@ interface AvailabilityHeatmapProps {
 export function AvailabilityHeatmap({ federationId, rows, initialWindow = '7d', className }: AvailabilityHeatmapProps) {
   const [window, setWindow] = useState<GuardianHealthWindow>(initialWindow);
   const history = useGuardianHistory(federationId, window);
+  const polled = useMemo(() => history.data !== null && hasPolls(history.data, rows.map((row) => row.id)), [history.data, rows]);
 
   return (
-    <Card aria-labelledby="availability-title" className={className} tour={history.data?.guardians.length && rows.length ? 'fed-availability' : undefined}>
+    <Card aria-labelledby="availability-title" className={className} tour={polled ? 'fed-availability' : undefined}>
       <CardHeader
         id="availability-title"
         title="Guardian availability"

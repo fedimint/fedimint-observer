@@ -58,4 +58,11 @@ const gatewaysV2: TourStep[] = [
   { target: 'gateways-v2-contracts', topic: GATEWAY_V2_HELP.contracts },
 ];
 
+/** Where to continue when the shown step's element is gone: the next remaining step in tour order, or the last one */
+export function indexAfterLoss(order: readonly TourStep[], remaining: readonly TourStep[], lost: TourStep): number {
+  const position = order.indexOf(lost);
+  const following = remaining.findIndex((step) => order.indexOf(step) >= position);
+  return following >= 0 ? following : Math.max(0, remaining.length - 1);
+}
+
 export const TOURS: Record<TourId, readonly TourStep[]> = { home, federation, gateways, gatewaysV2 };

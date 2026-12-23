@@ -8,7 +8,7 @@ import { HOME_HELP } from '../src/features/help/lib/homeTopics.ts';
 import { DOCS, termOf } from '../src/features/help/lib/topic.ts';
 import { placeTourCard, scrollDelta, spotlightBox } from '../src/features/help/lib/tourGeometry.ts';
 import { tourForPath } from '../src/features/help/lib/tourRoutes.ts';
-import { TOURS } from '../src/features/help/lib/tours.ts';
+import { indexAfterLoss, TOURS } from '../src/features/help/lib/tours.ts';
 import { placePopover } from '../src/utils/popoverPosition.ts';
 
 const TOPICS = [HOME_HELP, FEDERATION_HELP, GUARDIAN_HELP, GATEWAY_HELP, GATEWAY_V2_HELP].flatMap(Object.values);
@@ -71,6 +71,15 @@ test('each tour target is set by exactly one component', () => {
     .map((file) => readFileSync(`src/${file}`, 'utf8'))
     .join('\n');
   for (const { target } of Object.values(TOURS).flat()) assert.equal(source.split(`'${target}'`).length + source.split(`"${target}"`).length - 2, 1, target);
+});
+
+test('a tour that loses its step continues with the next remaining one', () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((target) => ({ target, topic: HOME_HELP.name }));
+  const order = [a, b, c, d];
+  assert.equal(indexAfterLoss(order, [c, d], b), 0);
+  assert.equal(indexAfterLoss(order, [a, c, d], b), 1);
+  assert.equal(indexAfterLoss(order, [a, b], d), 1);
+  assert.equal(indexAfterLoss(order, [], a), 0);
 });
 
 test('tourForPath offers a tour on the home, federation and gateway pages only', () => {

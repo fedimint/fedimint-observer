@@ -11,10 +11,17 @@ const render = (...children) => renderToStaticMarkup(h(MemoryRouter, null, ...ch
 const anchors = (html, name) => html.split(`data-tour="${name}"`).length - 1;
 const EMPTY_DAYS = Array.from({ length: 14 }, () => ({ num_transactions: 0, amount_transferred: 0 }));
 
+const lightTheme = {
+  name: 'light-theme',
+  enforce: 'pre',
+  load: (id) => (id.endsWith('/hooks/useTheme.tsx') ? 'export const useTheme = () => ({ isDark: false });' : null),
+};
+
 before(async () => {
   vite = await createServer({
     configFile: false,
     appType: 'custom',
+    plugins: [lightTheme],
     logLevel: 'error',
     esbuild: { jsx: 'automatic' },
     optimizeDeps: { noDiscovery: true },
@@ -82,6 +89,43 @@ test('the home totals steps skip an unavailable figure, and keep a measured zero
   assert.deepEqual(shown(null), []);
   assert.deepEqual(shown(totals), ['home-federations', 'home-lifetime']);
   assert.deepEqual(shown({ ...totals, active_assets: 0, recent_activity: EMPTY_DAYS }), names);
+});
+
+test('the reliability steps need polls, and the latency step a timed answer from the selected guardian', async () => {
+  const { ReliabilityPanels } = await load('features/reliability/components/ReliabilityPanels.tsx');
+  const start = '2026-12-23T00:00:00Z';
+  const bucket = (online) => ({
+    start, samples: 60, online_samples: online, polled_s: 3600, online_s: online * 60, avg_latency_ms: online ? 120 : null,
+  });
+  const names = ['reliability-reachability', 'reliability-offline', 'reliability-latency'];
+  const shown = (guardians, ids) => {
+    const data = guardians && { window: '24h', start, generated_at: start, bucket_seconds: 3600, bucket_count: 24, guardians };
+    const html = render(h(ReliabilityPanels, {
+      history: { data, failed: false, switching: false, reload() {} }, window: '24h',
+      rows: ids.map((id) => ({ id, configName: null })), resilience: { total: 2, threshold: 2 },
+    }));
+    assert.equal(html.includes('No timed answers'), Boolean(data) && data.guardians.find((guardian) => guardian.guardian_id === ids[0]).buckets.every((slot) => slot.avg_latency_ms === null));
+    return names.filter((name) => anchors(html, name) === 1);
+  };
+  const guardians = [{ guardian_id: 0, buckets: [bucket(0)] }, { guardian_id: 1, buckets: [bucket(60)] }];
+  assert.deepEqual(shown(null, [0, 1]), []);
+  assert.deepEqual(shown([{ guardian_id: 0, buckets: [] }], [0]), []);
+  assert.deepEqual(shown(guardians, [0, 1]), names.slice(0, 2));
+  assert.deepEqual(shown(guardians, [1, 0]), names);
+});
+
+test('the wallet steps need a shown balance and listed operations', async () => {
+  const { WalletV2Assets } = await load('features/wallet-v2/components/WalletV2Assets.tsx');
+  const names = ['wallet-balance', 'wallet-history', 'wallet-operations'];
+  const shown = (props) => {
+    const html = render(h(WalletV2Assets, { balance: 0, transactions: [], loaded: true, error: null, ...props }));
+    return names.filter((name) => anchors(html, name) === 1);
+  };
+  assert.deepEqual(shown({ loaded: false }), []);
+  assert.deepEqual(shown({}), names.slice(0, 1));
+  const operation = { index: 1, txid: 'aa', input_msat: 0, output_msat: 1000, created: 100, fee_msat: 0, vbytes: 100 };
+  assert.deepEqual(shown({ transactions: [operation] }), names);
+  assert.deepEqual(shown({ transactions: [operation], balance: null }), names.slice(1));
 });
 
 test('the session dates help of the shut-down list is not hidden on phones and sits outside the row links', async () => {

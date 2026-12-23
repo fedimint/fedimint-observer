@@ -39,7 +39,8 @@ const availability: HelpTopic = {
   title: 'Availability',
   body: [
     'The gateway\'s status now and when it was last seen, then its uptime over the selected window with the share of the window the observer has polls for.',
-    'The strip splits the window into 30 parts, oldest on the left. "On", "Off" and "Unknown" add up the time in each state.',
+    'The strip splits the window into 30 parts, oldest on the left.',
+    'Uptime and the observed share count recorded polls only. "On", "Off" and "Unknown" are estimated durations: while a gateway is offline, the time since it was last seen counts as "Off" even where no poll was recorded.',
   ],
   terms: [
     { term: 'Online', text: 'Seen in every poll of that part.', swatch: 'ok' },
@@ -142,7 +143,7 @@ const contracts: HelpTopic = {
   title: 'Contract activity',
   body: [
     'Lightning contracts the federation recorded for this gateway in the window. Incoming contracts receive a payment into the federation; outgoing ones pay out and end claimed (paid), refunded or cancelled.',
-    'Counts show federation activity, not routing capacity. Activity is credited by the gateway\'s module key; when two gateways claim one key it is credited to neither.',
+    'Counts show federation activity, not routing capacity. Activity is matched by the module key the gateway reports about itself, which the observer cannot verify. A key that another registered gateway also reports is credited to neither.',
   ],
 };
 
@@ -166,7 +167,7 @@ const identityV2: HelpTopic = {
   terms: [
     { term: 'API endpoint', text: 'The address wallets reach the gateway at; it is also how the registry names it.' },
     { term: 'Lightning node', text: 'The public key of the Lightning node behind it.' },
-    { term: 'Federation module key', text: 'The key its contracts in this federation are made with, used to credit activity to it.' },
+    { term: 'Federation module key', text: 'The key the gateway says its contracts in this federation are made with. It is used to match activity to the gateway; the observer cannot verify it.' },
     { term: 'Reported by guardians', text: 'The guardians whose registry lists the gateway.' },
   ],
 };

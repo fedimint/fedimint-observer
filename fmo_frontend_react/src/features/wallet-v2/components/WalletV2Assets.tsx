@@ -50,7 +50,7 @@ export function WalletV2Assets({ balance, transactions, loaded, error, network, 
         <p className={`mt-2 text-sm ${muted}`}>Wallet v2 holds the federation's funds in a single UTXO: deposits merge into it and withdrawals peel from it. History is reported by the guardians, and recent operations may still be pending on Bitcoin.</p>
       </section>
 
-      <section data-tour={balance != null ? 'wallet-balance' : undefined} className={`${card} p-4 sm:p-5`} aria-labelledby="wallet-v2-title">
+      <section data-tour={balance != null && (content === 'ready' || content === 'empty') ? 'wallet-balance' : undefined} className={`${card} p-4 sm:p-5`} aria-labelledby="wallet-v2-title">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex flex-wrap items-center gap-2"><h3 id="wallet-v2-title" className="text-base font-medium text-ink">Federation wallet</h3><TopicHelp topic={FEDERATION_HELP.wallet} /><span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-ink">Wallet v2</span></div>
           <div className="min-w-0 sm:text-right"><p className={`text-xs ${muted}`}>Current wallet balance</p><p className="mt-1 break-all tabular text-xl font-medium text-ink">{tile(balance == null ? 'Awaiting balance' : asBitcoin(balance, 8))}</p>
@@ -83,7 +83,7 @@ export function WalletV2Assets({ balance, transactions, loaded, error, network, 
         </>}
       </section>
 
-      <section data-tour={content === 'ready' ? 'wallet-operations' : undefined} className={`${card} p-4 sm:block sm:p-6 ${mobileView === 'operations' ? 'block' : 'hidden'}`} aria-labelledby="wallet-operations-title">
+      <section data-tour={content === 'ready' && visible.length ? 'wallet-operations' : undefined} className={`${card} p-4 sm:block sm:p-6 ${mobileView === 'operations' ? 'block' : 'hidden'}`} aria-labelledby="wallet-operations-title">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="flex items-center gap-1.5"><h4 id="wallet-operations-title" className="text-base font-semibold text-ink">Recent on-chain operations</h4><TopicHelp topic={FEDERATION_HELP.operations} /></div><p className={`mt-1 text-xs ${muted}`}>Select an operation for its details.</p></div><button type="button" onClick={() => setNewestFirst(!newestFirst)} className={`${button} border border-line text-ink-2 hover:bg-surface-3`}>{newestFirst ? 'Newest first ↓' : 'Oldest first ↑'}</button></div>
         <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filter operations">{(['all', 'deposits', 'withdrawals'] as const).map((item) => <button key={item} type="button" aria-pressed={filter === item} onClick={() => setFilter(item)} className={`${button} border ${filter === item ? TOGGLE_ON : TOGGLE_OFF}`}>{item === 'all' ? 'All' : item === 'deposits' ? 'Deposits' : 'Withdrawals'}</button>)}</div>
         <div className="mt-4 space-y-2">{content === 'loading' ? <p className={`py-6 text-center text-sm ${muted}`}>Loading on-chain history…</p> : content === 'unavailable' ? <p className={`py-6 text-center text-sm ${muted}`}>History is unavailable.</p> : visible.length === 0 ? <p className={`py-6 text-center text-sm ${muted}`}>{ordered.length ? 'No operations match this filter.' : 'No on-chain operations recorded yet.'}</p> : visible.map((transaction) => <OperationCard key={`${transaction.index}-${transaction.txid}`} transaction={transaction} network={network} />)}</div>

@@ -5,7 +5,7 @@ import { Icon } from '../../../components/ui/Icon';
 import type { Box } from '../../../utils/popoverPosition';
 import { placeTourCard, scrollDelta, spotlightBox, type TourCardPlacement } from '../lib/tourGeometry';
 import type { TourId } from '../lib/tourRoutes';
-import { TOURS, type TourStep } from '../lib/tours';
+import { indexAfterLoss, TOURS, type TourStep } from '../lib/tours';
 import { TopicBody } from './TopicBody';
 
 const SHEET_BELOW_PX = 640;
@@ -63,13 +63,14 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     if (!target) {
       const present = presentSteps(tour);
       setSteps(present);
-      setIndex((current) => Math.min(current, Math.max(0, present.length - 1)));
+      setIndex(indexAfterLoss(TOURS[tour], present, step));
       return;
     }
     const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
     const sheet = viewport.width < SHEET_BELOW_PX;
     const scrolledAway = sheet ? 0 : text.current.scrollHeight - text.current.offsetHeight;
     const size = { width: card.current.offsetWidth, height: card.current.offsetHeight + scrolledAway };
+    document.body.style.paddingBottom = sheet ? `${size.height + 2 * EDGE}px` : '';
     const headerBottom = Math.max(0, document.querySelector('header')?.getBoundingClientRect().bottom ?? 0);
     const rect = target.getBoundingClientRect();
     if (scroll) {
@@ -116,6 +117,7 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     card.current?.focus({ preventScroll: true });
     return () => {
       root?.removeAttribute('inert');
+      document.body.style.paddingBottom = '';
       [...document.querySelectorAll<HTMLElement>('[data-tour-entry]')].find((entry) => entry.getClientRects().length > 0)?.focus();
     };
   }, []);
