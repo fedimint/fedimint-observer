@@ -60,6 +60,7 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
   const card = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const next = useRef<HTMLButtonElement>(null);
+  const spotted = useRef<HTMLElement | null>(null);
   const index = step ? steps.indexOf(step) : -1;
   const last = index === steps.length - 1;
 
@@ -82,7 +83,9 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     const size = { width: card.current.offsetWidth, height: sheet ? Math.min(fullHeight, sheetHeight) : fullHeight };
     document.body.style.paddingBottom = sheet ? `${size.height + 2 * EDGE}px` : '';
     const rect = target.getBoundingClientRect();
-    if (scroll) {
+    const replaced = spotted.current !== target;
+    spotted.current = target;
+    if (scroll || replaced) {
       const delta = scrollDelta(rect, viewport.height, { top: headerBottom + EDGE, bottom: sheet ? size.height + 2 * EDGE : EDGE });
       if (delta !== 0) window.scrollBy({ top: delta, behavior: reducedMotion() ? 'auto' : 'smooth' });
     }
@@ -131,8 +134,12 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
   useLayoutEffect(() => {
     let frame = 0;
     const check = () => {
-      if (otherDialog(card.current)) onClose();
-      else reconcile();
+      if (otherDialog(card.current)) {
+        onClose();
+      } else {
+        reconcile();
+        measure(false);
+      }
     };
     const schedule = () => {
       cancelAnimationFrame(frame);
@@ -140,14 +147,14 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     };
     check();
     const page = new MutationObserver(schedule);
-    page.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: TARGET_ATTRIBUTES });
+    page.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: TARGET_ATTRIBUTES });
     window.addEventListener('resize', schedule);
     return () => {
       cancelAnimationFrame(frame);
       page.disconnect();
       window.removeEventListener('resize', schedule);
     };
-  }, [reconcile, onClose]);
+  }, [reconcile, measure, onClose]);
 
   useEffect(() => () => {
     document.body.style.paddingBottom = '';
