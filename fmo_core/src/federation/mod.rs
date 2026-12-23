@@ -9,6 +9,7 @@ pub(crate) mod list;
 mod meta;
 pub(crate) mod nostr;
 pub mod observer;
+pub(crate) mod pace;
 mod projector;
 mod session;
 mod transaction;

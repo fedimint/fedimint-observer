@@ -347,6 +347,14 @@ least 90% of those hours. A collector outage of more than three days therefore
 moves presumed federations back to the offline list, although none of them
 answered; they return after 27 days of polling.
 
+Once no guardian of a federation has answered for 30 days, its session fetch,
+health poll, guardian endpoint refresh and Lightning v1 gateway poll each run
+once every 6 hours instead of every 1 to 5 minutes. The first answer to any of
+them makes the health monitor poll again within a minute, and a reply returns
+all four to their normal intervals. A health poll counts for the hours until
+the next one is due, so the 90% rule above and the availability charts treat a
+federation polled every 6 hours as polled throughout.
+
 The v14 upgrade queues session timestamp and daily activity repairs for
 federations with stored Unix time votes. Repairs run in the background; watch
 `pending_timestamp_repairs` as the queue drains. The observer keeps each

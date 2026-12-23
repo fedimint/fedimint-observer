@@ -28,10 +28,16 @@ export function slotRange(slot: HistorySlot, window: GuardianHealthWindow): stri
   return `${formatUtcDayHour(slot.start)}–${new Date(slot.end).toISOString().slice(11, 16)} UTC`;
 }
 
+/** The polls a slot's figure rests on; a slow poll also stands for the slots after it */
+export function slotPolls(slot: HistorySlot): string {
+  return slot.samples > 0 ? `${slot.samples} polls` : 'As of the previous poll';
+}
+
 export function describeSlot(guardian: string, slot: HistorySlot, window: GuardianHealthWindow): string {
   const uptime = slotUptime(slot);
   const range = slotRange(slot, window);
   if (uptime === null) return `${guardian}, ${range}: not polled`;
   const latency = slot.latencyMs !== null ? `, mean latency ${formatMs(slot.latencyMs)}` : '';
-  return `${guardian}, ${range}: ${formatPct(uptime)} available over ${slot.samples} polls${latency}`;
+  const polls = slot.samples > 0 ? `over ${slot.samples} polls` : 'as of the previous poll';
+  return `${guardian}, ${range}: ${formatPct(uptime)} available ${polls}${latency}`;
 }

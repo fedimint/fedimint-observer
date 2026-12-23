@@ -178,10 +178,46 @@ fn health_polls_back_off_only_while_offline() {
     assert_eq!(minutes(health_poll_interval(Some(TimeDelta::days(1)))), 10);
     assert_eq!(minutes(health_poll_interval(Some(TimeDelta::days(6)))), 10);
     assert_eq!(minutes(health_poll_interval(Some(TimeDelta::days(7)))), 30);
+    assert_eq!(minutes(health_poll_interval(Some(TimeDelta::days(29)))), 30);
     assert_eq!(
-        minutes(health_poll_interval(Some(TimeDelta::days(200)))),
-        30
+        health_poll_interval(Some(TimeDelta::days(30))),
+        SILENT_POLL_INTERVAL
     );
+    assert_eq!(
+        health_poll_interval(Some(TimeDelta::days(200))),
+        SILENT_POLL_INTERVAL
+    );
+    assert_eq!(
+        i64::from(MAX_POLLED_HOURS) * 3600,
+        SILENT_POLL_INTERVAL.as_secs() as i64
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reported_answer_ends_the_wait_a_minute_after_the_round() {
+    use futures::FutureExt;
+
+    let silence = crate::federation::pace::GuardianSilence::default();
+    let pace = silence.pace(format!("{:064x}", 1).parse().expect("valid id"));
+    pace.publish(Some(chrono::Utc::now().naive_utc() - TimeDelta::days(31)));
+    let started = tokio::time::Instant::now();
+
+    let mut wait = Box::pin(rest_until_due(&pace, started, SILENT_POLL_INTERVAL));
+    assert!((&mut wait).now_or_never().is_none());
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    assert!((&mut wait).now_or_never().is_none());
+    pace.report_answer();
+    wait.await;
+    assert_eq!(started.elapsed(), Duration::from_secs(3600));
+
+    let started = tokio::time::Instant::now();
+    pace.report_answer();
+    rest_until_due(&pace, started, SILENT_POLL_INTERVAL).await;
+    assert_eq!(started.elapsed(), ONLINE_POLL_INTERVAL);
+
+    let started = tokio::time::Instant::now();
+    rest_until_due(&pace, started, SILENT_POLL_INTERVAL).await;
+    assert_eq!(started.elapsed(), SILENT_POLL_INTERVAL);
 }
 
 #[test]

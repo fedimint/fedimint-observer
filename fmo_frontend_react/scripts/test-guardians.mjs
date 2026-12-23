@@ -43,6 +43,11 @@ test('a guardian is online within 5 minutes of its last answer, offline when pol
   assert.equal(at(ago(6), ago(1)), 'offline');
   assert.equal(at(null, ago(20)), 'offline');
   assert.equal(at(null, ago(40)), 'unknown');
+  const slow = (polled) => guardianState({ answered_at: null, polled_at: polled, poll_interval_s: 6 * 3600 }, NOW);
+  assert.equal(slow(ago(3 * 60)), 'offline');
+  assert.equal(slow(ago(6 * 60 + 4)), 'offline');
+  assert.equal(slow(ago(6 * 60 + 6)), 'unknown');
+  assert.equal(guardianState({ answered_at: null, polled_at: ago(20), poll_interval_s: 60 }, NOW), 'offline');
   assert.equal(guardianState(undefined, NOW), 'unknown');
   assert.equal(guardianState({ answered_at: ago(1), polled_at: ago(1) }, null), 'unknown');
 });

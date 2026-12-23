@@ -25,6 +25,7 @@ use tracing::info;
 use crate::federation::endpoints::verify_and_merge_announcements;
 use crate::federation::list::{Silence, MIN_POLLED_SILENT_HOURS, PRESUMED_SHUT_DOWN_AFTER};
 use crate::federation::observer::{federation_filter, federation_id_from_db, FederationObserver};
+use crate::federation::pace::{GuardianPace, SILENT_POLL_INTERVAL};
 use crate::util::{module_instance_id, query};
 
 mod history;
@@ -39,7 +40,9 @@ impl FederationObserver {
         let block_source = BlockHeightSource::of(&config);
         let peer_ids: Vec<PeerId> = config.global.api_endpoints.keys().copied().collect();
 
+        let pace = self.guardian_silence.pace(federation_id);
         let mut offline_since = self.health_offline_since(federation_id).await?;
+        pace.publish(offline_since);
         let mut poll_interval =
             health_poll_interval(offline_since.map(|since| chrono::Utc::now().naive_utc() - since));
         if poll_interval != ONLINE_POLL_INTERVAL {
@@ -52,7 +55,7 @@ impl FederationObserver {
                 Ok(api) => api,
                 Err(err) => {
                     tracing::warn!(%federation_id, %err, "No guardian API client for health poll; skipping sample");
-                    tokio::time::sleep_until(poll_started + poll_interval).await;
+                    rest_until_due(&pace, poll_started, poll_interval).await;
                     continue;
                 }
             };
@@ -83,6 +86,7 @@ impl FederationObserver {
                 offline_since.or(Some(timestamp))
             };
             let next_interval = health_poll_interval(offline_since.map(|since| timestamp - since));
+            pace.publish(offline_since);
 
             let mut conn = self.connection().await?;
             let dbtx = conn.transaction().await?;
@@ -120,7 +124,7 @@ impl FederationObserver {
                 log_poll_interval(next_interval, offline_since);
                 poll_interval = next_interval;
             }
-            tokio::time::sleep_until(poll_started + poll_interval).await;
+            rest_until_due(&pace, poll_started, poll_interval).await;
         }
     }
 
@@ -131,12 +135,11 @@ impl FederationObserver {
         config: ClientConfig,
     ) -> anyhow::Result<()> {
         let peer_ids: Vec<PeerId> = config.global.api_endpoints.keys().copied().collect();
-        let mut interval = tokio::time::interval(ANNOUNCEMENT_REFRESH_INTERVAL);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut pace = self.guardian_silence.pace(federation_id);
         let mut next_target = 0;
         let mut announcement_cursors = AnnouncementCursors::default();
         loop {
-            interval.tick().await;
+            let round_started = tokio::time::Instant::now();
             let (old_peers, active_api) = match self.selected_api(&config.global) {
                 Ok((peers, api)) => (peers, Some(api)),
                 Err(error) => {
@@ -196,6 +199,7 @@ impl FederationObserver {
             let deadline = tokio::time::sleep(ANNOUNCEMENT_DISCOVERY_TIMEOUT);
             tokio::pin!(deadline);
             let mut completed_requests = 0;
+            let mut answered = false;
 
             loop {
                 let item = tokio::select! {
@@ -211,7 +215,10 @@ impl FederationObserver {
                 completed_requests += 1;
                 let answering_peer = target.peer_id;
                 let value = match result {
-                    Ok(Ok(value)) => value,
+                    Ok(Ok(value)) => {
+                        answered = true;
+                        value
+                    }
                     Ok(Err(error)) => {
                         tracing::debug!(%federation_id, %answering_peer, %error, "Failed to fetch guardian endpoint announcements");
                         continue;
@@ -254,6 +261,11 @@ impl FederationObserver {
                 self.update_guardian_endpoints(federation_id, &updated)
                     .await?;
             }
+            if answered {
+                pace.report_answer();
+            }
+            pace.rest(round_started, ANNOUNCEMENT_REFRESH_INTERVAL)
+                .await;
         }
     }
 
@@ -460,18 +472,30 @@ pub(crate) async fn silence(
             &format!(
                 "{GUARDIANS}
                  SELECT g.federation_id,
-                        COUNT(DISTINCT recent.hour) FILTER (WHERE recent.hour < $3)
+                        COUNT(DISTINCT covered.hour) FILTER (WHERE covered.hour < $3)
                  FROM guardians g
                  JOIN LATERAL (
-                     SELECT hh.hour, hh.online_samples FROM guardian_health_hourly hh
+                     SELECT hh.hour, hh.online_samples,
+                            hh.polled_s / (GREATEST(hh.samples, 1) * 3600.0) AS poll_hours
+                     FROM guardian_health_hourly hh
                      WHERE hh.federation_id = g.federation_id AND hh.guardian_id = g.guardian_id
                        AND hh.hour >= $2
                  ) recent ON true
+                 CROSS JOIN LATERAL (
+                     SELECT GREATEST(1, LEAST($4::int + 1,
+                         CEIL(recent.poll_hours)::int + (recent.poll_hours > 1)::int
+                     )) AS polled_hours
+                 ) reach
+                 CROSS JOIN LATERAL generate_series(
+                     recent.hour,
+                     recent.hour + (reach.polled_hours - 1) * INTERVAL '1 hour',
+                     INTERVAL '1 hour'
+                 ) AS covered(hour)
                  WHERE g.guardian_id IS NOT NULL
                  GROUP BY g.federation_id
                  HAVING NOT bool_or(recent.online_samples > 0)"
             ),
-            &[&ids, &window_start, &current_hour],
+            &[&ids, &window_start, &current_hour, &MAX_POLLED_HOURS],
         )
         .await?
     {
@@ -860,6 +884,8 @@ fn discovery_targets(
     }
 }
 
+/// Hours one poll can stand for, at the slowest health poll interval
+const MAX_POLLED_HOURS: i32 = SILENT_POLL_INTERVAL.as_secs().div_ceil(3600) as i32;
 const BACKED_OFF_RETRY_DELAY: Duration = Duration::from_secs(30);
 const GUARDIAN_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Upper bound from a health round's start to its stored `time`: two rounds of
@@ -868,8 +894,30 @@ pub(crate) const MAX_HEALTH_ROUND: Duration = Duration::from_secs(
     6 * GUARDIAN_REQUEST_TIMEOUT.as_secs() + BACKED_OFF_RETRY_DELAY.as_secs() + 60,
 );
 
+/// Ends the wait a minute after this round once another loop got an answer
+async fn rest_until_due(
+    pace: &GuardianPace,
+    poll_started: tokio::time::Instant,
+    poll_interval: Duration,
+) {
+    tokio::select! {
+        () = tokio::time::sleep_until(poll_started + poll_interval) => {}
+        () = async {
+            pace.answer_reported().await;
+            tokio::time::sleep_until(poll_started + ONLINE_POLL_INTERVAL).await;
+        } => {}
+    }
+}
+
 fn health_poll_interval(offline_for: Option<TimeDelta>) -> Duration {
     match offline_for {
+        Some(offline_for)
+            if offline_for
+                .to_std()
+                .is_ok_and(|unanswered| unanswered >= PRESUMED_SHUT_DOWN_AFTER) =>
+        {
+            SILENT_POLL_INTERVAL
+        }
         Some(offline_for) if offline_for >= TimeDelta::days(7) => Duration::from_secs(30 * 60),
         Some(offline_for) if offline_for >= TimeDelta::days(1) => Duration::from_secs(10 * 60),
         _ => ONLINE_POLL_INTERVAL,

@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, HashSet};
+
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, DurationRound, NaiveDateTime, TimeDelta, Utc};
@@ -10,7 +12,9 @@ use fmo_api_types::{
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::federation::guardians::MAX_HEALTH_ROUND;
 use crate::federation::observer::FederationObserver;
+use crate::federation::pace::SILENT_POLL_INTERVAL;
 
 const LAST_ONLINE_LOOKBACK_DAYS: i64 = 90;
 
@@ -47,6 +51,55 @@ fn window_start(now: DateTime<Utc>, window: GuardianHealthWindow) -> DateTime<Ut
         .duration_trunc(bucket)
         .expect("Hours and days divide the epoch evenly");
     current - bucket * (count as i32 - 1)
+}
+
+/// Splits a slow poll over its buckets, plus one for drift, up to the next poll
+fn spread_polls(
+    sampled: Vec<GuardianHealthBucket>,
+    bucket: TimeDelta,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Vec<GuardianHealthBucket> {
+    let bucket_s = bucket.num_seconds().max(1) as u64;
+    let max_reach = SILENT_POLL_INTERVAL.as_secs().div_ceil(bucket_s).max(1);
+    let polled: HashSet<DateTime<Utc>> = sampled.iter().map(|bucket| bucket.start).collect();
+    let mut spread = BTreeMap::new();
+    for sample in sampled {
+        let per_poll = sample.polled_s / u64::from(sample.samples.max(1));
+        let share = per_poll.div_ceil(bucket_s).clamp(1, max_reach);
+        let reach = share + u64::from(per_poll > bucket_s);
+        let (polled_s, online_s) = (sample.polled_s / share, sample.online_s / share);
+        for step in 1..reach {
+            let slot = sample.start + bucket * step as i32;
+            if slot >= end || polled.contains(&slot) {
+                break;
+            }
+            if slot >= start {
+                spread.insert(
+                    slot,
+                    GuardianHealthBucket {
+                        start: slot,
+                        samples: 0,
+                        online_samples: 0,
+                        polled_s,
+                        online_s,
+                        avg_latency_ms: None,
+                    },
+                );
+            }
+        }
+        if sample.start >= start {
+            spread.insert(
+                sample.start,
+                GuardianHealthBucket {
+                    polled_s,
+                    online_s,
+                    ..sample
+                },
+            );
+        }
+    }
+    spread.into_values().collect()
 }
 
 fn ratio(part: i64, whole: i64) -> Option<f32> {
@@ -130,6 +183,8 @@ impl FederationObserver {
         let now = Utc::now();
         let start = window_start(now, window);
         let (bucket_count, bucket, unit) = window_buckets(window);
+        let end = start + bucket * bucket_count as i32;
+        let lead = TimeDelta::from_std(SILENT_POLL_INTERVAL)?;
         let id = federation_id.consensus_encode_to_vec();
         let connection = self.connection().await?;
 
@@ -163,7 +218,7 @@ impl FederationObserver {
                      WHERE g.guardian_id IS NOT NULL
                      ORDER BY g.guardian_id, b.bucket"
                 ),
-                &[&id, &start.naive_utc(), &unit],
+                &[&id, &(start - lead).naive_utc(), &unit],
             )
             .await?;
 
@@ -212,11 +267,14 @@ impl FederationObserver {
                 continue;
             };
             let series = &mut guardians[index];
+            let bucket_start = row.get::<_, NaiveDateTime>("bucket").and_utc();
             let latency_samples: i64 = row.get("latency_samples");
             let latency_sum_ms: i64 = row.get("latency_sum_ms");
-            latency[index].push((latency_sum_ms, latency_samples));
+            if bucket_start >= start {
+                latency[index].push((latency_sum_ms, latency_samples));
+            }
             series.buckets.push(GuardianHealthBucket {
-                start: row.get::<_, NaiveDateTime>("bucket").and_utc(),
+                start: bucket_start,
                 samples: clamp_u32(row.get("samples")),
                 online_samples: clamp_u32(row.get("online_samples")),
                 polled_s: non_negative(row.get("polled_s")),
@@ -226,6 +284,7 @@ impl FederationObserver {
         }
 
         for (series, latency) in guardians.iter_mut().zip(latency) {
+            series.buckets = spread_polls(std::mem::take(&mut series.buckets), bucket, start, end);
             let polled: u64 = series.buckets.iter().map(|b| b.polled_s).sum();
             let online: u64 = series.buckets.iter().map(|b| b.online_s).sum();
             series.uptime_pct = ratio(online as i64, polled as i64).map(|share| share * 100.0);
@@ -249,6 +308,8 @@ impl FederationObserver {
         self.ensure_observed(federation_id).await?;
         let now = Utc::now();
         let since = (now - TimeDelta::hours(1)).naive_utc();
+        let polled_since =
+            (now - TimeDelta::from_std(SILENT_POLL_INTERVAL + MAX_HEALTH_ROUND)?).naive_utc();
         let rows = self
             .connection()
             .await?
@@ -257,16 +318,17 @@ impl FederationObserver {
                     "{GUARDIANS_CTE}
                      SELECT g.guardian_id,
                             polled.time AS polled_at,
+                            polled.poll_interval_s,
                             answered.time AS answered_at,
                             answered.latency_ms,
                             answered.status
                      FROM guardians g
                      LEFT JOIN LATERAL (
-                         SELECT h.time
+                         SELECT h.time, COALESCE(h.poll_interval_s, 60) AS poll_interval_s
                          FROM guardian_health h
                          WHERE h.federation_id = $1
                            AND h.guardian_id = g.guardian_id
-                           AND h.time >= $2
+                           AND h.time >= $3
                          ORDER BY h.time DESC
                          LIMIT 1
                      ) polled ON true
@@ -283,7 +345,11 @@ impl FederationObserver {
                      WHERE g.guardian_id IS NOT NULL
                      ORDER BY g.guardian_id"
                 ),
-                &[&federation_id.consensus_encode_to_vec(), &since],
+                &[
+                    &federation_id.consensus_encode_to_vec(),
+                    &since,
+                    &polled_since,
+                ],
             )
             .await?;
 
@@ -298,6 +364,9 @@ impl FederationObserver {
                     polled_at: row
                         .get::<_, Option<NaiveDateTime>>("polled_at")
                         .map(|time| time.and_utc()),
+                    poll_interval_s: row
+                        .get::<_, Option<i32>>("poll_interval_s")
+                        .and_then(|seconds| u32::try_from(seconds).ok()),
                     answered_at: row
                         .get::<_, Option<NaiveDateTime>>("answered_at")
                         .map(|time| time.and_utc()),

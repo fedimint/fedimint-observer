@@ -134,8 +134,11 @@ Both the transaction ID and session lists accept `limit` from 1 to 500
 - `GET /federations/{id}/health/history` returns guardian availability and
   latency buckets for `window=24h|7d|30d` (default `7d`). The response includes
   `start`, `bucket_seconds`, `bucket_count`, `generated_at`, and `guardians`.
+  A federation silent for 30 days is polled every 6 hours; such a poll is
+  split over the buckets up to the next poll, which have `samples` 0.
 - `GET /federations/{id}/health/live` returns `generated_at` and `guardians`
-  with the latest stored poll and reply times from the past hour, plus
+  with the latest stored poll (`polled_at`, and `poll_interval_s` until the
+  next one is due), the latest reply from the past hour, and
   guardian-reported peer connectivity when available.
 - `GET /federations/{id}/manifold/seat-bindings` returns current published bindings,
   their `observed_at` time, and verification `status` (`not_observed`,
