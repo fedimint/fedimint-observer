@@ -178,6 +178,32 @@ export interface FederationSummary {
   /** Set by the single-federation summary only, so its header needs no config */
   module_kinds?: Record<string, string>;
   network?: string;
+  /** Closure statement to show; set by the single-federation summary only */
+  closure?: ClosureStatement;
+}
+
+export interface ClosureStatement {
+  closed_at: number;
+  issued_at: number;
+  /** Successor's invite code; null when it carries an API secret */
+  successor: string | null;
+  successor_id: string | null;
+  successor_name: string | null;
+  donations: ClosureDonation[];
+  message: string | null;
+  /** Peer IDs of the guardians whose signature over the statement is valid */
+  signers: number[];
+  /** Signatures the federation needed to act; fewer leave it unconfirmed */
+  threshold: number;
+  total: number;
+}
+
+export interface ClosureDonation {
+  recipient: string;
+  recipient_url: string | null;
+  amount_sat: number;
+  txid: string;
+  receipt_url: string | null;
 }
 
 

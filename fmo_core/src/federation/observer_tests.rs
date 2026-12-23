@@ -47,6 +47,7 @@ async fn endpoint_test_observer(
         guardian_endpoint_revision: Default::default(),
         modules: crate::module::ModuleRegistry::new(Vec::new())?,
         projector_wakeups: Default::default(),
+        closure_events_ignored: Default::default(),
         nostr_pool: Default::default(),
         spawned_federations: Default::default(),
     })
@@ -911,6 +912,16 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
                  federation_id BYTEA NOT NULL,
                  star_vote INTEGER,
                  event JSONB NOT NULL
+             );
+             CREATE TEMP TABLE nostr_closure_signatures(
+                 federation_id BYTEA NOT NULL,
+                 content_hash BYTEA NOT NULL,
+                 peer_id INTEGER NOT NULL,
+                 content TEXT NOT NULL,
+                 issued_at BIGINT NOT NULL,
+                 signature BYTEA NOT NULL,
+                 event_id BYTEA NOT NULL,
+                 fetch_time TIMESTAMP NOT NULL
              );",
         )
         .await?;
@@ -990,6 +1001,22 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
             &[&alpha_key, &bravo_key],
         )
         .await?;
+    connection
+        .execute(
+            "INSERT INTO nostr_closure_signatures VALUES
+                 ($1, '\\x01', 0, $2, 200, '\\x02', '\\x03', now() AT TIME ZONE 'UTC')",
+            &[
+                &alpha_key,
+                &serde_json::json!({
+                    "version": 1,
+                    "closed_at": 100,
+                    "issued_at": 200,
+                    "successor": bravo_invite,
+                })
+                .to_string(),
+            ],
+        )
+        .await?;
     // Temporary tables need explicit statistics for the recursive health query.
     connection
         .batch_execute("ANALYZE federations, guardian_health")
@@ -1025,6 +1052,13 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
     assert_eq!(summary.successor_id, Some(bravo_id));
     assert_eq!(summary.successor_name.as_deref(), Some("Bravo"));
     assert_eq!(summary.module_kinds, Some(BTreeMap::new()));
+    let closure = summary.closure.expect("the guardian signed a statement");
+    assert_eq!((closure.closed_at, closure.issued_at), (100, 200));
+    assert_eq!(closure.signers, [PeerId::from(0)]);
+    assert_eq!((closure.threshold, closure.total), (1, 1));
+    assert_eq!(closure.successor.as_deref(), Some(bravo_invite.as_str()));
+    assert_eq!(closure.successor_id, Some(bravo_id));
+    assert_eq!(closure.successor_name.as_deref(), Some("Bravo"));
 
     let only = Some(alpha_id);
     assert_eq!(observer.federations(only).await?.len(), 1);
@@ -1053,6 +1087,7 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
     assert_eq!(bravo_listed.nostr_votes.count, 1);
     assert_eq!(bravo_listed.presumed_shut_down_since, None);
     assert!(listed.iter().all(|summary| summary.module_kinds.is_none()));
+    assert!(listed.iter().all(|summary| summary.closure.is_none()));
 
     let connection = observer.connection().await?;
     connection

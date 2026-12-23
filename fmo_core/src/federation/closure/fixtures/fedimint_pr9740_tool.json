@@ -1,0 +1,85 @@
+{
+  "client_config": {
+    "api_endpoints": {
+      "0": {
+        "name": "peer-0",
+        "url": "ws://127.0.0.1:10001/"
+      },
+      "1": {
+        "name": "peer-1",
+        "url": "ws://127.0.0.1:10004/"
+      },
+      "2": {
+        "name": "peer-2",
+        "url": "ws://127.0.0.1:10007/"
+      },
+      "3": {
+        "name": "peer-3",
+        "url": "ws://127.0.0.1:10010/"
+      }
+    },
+    "broadcast_public_keys": {
+      "0": "03ba6f858fcef26a435e9188cc474df20cc61ed5943c88029ef4eca41489d616d3",
+      "1": "03ce8a77e3172a8cf0d72c52241eea99394d0e804516b18952d2c01dc7be5cf6b5",
+      "2": "0210278eecbc3f7554a8bccefb0d76b00b042581873ee642c68fef36cfd4b918a5",
+      "3": "036432fe1b5ecd8869a6d687c72de3c4173d9832380f871b48b9268087d7c7b032"
+    },
+    "consensus_version": {
+      "major": 2,
+      "minor": 1
+    },
+    "meta": {},
+    "modules": {}
+  },
+  "event": {
+    "content": "{\n  \"version\": 1,\n  \"closed_at\": 1767225600,\n  \"issued_at\": 1767312000,\n  \"donations\": [\n    {\n      \"recipient\": \"Example Foundation\",\n      \"recipient_url\": \"https://example.org\",\n      \"amount_sat\": 1250000,\n      \"txid\": \"4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b\",\n      \"receipt_url\": \"https://example.org/receipt\"\n    }\n  ],\n  \"message\": \"Thank you for using this federation.\",\n  \"a_future_field\": true\n}",
+    "created_at": 1767312000,
+    "kind": 38174,
+    "tags": [
+      [
+        "d",
+        "0fdc256ffc8bdfad81ee6b9602ee027ebeceb5b70c25f877b7b1134bd1d06bde"
+      ],
+      [
+        "guardian",
+        "0",
+        "cca22c017797bc7d1f5eae5e9a6799e389818a21726662acdbef94067cad98c45d3d460930e23a8d5f1da3aa6cfb334ad32e99caa107002f7496a96ebd061bc6"
+      ],
+      [
+        "guardian",
+        "2",
+        "e2a831b4e2f52b289db01cfa9799094b5ac27036a3d626300686b779004bc684738cd2868eca3cb1ad066b3067ed3174b8d020b284d4d3bab2f2db73d3f6e4e8"
+      ],
+      [
+        "guardian",
+        "3",
+        "af03234ef9eafaf38f529e3a8b5559baa929d419702c31a460db3402421873f1fdbf379768ea121fa6b0e1c3888a833e6957b9a64404caa04064fea420df9f42"
+      ],
+      [
+        "alt",
+        "Fedimint federation closure statement"
+      ]
+    ]
+  },
+  "federation_id": "0fdc256ffc8bdfad81ee6b9602ee027ebeceb5b70c25f877b7b1134bd1d06bde",
+  "single_signer_event": {
+    "content": "{\n  \"version\": 1,\n  \"closed_at\": 1767225600,\n  \"issued_at\": 1767312000,\n  \"donations\": [\n    {\n      \"recipient\": \"Example Foundation\",\n      \"recipient_url\": \"https://example.org\",\n      \"amount_sat\": 1250000,\n      \"txid\": \"4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b\",\n      \"receipt_url\": \"https://example.org/receipt\"\n    }\n  ],\n  \"message\": \"Thank you for using this federation.\",\n  \"a_future_field\": true\n}",
+    "created_at": 1767312000,
+    "kind": 38174,
+    "tags": [
+      [
+        "d",
+        "0fdc256ffc8bdfad81ee6b9602ee027ebeceb5b70c25f877b7b1134bd1d06bde"
+      ],
+      [
+        "guardian",
+        "1",
+        "8865cd1dd133955d900a0195c5a17d667f0e0bd45c31bc8a3573992683ec39384e933ca83c990999c3a68eac480c07b1d5085e98713a8bf17c7b7eba503ea59e"
+      ],
+      [
+        "alt",
+        "Fedimint federation closure statement"
+      ]
+    ]
+  }
+}

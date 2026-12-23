@@ -13,7 +13,7 @@ interface MigrationNoticeProps {
   successor: { id: string; name: string } | null;
 }
 
-function CopyInviteButton({ invite, className }: { invite: string; className: string }) {
+export function CopyInviteButton({ invite, className }: { invite: string; className: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {

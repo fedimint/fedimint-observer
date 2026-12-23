@@ -33,7 +33,7 @@ just run
 
 1. Take a database backup and verify a restore in an isolated database.
 2. Stop the existing collector and start the updated one. It applies the core
-   schema (currently v15) and the module migrations. Populated databases upgrade
+   schema (currently v16) and the module migrations. Populated databases upgrade
    from core v11 or newer; older ones need the previous release's migrations
    first. Each collector that takes the worker lease claims a new guardian-route
    write epoch, and PostgreSQL rejects route writes from the previous collector
@@ -50,6 +50,8 @@ just run
    requests, in batches of 64 federations. This reads federation configs and
    their latest saved seat observations. The aggregate activity API reports the
    number of selected federations still preparing rollups as `pending_federations`.
+   Core v16 adds the table for closure statement signatures; it is empty after
+   the upgrade and fills from the Nostr relays (see "Closure statements").
    Core v15 also adds a daily custody table. The collector samples the same active
    federation balances as `/federations/totals` every hour and keeps the last
    successful observation of each UTC day, not a closing balance. Each snapshot
@@ -316,6 +318,39 @@ The daily `manifold-issuers` workflow (`scripts/check-manifold-issuers.sh`)
 opens an issue when Fedi's pinned roster or authorities differ from these
 copies. The relays are outbound connections: allow them in the egress rules
 above.
+
+## Closure statements
+
+The Nostr sync reads closure statements (kind `38174`, the format proposed in
+fedimint/fedimint#9740) for observed federations from the relays in
+`nostr_relays`. It asks for them in the requests that already fetch votes, so
+there is no new connection. Anyone can publish such an event, so the observer
+keeps only what a guardian signed:
+
+- A guardian signature counts only if it verifies against that guardian's
+  broadcast key in the stored federation config. A federation whose config has
+  no broadcast keys (before Fedimint 0.4) shows no statement.
+- Events without a valid Nostr signature are refused, and so are statements
+  over 16 KiB, of a version other than 1, or dated after the year 9999.
+- Each event's signature for a guardian is checked once, however often the
+  event names that guardian. An event that adds no signature is remembered
+  (up to 65,536 events, until the collector restarts) and not checked again,
+  and at most 512 new events per federation are checked per sync; the rest
+  wait for the next one.
+- `nostr_closure_signatures` holds one row per guardian signature and
+  statement, so republishing a statement in more events adds nothing. Each
+  guardian's signature is kept on at most 16 statements per federation: the
+  statement shown on the federation page, then the newest by `issued_at`. A
+  guardian that floods statements therefore crowds out only its own older
+  ones, never the shown statement.
+
+The federation page shows the newest statement signed by the federation's
+threshold of guardians (3 of 4), or else the newest signed by any guardian,
+marked unconfirmed. An unconfirmed statement shows only its signers and
+closing date: its successor, donations and message are passed on only once the
+threshold signed, so one compromised guardian cannot point members to another
+federation. A successor invite code that carries an API secret and links that
+are not `https` are not passed on to the API.
 
 ## Monitoring
 
