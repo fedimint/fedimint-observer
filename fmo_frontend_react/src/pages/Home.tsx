@@ -164,6 +164,7 @@ export function Home() {
         id="offline-federations"
         title="Offline Public Federations"
         description="Federations where fewer guardians answered the observer in the last 5 minutes than consensus needs"
+        help={<TopicHelp topic={HOME_HELP.list} />}
         emptyText={search ? 'No offline public federations match your search' : 'No offline public federations'}
         federations={offline.federations}
         total={offline.total}

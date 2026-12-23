@@ -128,18 +128,33 @@ test('the wallet steps need a shown balance and listed operations', async () => 
   assert.deepEqual(shown({ transactions: [operation], balance: null }), names.slice(1));
 });
 
-test('the markup of the shut-down list has the session dates help outside the row links and under no hidden class', async () => {
+function assertHelpInReach(html, label, from = 0) {
+  const help = html.indexOf(`aria-label="Help: ${label}"`, from);
+  assert.ok(help > 0, `${label}: rendered`);
+  const open = [];
+  for (const [tag, name] of html.slice(0, help).matchAll(/<\/?([a-z0-9]+)[^>]*>/g)) {
+    if (tag.startsWith('</')) open.pop();
+    else if (!['br', 'path', 'img', 'input'].includes(name)) open.push(tag);
+  }
+  for (const tag of open) assert.doesNotMatch(tag, /class="(?:[^"]* )?hidden[ "]/, `${label}: ${tag}`);
+  for (const tag of open) assert.doesNotMatch(tag, /^<(?:a|button)[ >]/, `${label}: ${tag}`);
+  return help;
+}
+
+test('the markup of the shut-down list has its column help outside the row links and under no hidden class', async () => {
   const { FederationList } = await load('features/federations/components/FederationList.tsx');
   const federation = { id: 'one', name: 'One', deposits: 0, health: 'offline', last_7d_activity: EMPTY_DAYS };
   const html = render(h(FederationList, {
     federations: [federation], loading: null, failed: false, emptyText: '', scale: {}, secondaryColumn: 'operational',
   }));
-  const help = html.indexOf('aria-label="Help: Observed session dates"');
-  assert.ok(help > 0 && help < html.indexOf('<a '));
-  const open = [];
-  for (const [tag, name] of html.slice(0, help).matchAll(/<\/?([a-z0-9]+)[^>]*>/g)) {
-    if (tag.startsWith('</')) open.pop();
-    else if (!['br', 'path', 'img'].includes(name)) open.push(tag);
-  }
-  for (const tag of open) assert.doesNotMatch(tag, /class="(?:[^"]* )?hidden[ "]/, tag);
+  for (const label of ['Name', 'Observed session dates']) assert.ok(assertHelpInReach(html, label) < html.indexOf('<a '));
+});
+
+test('the markup of the home page has help for reading the active and the offline list, outside the offline toggle', async () => {
+  const { Home } = await load('pages/Home.tsx');
+  const { FederationSearchProvider } = await load('features/federations/components/FederationSearchProvider.tsx');
+  const html = render(h(FederationSearchProvider, null, h(Home)));
+  assert.ok(assertHelpInReach(html, 'Reading the list') < html.indexOf('Offline Public Federations'));
+  const offline = assertHelpInReach(html, 'Reading the list', html.indexOf('Offline Public Federations'));
+  assert.ok(offline < html.indexOf('id="offline-federations"'));
 });
