@@ -2,6 +2,7 @@ import type { GatewayV2AvailabilityBucket, GatewayWindow } from '../../../types/
 import { card, muted } from '../../../components/ui/styles';
 import { GatewayAvailabilityChart } from './GatewayAvailabilityChart';
 import { TopicHelp } from '../../help/components/TopicHelp';
+import { figureFocus } from '../../../utils/figureFocus';
 import { GATEWAY_V2_HELP } from '../../help/lib/gatewayTopics';
 
 /** Probes of every gateway of the module instance, bucketed on the server */
@@ -17,7 +18,7 @@ export function GatewayV2AvailabilityTrend({ trend, timeWindow }: { trend: Gatew
         <span className={`text-xs ${muted}`}>Gaps mean no observation · UTC</span>
       </div>
       {hasSamples ? (
-        <div data-tour-figure><GatewayAvailabilityChart buckets={trend} /></div>
+        <div data-tour-figure={figureFocus(trend.map((bucket) => (bucket.samples ? bucket.online_samples / bucket.samples : null)), 1, { top: 12, height: 160, of: 208 })}><GatewayAvailabilityChart buckets={trend} /></div>
       ) : (
         <div className={`flex h-52 flex-col items-center justify-center gap-2 text-center text-sm ${muted}`}>
           <span>No probe history yet</span>

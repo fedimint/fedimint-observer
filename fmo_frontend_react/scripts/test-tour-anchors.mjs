@@ -105,8 +105,9 @@ test('the reliability steps need polls, and the latency step a timed answer from
       rows: ids.map((id) => ({ id, configName: null })), resilience: { total: 2, threshold: 2 },
     }));
     assert.equal(html.includes('No timed answers'), Boolean(data) && data.guardians.find((guardian) => guardian.guardian_id === ids[0]).buckets.every((slot) => slot.avg_latency_ms === null));
-    if (data) assert.equal(html.split('data-tour-figure').length - 1, names.length);
-    return names.filter((name) => anchors(html, name) === 1);
+    const present = names.filter((name) => anchors(html, name) === 1);
+    if (present.length) assert.equal(html.split('data-tour-figure').length - 1, present.length);
+    return present;
   };
   const guardians = [{ guardian_id: 0, buckets: [bucket(0)] }, { guardian_id: 1, buckets: [bucket(60)] }];
   assert.deepEqual(shown(null, [0, 1]), []);

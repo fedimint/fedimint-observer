@@ -11,8 +11,9 @@ import {
   type Resilience,
 } from '../../guardians/lib/guardianModel';
 import { formatMs } from '../../guardians/lib/format';
-import { axisStyle, chartTheme, tooltipStyle } from '../lib/chartTheme';
+import { axisStyle, chartTheme, lineDots, linePoints, tooltipStyle } from '../lib/chartTheme';
 import { Chart } from '../../../components/ui/Chart';
+import { figureFocus } from '../../../utils/figureFocus';
 
 const timeLabel = (history: GuardianHealthHistory, time: number) =>
   history.window === '30d' ? formatUtcDate(time, { month: 'short', day: 'numeric' }) : formatUtcDayHour(time);
@@ -52,12 +53,11 @@ export function ReachabilityChart({ history, rows, res }: { history: GuardianHea
       {
         type: 'line',
         name: 'Guardians answering',
-        data: series.map((point) => (point.answering === null ? null : Number(point.answering.toFixed(3)))),
+        data: linePoints(series.map((point) => (point.answering === null ? null : Number(point.answering.toFixed(3))))),
         step: 'middle',
-        showSymbol: false,
         connectNulls: false,
         lineStyle: { width: 2, color: theme.series },
-        itemStyle: { color: theme.series },
+        ...lineDots(theme.series),
         markLine: {
           silent: true,
           symbol: 'none',
@@ -74,12 +74,14 @@ export function ReachabilityChart({ history, rows, res }: { history: GuardianHea
   }
   return (
     <>
-      <Chart
-        option={option}
-        height={220}
-        features={['markLine']}
-        label={`Guardians answering the observer over the ${history.window} window, against the consensus threshold of ${res.threshold}. ${belowThreshold} of ${polled.length} periods fell below it.`}
-      />
+      <div data-tour-figure={figureFocus(series.map((point) => point.answering), res.total, { top: 16, height: 176, of: 220 })}>
+        <Chart
+          option={option}
+          height={220}
+          features={['markLine']}
+          label={`Guardians answering the observer over the ${history.window} window, against the consensus threshold of ${res.threshold}. ${belowThreshold} of ${polled.length} periods fell below it.`}
+        />
+      </div>
       <p className="mt-1 text-xs text-ink-3">
         {belowThreshold === 0
           ? `The average stayed at or above the threshold of ${res.threshold} throughout the window.`
@@ -120,20 +122,21 @@ export function LatencyTrendChart({ history, row }: { history: GuardianHealthHis
       {
         type: 'line',
         name: `Guardian ${row.id}`,
-        data: slots.map((slot) => (slot.latencyMs === null ? null : Math.round(slot.latencyMs))),
+        data: linePoints(slots.map((slot) => (slot.latencyMs === null ? null : Math.round(slot.latencyMs)))),
         connectNulls: false,
-        showSymbol: false,
         lineStyle: { width: 2, color: theme.series },
-        itemStyle: { color: theme.series },
+        ...lineDots(theme.series),
       },
     ],
   };
   const values = timed.map((slot) => slot.latencyMs!);
   return (
-    <Chart
-      option={option}
-      height={200}
-      label={`Mean API latency of guardian ${row.id} over the ${history.window} window, from ${formatMs(Math.min(...values))} to ${formatMs(Math.max(...values))}.`}
-    />
+    <div data-tour-figure={figureFocus(values, Math.max(...values), { top: 12, height: 160, of: 200 })}>
+      <Chart
+        option={option}
+        height={200}
+        label={`Mean API latency of guardian ${row.id} over the ${history.window} window, from ${formatMs(Math.min(...values))} to ${formatMs(Math.max(...values))}.`}
+      />
+    </div>
   );
 }

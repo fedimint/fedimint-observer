@@ -72,7 +72,7 @@ export function ReliabilityPanels({ history, window, rows, resilience: res }: Re
             help={<TopicHelp topic={FEDERATION_HELP.reachability} />}
             description="Guardians answering the observer's polls, averaged per period, against the consensus threshold"
           />
-          <div data-tour-figure>{historyBody(() => <ReachabilityChart history={history.data!} rows={rows} res={res} />)}</div>
+          {historyBody(() => <ReachabilityChart history={history.data!} rows={rows} res={res} />)}
         </Card>
         <Card className="min-w-0 xl:col-span-2" aria-labelledby="offline-title" tour={polled ? 'reliability-offline' : undefined}>
           <CardHeader
@@ -107,7 +107,7 @@ export function ReliabilityPanels({ history, window, rows, resilience: res }: Re
               </label>
             )}
           />
-          <div data-tour-figure>{historyBody(() => (trendRow ? <LatencyTrendChart history={history.data!} row={trendRow} /> : null))}</div>
+          {historyBody(() => (trendRow ? <LatencyTrendChart history={history.data!} row={trendRow} /> : null))}
         </Card>
       </div>
 

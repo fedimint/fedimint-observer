@@ -1,6 +1,7 @@
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { Panel } from '../../../components/ui/Panel';
+import { figureFocus } from '../../../utils/figureFocus';
 import type { FederationActivity } from '../hooks/useFederationActivity';
 import { ActivityControls } from './ActivityControls';
 import { TransactionChart } from './TransactionChart';
@@ -27,6 +28,8 @@ function ActivityChart({ activity }: { activity: FederationActivity }) {
   if (histogram.length === 0) {
     return <div className={chartSpace}>No activity data available</div>;
   }
+  const visible = histogram.slice(Math.floor(histogram.length * zoom.start / 100), Math.ceil(histogram.length * zoom.end / 100));
+  const shown = visible.map((day) => (chartMetric === 'volume' ? day.volume : useLogScale ? Math.log10(Math.max(1, day.count)) : day.count));
   return (
     <div data-tour="activity-chart" className={`mt-4 -mx-4 sm:mx-0 transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
       <h4 className="text-center text-sm sm:text-base font-normal text-ink-3 mb-4 px-4 sm:px-0">
@@ -36,7 +39,7 @@ function ActivityChart({ activity }: { activity: FederationActivity }) {
         </span>
         <span className="block text-xs text-ink-3">Days in UTC</span>
       </h4>
-      <div data-tour-figure="0.68" className="w-full px-4 sm:px-0">
+      <div data-tour-figure={figureFocus(shown, Math.max(...shown), { top: 40, height: 248, of: 400 })} className="w-full px-4 sm:px-0">
           <TransactionChart
             data={histogram}
             chartMetric={chartMetric}

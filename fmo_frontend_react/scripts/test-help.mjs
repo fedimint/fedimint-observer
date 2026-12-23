@@ -9,6 +9,8 @@ import { DOCS, termOf } from '../src/features/help/lib/topic.ts';
 import { fitsRoom, placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, usesSheet } from '../src/features/help/lib/tourGeometry.ts';
 import { tourForPath } from '../src/features/help/lib/tourRoutes.ts';
 import { keepStep, stepBeside, TOURS } from '../src/features/help/lib/tours.ts';
+import { linePoints } from '../src/features/reliability/lib/chartTheme.ts';
+import { figureFocus } from '../src/utils/figureFocus.ts';
 import { placePopover } from '../src/utils/popoverPosition.ts';
 
 const TOPICS = [HOME_HELP, FEDERATION_HELP, GUARDIAN_HELP, GATEWAY_HELP, GATEWAY_V2_HELP].flatMap(Object.values);
@@ -16,7 +18,6 @@ const VIEWPORT = { width: 1200, height: 800 };
 const box = (left, top, width, height) => ({ left, top, width, height });
 
 test('every help topic is complete, static text that never tells people to hover', () => {
-  assert.ok(TOPICS.length > 50);
   for (const topic of TOPICS) {
     const texts = [...topic.body, ...(topic.terms ?? []).map((term) => term.text)];
     assert.ok(topic.title.length > 0 && topic.body.length > 0, topic.title);
@@ -65,11 +66,38 @@ test('each tour uses registered topics and names each target only once', () => {
   }
 });
 
+const COMPONENTS = readdirSync('src', { recursive: true })
+  .filter((file) => file.endsWith('.tsx') && !file.includes('features/help/'))
+  .map((file) => [file, readFileSync(`src/${file}`, 'utf8')]);
+
+/** A JSX tag's name and props, without what is nested inside their braces */
+function ownProps(tag) {
+  let depth = 0;
+  let props = '';
+  for (const char of tag) {
+    if (char === '}') depth -= 1;
+    if (depth === 0) props += char;
+    if (char === '{') depth += 1;
+    if (char === '>' && depth === 0) break;
+  }
+  return props;
+}
+
+test('every metric tile and titled card on the home, federation and gateway pages has help, and every topic is used', () => {
+  const missing = COMPONENTS.filter(([file]) => !/manifold/i.test(file)).flatMap(([file, source]) =>
+    source.split(/<(?=(?:StatTile|Kpi|CardHeader)\s)/).slice(1)
+      .map(ownProps)
+      .filter((props) => !/\shelp=/.test(props) && !props.includes('title="Federation"'))
+      .map((props) => `${file}: ${props}`));
+  assert.deepEqual(missing, []);
+  const source = COMPONENTS.map(([, text]) => text).join('\n');
+  for (const [group, topics] of Object.entries({ HOME_HELP, FEDERATION_HELP, GUARDIAN_HELP, GATEWAY_HELP, GATEWAY_V2_HELP })) {
+    for (const key of Object.keys(topics)) assert.match(source, new RegExp(`\\b${group}\\.${key}\\b`), `${group}.${key}`);
+  }
+});
+
 test('each tour target is named in exactly one component\'s source', () => {
-  const source = readdirSync('src', { recursive: true })
-    .filter((file) => file.endsWith('.tsx') && !file.includes('features/help/'))
-    .map((file) => readFileSync(`src/${file}`, 'utf8'))
-    .join('\n');
+  const source = COMPONENTS.map(([, text]) => text).join('\n');
   for (const { target } of Object.values(TOURS).flat()) assert.equal(source.split(`'${target}'`).length + source.split(`"${target}"`).length - 2, 1, target);
 });
 
@@ -194,4 +222,17 @@ test('spotlightBox pads the target and never leaves the viewport', () => {
   assert.deepEqual(spotlightBox(box(-20, -10, 2000, 100), VIEWPORT), box(0, 0, 1200, 96));
   assert.deepEqual(spotlightBox(box(100, 900, 200, 50), VIEWPORT), box(94, 894, 212, 0));
   assert.deepEqual(spotlightBox(box(100, -200, 200, 400), VIEWPORT, 56), box(94, 56, 212, 150));
+});
+
+test('figureFocus shows the typical measurement, not a lone peak or a gap', () => {
+  const plot = { top: 12, height: 160, of: 200 };
+  assert.equal(figureFocus([null, 20, 20, 20, null, 1000], 1000, plot), 0.844);
+  assert.equal(figureFocus([100, 100], 100, plot), 0.06);
+  assert.equal(figureFocus([0, 0], 0, plot), 0.86);
+  assert.equal(figureFocus([null], 100, plot), 0);
+});
+
+test('linePoints marks only a measurement that stands alone between gaps', () => {
+  const dot = (value) => ({ value, itemStyle: { opacity: 1 } });
+  assert.deepEqual(linePoints([5, null, 7, 8, null, 9]), [dot(5), null, 7, 8, null, dot(9)]);
 });

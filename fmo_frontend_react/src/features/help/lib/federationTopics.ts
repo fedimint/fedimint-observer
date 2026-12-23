@@ -116,8 +116,8 @@ const reachability: HelpTopic = {
 const offlinePeriods: HelpTopic = {
   title: 'Offline periods',
   body: [
-    'Stretches in which a guardian answered none of the observer\'s polls: at least 2 hours in the 24-hour and 7-day ranges, and a day in the 30-day range.',
-    'An ongoing period has no end yet.',
+    'Runs of back-to-back time slots in which the observer polled a guardian and got no answer at all: two or more hourly slots in the 24-hour and 7-day ranges, one or more daily slots in the 30-day range.',
+    'The latest slot can still be in progress, so a run can cover less time than its slots suggest. A slot without polls ends a run, and an ongoing run has no end yet.',
   ],
 };
 

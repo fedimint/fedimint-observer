@@ -4,6 +4,7 @@ import type { EChartsOption } from 'echarts';
 import type { GatewayUptimeTrendPoint, GatewayWindow } from '../../../types/api';
 import { useTheme } from '../../../hooks/useTheme';
 import { chartTheme } from '../../reliability/lib/chartTheme';
+import { figureFocus } from '../../../utils/figureFocus';
 import { formatUtcDate } from '../../../utils/time';
 import { ErrorBoundary, ReloadMessage } from '../../../components/ui/ErrorBoundary';
 import { TopicHelp } from '../../help/components/TopicHelp';
@@ -57,7 +58,7 @@ export function UptimeTrendSection({ timeWindow, points, placeholder }: UptimeTr
       </div>
       {points.length > 0 ? (
         <ErrorBoundary fallback={<div className="flex h-52 items-center justify-center"><ReloadMessage message="The availability chart could not be loaded." /></div>}>
-          <div data-tour-figure><Chart option={option} height={210} /></div>
+          <div data-tour-figure={figureFocus(points.map((point) => point.uptime_pct), 100, { top: 18, height: 162, of: 210 })}><Chart option={option} height={210} /></div>
         </ErrorBoundary>
       ) : (
         <div className="flex h-52 items-center justify-center text-sm text-ink-3">{placeholder}</div>

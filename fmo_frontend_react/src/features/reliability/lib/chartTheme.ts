@@ -32,6 +32,19 @@ export function chartTheme(isDark: boolean): ChartTheme {
       };
 }
 
+/** Line points that show a dot only where a measurement stands alone between gaps, since no line reaches it */
+export function linePoints(values: readonly (number | null)[]) {
+  return values.map((value, index) => {
+    const alone = value !== null && (values[index - 1] ?? null) === null && (values[index + 1] ?? null) === null;
+    return alone ? { value, itemStyle: { opacity: 1 } } : value;
+  });
+}
+
+/** The series settings `linePoints` relies on */
+export function lineDots(color: string) {
+  return { symbol: 'circle', symbolSize: 6, showAllSymbol: true, itemStyle: { color, opacity: 0 }, emphasis: { itemStyle: { opacity: 1 } } };
+}
+
 /** Tooltip box shared by every chart */
 export function tooltipStyle(theme: ChartTheme) {
   return {

@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { TOGGLE_OFF, TOGGLE_ON } from '../../../components/ui/controls';
 import type { WalletV2OnChainTransaction } from '../../../types/api';
+import { figureFocus } from '../../../utils/figureFocus';
 import { asBitcoin } from '../../../utils/format';
 import { formatUtcDateTime } from '../../../utils/time';
 import { historyAlert, historyContent, type HistoryError } from '../../../utils/walletHistory';
@@ -37,6 +38,7 @@ export function WalletV2Assets({ balance, transactions, loaded, error, network, 
   const [newestFirst, setNewestFirst] = useState(true);
   const ordered = useMemo(() => [...transactions].sort((a, b) => b.index - a.index), [transactions]);
   const latest = ordered[0];
+  const balances = ordered.map((tx) => tx.output_msat);
   const visible = ordered.filter((tx) => filter === 'all' || (filter === 'deposits' ? tx.output_msat >= tx.input_msat : tx.output_msat < tx.input_msat));
   if (!newestFirst) visible.reverse();
   const content = historyContent(loaded, error, ordered.length);
@@ -78,7 +80,7 @@ export function WalletV2Assets({ balance, transactions, loaded, error, network, 
         <div className="flex items-center gap-1.5"><h4 id="wallet-chart-title" className="text-base font-semibold text-ink">Balance history</h4><TopicHelp topic={FEDERATION_HELP.balanceHistory} /></div>
         <p className={`mt-1 text-xs ${muted}`}>Balance after each operation on this page.</p>
         {content === 'loading' ? <p className={`py-12 text-center text-sm ${muted}`}>Loading wallet history…</p> : content === 'unavailable' ? <p className={`py-12 text-center text-sm ${muted}`}>History is unavailable.</p> : content === 'empty' ? <p className={`py-12 text-center text-sm ${muted}`}>No on-chain operations recorded yet.</p> : <>
-          <div data-tour-figure><WalletV2ChainChart transactions={ordered} /></div>
+          <div data-tour-figure={figureFocus(balances, Math.max(...balances), { top: 38, height: 214, of: 320 })}><WalletV2ChainChart transactions={ordered} /></div>
           <div className={`flex flex-wrap gap-x-5 gap-y-2 text-xs ${muted}`}><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-ok" />Deposit merged</span><span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-serious" />Withdrawal peeled</span></div>
         </>}
       </section>

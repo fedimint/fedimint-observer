@@ -63,7 +63,7 @@ const name: HelpTopic = {
     { term: 'Warning icon', text: 'Some guardians, or too many for consensus, are not answering the observer.' },
     { term: 'Migrating', text: 'The federation announced a successor and a date after which it shuts down.' },
     { term: 'Shuts down', text: 'The federation announced an expiry date.' },
-    { term: 'Presumed shut down', text: 'The federation is offline and no guardian has answered for at least 30 days, while the observer polled it in at least 90% of those hours. Silence alone is not enough: the observer may have been down. It is then listed as shut down.' },
+    { term: 'Presumed shut down', text: 'The federation is offline and no guardian has answered for at least 30 days, and the observer polled it in at least 90% of the full hours of the last 30 days, however long the silence. Silence alone is not enough: the observer may have been down. It is then listed as shut down.' },
   ],
 };
 

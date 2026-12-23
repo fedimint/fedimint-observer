@@ -85,8 +85,10 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
     document.addEventListener('focusin', closeFromOutside, { signal });
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      event.stopPropagation();
-      if (inside(document.activeElement)) button.current?.focus();
+      if (inside(document.activeElement)) {
+        event.stopPropagation();
+        button.current?.focus();
+      }
       close();
     }, { signal, capture: true });
     return () => controller.abort();
