@@ -397,6 +397,16 @@ export function reachabilitySeries(history: GuardianHealthHistory, guardianIds: 
   });
 }
 
+/** Whether the window holds any poll of these guardians */
+export function hasPolls(history: GuardianHealthHistory, guardianIds: readonly number[]) {
+  return guardianIds.some((id) => guardianSlots(history, id).some((slot) => slot.polledS > 0));
+}
+
+/** Whether the window holds a timed answer from this guardian */
+export function hasTimings(history: GuardianHealthHistory, guardianId: number) {
+  return guardianSlots(history, guardianId).some((slot) => slot.latencyMs !== null);
+}
+
 export interface OfflinePeriod {
   guardianId: number;
   start: number;

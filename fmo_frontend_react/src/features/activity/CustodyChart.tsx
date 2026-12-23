@@ -5,7 +5,7 @@ import type { EChartsInstance } from 'echarts-for-react/lib/types';
 import { Chart } from '../../components/ui/Chart';
 import { Panel } from '../../components/ui/Panel';
 import { ErrorState, Skeleton } from '../../components/ui/States';
-import { InfoTip } from '../../components/ui/Tooltip';
+import { HelpTip } from '../../components/ui/HelpTip';
 import { useTheme } from '../../hooks/useTheme';
 import type { CustodySnapshot } from '../../types/api';
 import { errorMessage } from '../../utils/errors';
@@ -174,9 +174,9 @@ export function CustodyChart({ snapshots, loading, error, onRetry }: CustodyChar
             <h2 id={headingId} className="text-base font-semibold text-ink">BTC Custody over Time</h2>
             <p className="mt-1 text-xs text-ink-3">Reported subtotal across active public federations listed here · Last 90 days (UTC)</p>
           </div>
-          <InfoTip label="About custody history" align="end" icon="info">
+          <HelpTip label="About custody history">
             Each point is the reported subtotal across active public federations listed here. A measured point is the last successful observation of that UTC day, not a closing balance, over federations active then: quorum guardians had answered health checks within the previous 5 minutes (recent guardian health, not instantaneous reachability) and their latest known expiry had not passed. Days this Observer did not measure are estimated from its own record of peg-ins and peg-outs: there a federation counts as active if it closed a session that day and its latest known expiry had not passed, not from guardian health. Wallet v2 balances on estimated days come from each wallet's on-chain history, and federations whose stored wallet amounts are unresolved or whose session ingestion has not reached the cutoff count as not reporting. Amber partial points cover only some active federations and sum only those with reportable balances. The 7-day change on the overview uses only measured days when all active public federations reported, and the active federations can differ between them.
-          </InfoTip>
+          </HelpTip>
         </div>
         <div className="mt-4">
           {snapshots ? (

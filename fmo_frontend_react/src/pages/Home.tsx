@@ -13,6 +13,8 @@ import { useFederationSort } from '../features/federations/hooks/useFederationSo
 import { useFederationSearch } from '../features/federations/hooks/useFederationSearch';
 import { useTotals } from '../features/federations/hooks/useTotals';
 import { PUBLIC_FEDERATION_SCOPE } from '../features/federations/lib/federationList';
+import { TopicHelp } from '../features/help/components/TopicHelp';
+import { HOME_HELP } from '../features/help/lib/homeTopics';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { usePageSize } from '../hooks/usePageSize';
 import type { PageSize } from '../utils/pageSize';
@@ -131,7 +133,10 @@ export function Home() {
       <ListCard>
         <div className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between bg-surface">
           <div className="text-base font-medium text-left rtl:text-right text-ink">
-            <h1>Active Public Federations</h1>
+            <div className="flex items-center gap-1.5">
+              <h1>Active Public Federations</h1>
+              <TopicHelp topic={HOME_HELP.list} />
+            </div>
             <p className="mt-0.5 text-xs sm:text-sm font-normal text-ink-3">
               {PUBLIC_FEDERATION_SCOPE}
             </p>
@@ -159,6 +164,7 @@ export function Home() {
         id="offline-federations"
         title="Offline Public Federations"
         description="Federations where fewer guardians answered the observer in the last 5 minutes than consensus needs"
+        help={<TopicHelp topic={HOME_HELP.list} />}
         emptyText={search ? 'No offline public federations match your search' : 'No offline public federations'}
         federations={offline.federations}
         total={offline.total}

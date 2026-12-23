@@ -51,7 +51,8 @@ export function Drawer({ title, subtitle, onClose, children, width = 'sm:max-w-x
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = overflow;
-      opener?.focus?.();
+      const back = opener?.isConnected && opener !== document.body ? opener : document.getElementById('main');
+      back?.focus({ preventScroll: true });
     };
   }, []);
 

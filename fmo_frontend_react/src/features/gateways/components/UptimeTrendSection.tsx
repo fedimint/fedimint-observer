@@ -4,8 +4,11 @@ import type { EChartsOption } from 'echarts';
 import type { GatewayUptimeTrendPoint, GatewayWindow } from '../../../types/api';
 import { useTheme } from '../../../hooks/useTheme';
 import { chartTheme } from '../../reliability/lib/chartTheme';
+import { figureFocus } from '../../../utils/figureFocus';
 import { formatUtcDate } from '../../../utils/time';
 import { ErrorBoundary, ReloadMessage } from '../../../components/ui/ErrorBoundary';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GATEWAY_HELP } from '../../help/lib/gatewayTopics';
 
 
 
@@ -42,17 +45,20 @@ export function UptimeTrendSection({ timeWindow, points, placeholder }: UptimeTr
   }), [colors, labels, points]);
 
   return (
-    <section className="mb-4 rounded-xl border border-line bg-surface px-4 pt-4 shadow-xs sm:px-5" aria-labelledby="uptime-trend-heading">
+    <section data-tour={points.length ? 'gateways-trend' : undefined} className="mb-4 rounded-xl border border-line bg-surface px-4 pt-4 shadow-xs sm:px-5" aria-labelledby="uptime-trend-heading">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <h2 id="uptime-trend-heading" className="text-base font-semibold text-ink">Gateway availability trend ({timeWindow.toUpperCase()})</h2>
-          <p className="mt-0.5 text-xs text-ink-3">Each point combines every gateway poll snapshot recorded on that day. Days are in UTC.</p>
+          <div className="flex items-center gap-1.5">
+            <h2 id="uptime-trend-heading" className="text-base font-semibold text-ink">Gateway availability trend ({timeWindow.toUpperCase()})</h2>
+            <TopicHelp topic={GATEWAY_HELP.trend} />
+          </div>
+          <p className="mt-0.5 text-xs text-ink-3">Each point combines the gateway polls of one day, without those made more than 7 days after a gateway was last seen. Days are in UTC.</p>
         </div>
         {points.length > 0 && <span className="text-xs text-ink-3">{points.length} day{points.length === 1 ? '' : 's'} with data</span>}
       </div>
       {points.length > 0 ? (
         <ErrorBoundary fallback={<div className="flex h-52 items-center justify-center"><ReloadMessage message="The availability chart could not be loaded." /></div>}>
-          <Chart option={option} height={210} />
+          <div data-tour-figure={figureFocus(points.map((point) => point.uptime_pct), 100, { top: 18, height: 162, of: 210 })}><Chart option={option} height={210} /></div>
         </ErrorBoundary>
       ) : (
         <div className="flex h-52 items-center justify-center text-sm text-ink-3">{placeholder}</div>

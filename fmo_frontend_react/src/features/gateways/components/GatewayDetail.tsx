@@ -7,11 +7,14 @@ import { formatUtcDateTime } from '../../../utils/time';
 import { formatCompactDuration, formatRelative, statusClasses, type GatewayWithStatus, type UptimeStripStatus } from '../lib/gatewayRows';
 import { UptimeStrip } from './UptimeStrip';
 import { capitalize } from '../../../utils/format';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GATEWAY_HELP } from '../../help/lib/gatewayTopics';
+import type { HelpTopic } from '../../help/lib/topic';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, help, children }: { title: string; help: HelpTopic; children: ReactNode }) {
   return (
     <section className="rounded-xl border border-line bg-surface p-4">
-      <h3 className="mb-3 text-sm font-semibold text-ink">{title}</h3>
+      <h3 className="mb-3 flex items-center gap-1 text-sm font-semibold text-ink">{title}<TopicHelp topic={help} /></h3>
       {children}
     </section>
   );
@@ -51,7 +54,7 @@ export function GatewayDetail({ gateway, strip, now, dataWindow, windowMinutes, 
       }
       onClose={onClose}
     >
-      <Section title="Identity">
+      <Section title="Identity" help={GATEWAY_HELP.identity}>
         <dl className="divide-y divide-line">
           <Field label="Gateway id"><KeyChip value={gateway.gateway_id} label="gateway id" head={10} tail={8} /></Field>
           <Field label="Lightning node"><KeyChip value={gateway.node_pub_key} label="Lightning node public key" head={10} tail={8} /></Field>
@@ -62,7 +65,7 @@ export function GatewayDetail({ gateway, strip, now, dataWindow, windowMinutes, 
         </dl>
       </Section>
 
-      <Section title={`Availability (${dataWindow.toUpperCase()})`}>
+      <Section title={`Availability (${dataWindow.toUpperCase()})`} help={GATEWAY_HELP.availability}>
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
           <span className="text-sm font-semibold text-ink">
             {gateway.coveragePct > 0 ? `${gateway.estimatedUptimePct.toFixed(1)}% uptime` : 'No samples'}
@@ -81,7 +84,7 @@ export function GatewayDetail({ gateway, strip, now, dataWindow, windowMinutes, 
         </dl>
       </Section>
 
-      <Section title={`Activity (${metricsWindow})`}>
+      <Section title={`Activity (${metricsWindow})`} help={GATEWAY_HELP.activity}>
         {gateway.realActivityScore === null ? (
           <p className="text-xs text-ink-3">No activity recorded in {metricsWindow}.</p>
         ) : (
@@ -99,7 +102,7 @@ export function GatewayDetail({ gateway, strip, now, dataWindow, windowMinutes, 
       </Section>
 
       {gateway.raw && (
-        <Section title="Raw announcement">
+        <Section title="Raw announcement" help={GATEWAY_HELP.rawAnnouncement}>
           <p className="mb-2 text-xs text-ink-3">Exactly as the federation published it for {shortMiddle(gateway.gateway_id, 8, 8, '...')}.</p>
           <pre className="m-0 max-h-96 overflow-auto rounded-lg bg-ink-3 p-3 text-xs leading-5 text-line-strong scrollbar-thin">
             {JSON.stringify(gateway.raw, null, 2)}

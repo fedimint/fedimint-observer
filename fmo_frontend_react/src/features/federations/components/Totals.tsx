@@ -7,8 +7,10 @@ import { formatBitcoinAmount, formatNumber } from '../../../utils/format';
 import { formatUtcDate } from '../../../utils/time';
 import type { useTotals } from '../hooks/useTotals';
 import { activeAssetsStat, federationRingCounts, type FederationRingCounts } from '../lib/activeAssets';
-import { PUBLIC_FEDERATION_SCOPE } from '../lib/federationList';
 import { CUSTODY_HISTORY_ID } from '../../activity/view';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { HOME_HELP } from '../../help/lib/homeTopics';
+import type { HelpTopic } from '../../help/lib/topic';
 import { measuredCustody, monthlySummary, transactionSummary, WEEK_DAYS, weeklyChange, weeklySnapshots, type TransactionSample } from '../lib/summaryTrends';
 import { CustodyTrend } from './CustodyTrend';
 import { SummaryBars } from './SummaryBars';
@@ -112,6 +114,8 @@ function weekSampleDetail(id: string, sample: TransactionSample): SummaryDetail 
 interface TransactionTotalProps {
   className: string;
   label: string;
+  help: HelpTopic;
+  tour: string | undefined;
   activity: FederationActivity | null;
   loading: boolean;
   trend: number[];
@@ -124,7 +128,7 @@ interface TransactionTotalProps {
   disclosure: SummaryDisclosure;
 }
 
-function TransactionTotal({ className, label, activity, loading, trend, days, points, detail, caption, bars = false, pending, disclosure }: TransactionTotalProps) {
+function TransactionTotal({ className, label, help, tour, activity, loading, trend, days, points, detail, caption, bars = false, pending, disclosure }: TransactionTotalProps) {
   const last = points.length - 1;
   const columns = bars ? `repeat(${points.length}, 1fr)` : last > 0 ? `1fr repeat(${last - 1}, 2fr) 1fr` : '1fr';
   const targets = bars ? points : points.map((point, index) => ({
@@ -133,8 +137,11 @@ function TransactionTotal({ className, label, activity, loading, trend, days, po
   }));
   const dayFormat = bars ? shortMonth : shortDay;
   return (
-    <div className={`relative flex min-w-0 flex-col px-4 pt-3 pb-3 sm:px-6 lg:pt-4 ${className}`}>
-      <dt className="text-xs font-medium text-ink-2 sm:text-sm">{label}</dt>
+    <div data-tour={tour} className={`relative flex min-w-0 flex-col px-4 pt-3 pb-3 sm:px-6 lg:pt-4 ${className}`}>
+      <dt className="flex items-center gap-1 text-xs font-medium text-ink-2 sm:text-sm">
+        {label}
+        <TopicHelp topic={help} />
+      </dt>
       <dd className={`${valueClass} mt-1.5 text-2xl sm:text-3xl`}>
         {loading ? '…' : activity ? (
           <>{formatBitcoinAmount(activity.amount_transferred).slice(0, -4)} <span className="text-sm font-medium tracking-normal text-ink-2 sm:text-base">BTC</span></>
@@ -210,20 +217,8 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
   const observed = totals?.observed_federations;
   const federationCount = observed ?? totals?.federations;
   const federationLabel = totals && observed == null ? 'Reachable Public Federations' : 'Public Federations';
-  const publicScope: SummaryDetail = {
-    id: `${id}-public`,
-    label: 'Which federations are included',
-    content: PUBLIC_FEDERATION_SCOPE,
-  };
   const publicNote = breakdown ? null : changeDetail(`${id}-count`, 'Public federation count', publicChange, 'The line shows the count recorded each day.', 'count');
-  const custodyScope: SummaryDetail = {
-    id: `${id}-custody`,
-    label: 'About the custodied amount',
-    align: 'end',
-    content: estimatedCustody
-      ? <>{assets.title} Hollow points are estimated from peg-ins and peg-outs.</>
-      : assets.title,
-  };
+  const custodyHelp = [assets.note, estimatedCustody && 'Hollow points are estimated from peg-ins and peg-outs.'].filter(Boolean).join(' ');
   const custodyNote = changeDetail(`${id}-balance`, 'The observed subtotal', custodyChange, 'Compares the last successful observation on each of two days a week apart, when all active public federations reported. Estimated days are left out. The active federations can differ between the two days, so one going offline or returning moves this too.');
   const weeklyNote = changeDetail(`${id}-weekly`, 'Weekly volume', weeklyChange(weeklyVolumes), 'The line shows the rolling seven-day volume.');
   const months = monthlySummary(totals, today);
@@ -245,10 +240,10 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
 
   return (
     <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[auto_1.5fr_1fr_1fr]">
-      <div className="col-span-full flex flex-wrap items-center gap-x-2 rounded-t-2xl border-b border-line bg-surface-2/50 px-4 py-1.5 sm:px-6 xl:col-span-1 xl:flex-col xl:flex-nowrap xl:items-start xl:gap-0 xl:rounded-t-none xl:rounded-l-2xl xl:border-r xl:border-b-0 xl:pt-4 xl:pb-3">
+      <div data-tour={breakdown || federationCount != null ? 'home-federations' : undefined} className="col-span-full flex flex-wrap items-center gap-x-2 rounded-t-2xl border-b border-line bg-surface-2/50 px-4 py-1.5 sm:px-6 xl:col-span-1 xl:flex-col xl:flex-nowrap xl:items-start xl:gap-0 xl:rounded-t-none xl:rounded-l-2xl xl:border-r xl:border-b-0 xl:pt-4 xl:pb-3">
         <dt className="order-2 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm xl:order-none">
           {breakdown ? 'Public Federations' : federationLabel}
-          <SummaryInfo detail={publicScope} disclosure={disclosure} />
+          <TopicHelp topic={HOME_HELP.federations} />
         </dt>
         {breakdown ? (
           <>
@@ -268,11 +263,11 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
         )}
         {publicNote && <dd className="order-5 xl:order-none xl:mt-1.5"><SummaryInfo detail={publicNote} disclosure={disclosure} /></dd>}
       </div>
-      <SummaryNote label="Coverage details" details={[publicScope, publicNote]} disclosure={disclosure} />
-      <div className="relative col-span-2 flex min-w-0 flex-col px-5 pt-3 pb-3 sm:px-6 lg:pt-4 xl:col-span-1 xl:border-r xl:border-line">
+      <SummaryNote label="Coverage details" details={[publicNote]} disclosure={disclosure} />
+      <div data-tour={assets.kind === 'held' ? 'home-custody' : undefined} className="relative col-span-2 flex min-w-0 flex-col px-5 pt-3 pb-3 sm:px-6 lg:pt-4 xl:col-span-1 xl:border-r xl:border-line">
         <dt className="flex items-center gap-1.5 text-sm font-medium text-ink-2 sm:text-base">
           BTC Custodied
-          <SummaryInfo detail={custodyScope} disclosure={disclosure} />
+          <TopicHelp topic={HOME_HELP.custody}>{custodyHelp}</TopicHelp>
         </dt>
         <dd className={`${valueClass} mt-1 text-4xl wrap-break-word`}>
           {loadingTotals ? '…' : assets.kind === 'held' ? (
@@ -301,10 +296,12 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
           </dd>
         ) : !loadingTotals && <dd className="mt-3 text-xs text-ink-3">Waiting for recent custody snapshots.</dd>}
       </div>
-      <SummaryNote label="Custody details" details={[custodyScope, custodyNote]} disclosure={disclosure} />
+      <SummaryNote label="Custody details" details={[custodyNote]} disclosure={disclosure} />
       <TransactionTotal
         className="border-t border-line xl:border-t-0"
         label="Weekly Volume"
+        help={HOME_HELP.weeklyVolume}
+        tour={weekly ? 'home-weekly' : undefined}
         activity={weekly}
         loading={loadingTotals}
         trend={weeklyVolumes}
@@ -317,6 +314,8 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
       <TransactionTotal
         className="border-t border-l border-line xl:border-t-0"
         label="Lifetime Volume"
+        help={HOME_HELP.lifetimeVolume}
+        tour={totals ? 'home-lifetime' : undefined}
         activity={totals ? { num_transactions: totals.tx_count, amount_transferred: totals.tx_volume } : null}
         loading={loadingTotals}
         trend={monthVolumes}

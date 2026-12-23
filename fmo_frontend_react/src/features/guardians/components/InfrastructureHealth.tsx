@@ -14,6 +14,9 @@ import { attention } from '../lib/attention';
 import { OperationalWarnings } from './OperationalWarnings';
 import { seatBindingsExplanation, seatBindingsSummary } from '../lib/seatBindings';
 import { capitalize } from '../../../utils/format';
+import { TopicBody } from '../../help/components/TopicBody';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { FEDERATION_HELP } from '../../help/lib/federationTopics';
 
 interface InfrastructureHealthProps {
   federationId: string;
@@ -46,6 +49,7 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
       <CardHeader
         id="infra-health-title"
         title="Infrastructure health"
+        help={<TopicHelp topic={FEDERATION_HELP.infrastructure} />}
         description="How the federation's guardians are doing right now, from the observer's own polls"
         meta={<DataStamp kind="live" at={live.data?.generated_at} staleAfterSeconds={180} now={now} />}
         actions={
@@ -70,13 +74,15 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
               label="Reachable"
               value={<span className="tabular">{res.online}<span className="text-ink-3"> / {res.total}</span></span>}
               detail={res.offline > 0 ? `${res.offline} not answering` : res.unknown > 0 ? `${res.unknown} not recently polled` : 'All guardians answering the observer'}
-              help="Guardians that answered the observer's status request in the last 5 minutes."
+              help={<TopicBody topic={FEDERATION_HELP.reachable} />}
+              tour={live.data ? 'fed-reachable' : undefined}
             />
             <Kpi
               label="Reachability vs threshold"
               value={<StatusPill tone={state.tone} size="md">{state.label}</StatusPill>}
               detail={`Needs ${res.threshold} of ${res.total} · ${resilienceDetail(res)}`}
-              help="Guardians answering the observer against the consensus threshold; spare is how many more can stop answering. The observer's view only, not proof the federation is up or down."
+              help={<TopicBody topic={FEDERATION_HELP.threshold} />}
+              tour={live.data ? 'fed-threshold' : undefined}
             />
             <Kpi
               label="Manifold Guardian assignments"
@@ -84,20 +90,21 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
                 ? <span className="tabular text-manifold-ink">{seatBindings.data.distinct_guardians}<span className="text-ink-3"> MG {seatBindings.data.distinct_guardians === 1 ? 'identity' : 'identities'}</span></span>
                 : <StatusPill tone={binding.tone} size="md">{binding.tone === 'warn' ? 'Failed' : 'None'}</StatusPill>}
               detail={seatBindings.data?.status === 'verified' ? `Verified for ${res.total} ${res.total === 1 ? 'guardian' : 'guardians'}` : binding.label}
-              help={`${seatBindingsExplanation(seatBindings.data)} One identity can run several guardians, and one operator several identities.`}
+              help={<><TopicBody topic={FEDERATION_HELP.manifold} /><p className="mt-1.5">{seatBindingsExplanation(seatBindings.data)}</p></>}
+              tour={seatBindings.data ? 'fed-manifold' : undefined}
             />
             <Kpi
               label="Last answer"
               value={<span title={formatUtcDateTime(lastAnswer)}>{capitalize(formatRelative(lastAnswer))}</span>}
               detail={lastAnswer ? formatUtcDateTime(lastAnswer) : 'No answer in the last hour'}
-              help="The latest status request any guardian answered. The observer polls every guardian once a minute."
+              help={<TopicBody topic={FEDERATION_HELP.lastAnswer} />}
             />
           </>
         )}
       </div>
 
       <div className="mt-4">
-        <h3 className="mb-2 text-xs font-medium text-ink-3">Attention</h3>
+        <h3 className="mb-2 flex items-center gap-1 text-xs font-medium text-ink-3">Attention<TopicHelp topic={FEDERATION_HELP.attention} /></h3>
         {loading ? <Skeleton className="h-8 w-full" /> : (
           attentionState.kind === 'clear' ? (
             <p className="flex items-center gap-2 text-xs text-ink-3">

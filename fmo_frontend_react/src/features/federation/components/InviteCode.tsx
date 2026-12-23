@@ -12,7 +12,7 @@ export function InviteCode({ invite }: { invite: string }) {
         marginSize={4}
         className="w-full h-auto max-w-[160px]"
       />
-      <div className="mt-3 w-full">
+      <div data-tour="fed-invite" className="mt-3 w-full">
         <Copyable text={invite} />
       </div>
     </div>

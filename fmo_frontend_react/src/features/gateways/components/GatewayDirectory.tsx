@@ -7,6 +7,9 @@ import { Select } from '../../../components/ui/Select';
 import { buildUptimeStrip, GATEWAY_FILTERS, type GatewayFilter, type GatewaySort, type GatewayWithStatus, type SortDirection } from '../lib/gatewayRows';
 import { GatewayTableRow } from './GatewayTableRow';
 import { capitalize } from '../../../utils/format';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GATEWAY_HELP } from '../../help/lib/gatewayTopics';
+import type { HelpTopic } from '../../help/lib/topic';
 
 interface GatewayDirectoryProps {
 
@@ -33,6 +36,14 @@ interface GatewayDirectoryProps {
   onSelect: (gatewayId: string) => void;
 }
 
+function ColumnHeader({ label, help }: { label: string; help: HelpTopic }) {
+  return (
+    <th scope="col" className="px-4 py-3 sm:px-5">
+      <span className="inline-flex items-center gap-1">{label}<TopicHelp topic={help} /></span>
+    </th>
+  );
+}
+
 function StatusLegend() {
   return (
     <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-3">
@@ -54,7 +65,10 @@ export function GatewayDirectory(props: GatewayDirectoryProps) {
       <div className="border-b border-line p-4 sm:p-5">
         <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
           <div>
-            <h2 className="text-base font-medium text-ink">Gateway directory</h2>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-base font-medium text-ink">Gateway directory</h2>
+              <TopicHelp topic={GATEWAY_HELP.directory} />
+            </div>
             <p className="mt-0.5 text-xs text-ink-3 sm:text-sm">{matched} {matched === 1 ? 'gateway' : 'gateways'} · Select a gateway for its keys, endpoint, history and raw announcement.</p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -89,10 +103,10 @@ export function GatewayDirectory(props: GatewayDirectoryProps) {
           </colgroup>
           <thead className="hidden bg-surface-2 text-xs text-ink-2 sm:table-header-group">
             <tr>
-              <th scope="col" className="px-4 py-3 sm:px-5">Gateway</th>
-              <th scope="col" className="px-4 py-3 sm:px-5">Availability</th>
-              <th scope="col" className="px-4 py-3 sm:px-5">Activity</th>
-              <th scope="col" className="px-4 py-3 sm:px-5">Trust</th>
+              <ColumnHeader label="Gateway" help={GATEWAY_HELP.gateway} />
+              <ColumnHeader label="Availability" help={GATEWAY_HELP.availability} />
+              <ColumnHeader label="Activity" help={GATEWAY_HELP.activity} />
+              <ColumnHeader label="Trust" help={GATEWAY_HELP.trust} />
             </tr>
           </thead>
           <tbody className="block sm:table-row-group">

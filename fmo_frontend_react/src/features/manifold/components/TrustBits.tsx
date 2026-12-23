@@ -1,7 +1,7 @@
 import { Icon } from '../../../components/ui/Icon';
 import { KeyChip } from '../../../components/ui/KeyChip';
 import { StatusPill, type Tone } from '../../../components/ui/Status';
-import { InfoTip } from '../../../components/ui/Tooltip';
+import { HelpTip } from '../../../components/ui/HelpTip';
 import { formatRelative, formatUtcDateTime } from '../../../utils/time';
 import { formatPriceMsats } from '../lib/directory';
 import type { AdFreshness, CredentialCheck, CredentialState, MgPlan, TrustCredential } from '../types';
@@ -86,9 +86,9 @@ function CheckList({ checks, requiredLevel }: { checks: readonly CredentialCheck
       <div className="mb-2 flex items-baseline justify-between gap-2 text-xs">
         <h3 className="flex items-center gap-1 font-medium text-ink">
           Checks
-          <InfoTip label="What Verified requires" align="start">
+          <HelpTip label="What Verified requires">
             A valid Nostr signature alone does not establish trust. "Verified" needs a pinned trust-root issuer, both PeerBadge proofs, no revocation at any issuer location and a trust level of at least {requiredLevel}; until every check has run and passed, the credential stays unverified.
-          </InfoTip>
+          </HelpTip>
         </h3>
         <span className="text-ink-3 tabular">{summary}</span>
       </div>

@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Icon } from '../../../components/ui/Icon';
-import { InfoTip } from '../../../components/ui/Tooltip';
 import { StatusPill } from '../../../components/ui/Status';
 import { formatRelative, formatUtcDateTime } from '../../../utils/time';
 import type { GuardianRow, GuardianState } from '../lib/guardianModel';
 import { formatMs } from '../lib/format';
 import { GuardianIdentity, GuardianStatePill, UptimeValue } from './GuardianBits';
 import { capitalize } from '../../../utils/format';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GUARDIAN_HELP } from '../../help/lib/guardianTopics';
+import type { HelpTopic } from '../../help/lib/topic';
 
 type SortKey = 'id' | 'state' | 'uptime7d' | 'uptime30d' | 'latency' | 'version' | 'lastSeen' | 'session';
 
@@ -72,7 +74,7 @@ interface ColumnHeaderProps {
   current: SortKey;
   ascending: boolean;
   onSort: (key: SortKey) => void;
-  help?: string;
+  help: HelpTopic;
   align?: 'left' | 'right';
 }
 
@@ -85,7 +87,7 @@ function ColumnHeader({ label, sortKey, current, ascending, onSort, help, align 
           {label}
           <Icon name="sort" className={`size-3 ${active ? 'opacity-100' : 'opacity-40'}`} />
         </button>
-        {help && <InfoTip label={`About ${label}`} align={align === 'right' ? 'end' : 'start'}>{help}</InfoTip>}
+        <TopicHelp topic={help} />
       </span>
     </th>
   );
@@ -117,16 +119,16 @@ export function GuardianTable({ rows, onSelect }: GuardianTableProps) {
           <caption className="sr-only">Guardians of this federation. Select a row for details.</caption>
           <thead className="border-b border-line text-xs text-ink-3">
             <tr>
-              <ColumnHeader label="Guardian" sortKey="id" {...header} help="Guardian ID and name from the federation config. The Manifold Guardian appears when Observer verifies the assignment." />
-              <ColumnHeader label="Status" sortKey="state" {...header} />
-              <ColumnHeader label="7d" sortKey="uptime7d" align="right" {...header} help="Share of the observer's polls answered over the last 7 days." />
-              <ColumnHeader label="30d" sortKey="uptime30d" align="right" {...header} help="Share of the observer's polls answered over the last 30 days." />
-              <ColumnHeader label="Latency" sortKey="latency" align="right" {...header} help="Response time of the latest status request, measured by the observer." />
-              <ColumnHeader label="Version" sortKey="version" {...header} />
-              <ColumnHeader label="Last seen" sortKey="lastSeen" {...header} />
-              <ColumnHeader label="Session" sortKey="session" align="right" {...header} help="Latest consensus session the guardian reports; the badge shows how far it trails the furthest guardian." />
-              <th scope="col" className="px-3 py-2.5 text-left font-medium">Manifold</th>
-              <th scope="col" className="px-3 py-2.5 text-left font-medium">Issues</th>
+              <ColumnHeader label="Guardian" sortKey="id" {...header} help={GUARDIAN_HELP.guardian} />
+              <ColumnHeader label="Status" sortKey="state" {...header} help={GUARDIAN_HELP.status} />
+              <ColumnHeader label="7d" sortKey="uptime7d" align="right" {...header} help={GUARDIAN_HELP.uptime7d} />
+              <ColumnHeader label="30d" sortKey="uptime30d" align="right" {...header} help={GUARDIAN_HELP.uptime30d} />
+              <ColumnHeader label="Latency" sortKey="latency" align="right" {...header} help={GUARDIAN_HELP.latency} />
+              <ColumnHeader label="Version" sortKey="version" {...header} help={GUARDIAN_HELP.version} />
+              <ColumnHeader label="Last seen" sortKey="lastSeen" {...header} help={GUARDIAN_HELP.lastSeen} />
+              <ColumnHeader label="Session" sortKey="session" align="right" {...header} help={GUARDIAN_HELP.session} />
+              <th scope="col" className="px-3 py-2.5 text-left font-medium"><span className="inline-flex items-center gap-1">Manifold<TopicHelp topic={GUARDIAN_HELP.manifold} /></span></th>
+              <th scope="col" className="px-3 py-2.5 text-left font-medium"><span className="inline-flex items-center gap-1">Issues<TopicHelp topic={GUARDIAN_HELP.issues} /></span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">

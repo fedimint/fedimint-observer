@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { InfoTip } from './Tooltip';
+import { HelpTip } from './HelpTip';
 
 interface KpiProps {
   label: string;
@@ -9,15 +9,16 @@ interface KpiProps {
 
   indicator?: ReactNode;
   help?: ReactNode;
+  tour?: string;
 }
 
 /** A compact headline figure; several sit in one row */
-export function Kpi({ label, value, detail, indicator, help }: KpiProps) {
+export function Kpi({ label, value, detail, indicator, help, tour }: KpiProps) {
   return (
-    <div className="min-w-0 rounded-lg border border-line bg-surface-2 px-4 py-3">
+    <div data-tour={tour} className="min-w-0 rounded-lg border border-line bg-surface-2 px-4 py-3">
       <div className="meta-label flex items-center gap-1">
         <span className="truncate">{label}</span>
-        {help && <InfoTip label={`About ${label}`}>{help}</InfoTip>}
+        {help && <HelpTip label={`Help: ${label}`} title={label}>{help}</HelpTip>}
       </div>
       <div className="tabular mt-2 flex items-center gap-1.5 text-xl font-medium text-ink">
         {indicator}

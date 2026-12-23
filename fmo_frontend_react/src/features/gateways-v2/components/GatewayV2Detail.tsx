@@ -5,11 +5,14 @@ import { KeyChip } from '../../../components/ui/KeyChip';
 import { asBitcoin } from '../../../utils/format';
 import { formatFee, gatewayName, observedDate, STATUS_COLORS, type GatewayV2 } from '../lib/gatewaysV2';
 import { Attribution, ProbeStrip } from './GatewayV2Row';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { GATEWAY_V2_HELP } from '../../help/lib/gatewayTopics';
+import type { HelpTopic } from '../../help/lib/topic';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, help, children }: { title: string; help: HelpTopic; children: ReactNode }) {
   return (
     <section className="rounded-xl border border-line bg-surface p-4">
-      <h3 className="mb-3 text-sm font-semibold text-ink">{title}</h3>
+      <h3 className="mb-3 flex items-center gap-1 text-sm font-semibold text-ink">{title}<TopicHelp topic={help} /></h3>
       {children}
     </section>
   );
@@ -41,7 +44,7 @@ export function GatewayV2Detail({ gateway, timeWindow, onClose }: { gateway: Gat
       }
       onClose={onClose}
     >
-      <Section title="Identity">
+      <Section title="Identity" help={GATEWAY_V2_HELP.identity}>
         <dl className="divide-y divide-line">
           <Field label="API endpoint"><span className="select-all break-all font-mono text-xs text-ink-2">{gateway.api_endpoint}</span></Field>
           <Field label="Lightning node">{routing ? <KeyChip value={routing.lightning_public_key} label="Lightning node public key" head={10} tail={8} /> : awaiting}</Field>
@@ -52,7 +55,7 @@ export function GatewayV2Detail({ gateway, timeWindow, onClose }: { gateway: Gat
         </dl>
       </Section>
 
-      <Section title={`Availability (${timeWindow.toUpperCase()})`}>
+      <Section title={`Availability (${timeWindow.toUpperCase()})`} help={GATEWAY_V2_HELP.availability}>
         <p className="text-sm font-semibold text-ink">
           {gateway.samples ? `${(gateway.online_samples / gateway.samples * 100).toFixed(1)}% successful checks` : 'No probe history'}
         </p>
@@ -64,7 +67,7 @@ export function GatewayV2Detail({ gateway, timeWindow, onClose }: { gateway: Gat
         </dl>
       </Section>
 
-      <Section title="Routing fees">
+      <Section title="Routing fees" help={GATEWAY_V2_HELP.fees}>
         <dl className="divide-y divide-line">
           <Field label="Send fee">{formatFee(routing?.send_fee_default)}</Field>
           <Field label="Receive fee">{formatFee(routing?.receive_fee)}</Field>
@@ -74,7 +77,7 @@ export function GatewayV2Detail({ gateway, timeWindow, onClose }: { gateway: Gat
         </dl>
       </Section>
 
-      <Section title={`Contract activity (${timeWindow.toUpperCase()})`}>
+      <Section title={`Contract activity (${timeWindow.toUpperCase()})`} help={GATEWAY_V2_HELP.contracts}>
         {routing ? (
           <>
             <dl className="divide-y divide-line">

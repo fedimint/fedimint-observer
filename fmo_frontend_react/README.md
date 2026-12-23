@@ -38,7 +38,8 @@ src/
   services/ types/ utils/   API client, API types, formatting and other helpers shared by features
 ```
 
-Features are `federations` (the home list), `federation` (a federation's layout
+Features are `help` (the "i" beside each figure and the page tours, see "Help
+and tours"), `federations` (the home list), `federation` (a federation's layout
 and tabs), `guardians`, `reliability`, `gateways` (Lightning v1),
 `gateways-v2`, `wallet-v2`, `nostr`, and `manifold`. A feature may use
 `components/ui`, `hooks` and `utils`, and another feature's components
@@ -59,6 +60,39 @@ shows previous/next and "Rows per page" (`PAGE_SIZES`, sent as `limit`), which
 `usePageSize` remembers per list in this browser. Search, filters and order
 are query parameters the backend applies, never filtering in the browser, and
 searches are sent once typing pauses (`useDebouncedValue`).
+
+## Help and tours
+
+Every figure, column heading and panel title has an "i" that explains it, and
+the home, federation and gateway pages have a tour ("Take a tour" in the top
+bar). Both show the same text, which lives in `src/features/help/lib/`: one
+`HelpTopic` (title, paragraphs, an optional legend and an optional
+fedimint.org link) per figure, grouped in `homeTopics.ts`,
+`federationTopics.ts`, `guardianTopics.ts` and `gatewayTopics.ts`.
+
+- A new figure gets a topic and `<TopicHelp topic={…} />` beside its label.
+  `Kpi` brings its own "i": pass it `help={<TopicBody topic={…} />}`, since a
+  `TopicHelp` there would nest one "i" in another.
+  Inside a link or a button, where an "i" cannot go, put it on the panel title
+  with the figure as a legend row (`termOf`).
+- Topics are static text and render as text. Never build one from API data;
+  what the page knows right now (counts, a status) goes in `TopicHelp`'s
+  children. Leave out anything that tells people to hover.
+- A tour step is a topic and a `data-tour` name in `lib/tours.ts`. Put that
+  name on the element only while it shows data (a measured zero counts), since a
+  step whose element is absent is skipped and a list's step points at the first
+  row that has it. `lib/tourRoutes.ts` says which pages have a tour.
+- In a card with a heading above its chart, table or list, put
+  `data-tour-figure` on that figure. The tour points at it when the screen is
+  too short for the whole card. When even the figure does not fit, it shows the
+  top, or the part a number from 0 (top) to 1 (bottom) names: give a chart
+  `figureFocus()`, so that part holds measured data and not just gridlines.
+- `scripts/test-tour-anchors.mjs` checks the rendered markup, not what a browser
+  shows. After changing the tour, a popover or a step's element, walk through
+  the tour in a browser too, also on a short phone screen (375×320).
+- Whether the first-visit offer was answered is one `localStorage` flag
+  (`tourPromptDismissed`). Neither the help nor the tour sends a request, apart
+  from loading the tour's own code when a tour starts.
 
 ## API errors
 

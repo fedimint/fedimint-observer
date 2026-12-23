@@ -6,11 +6,12 @@ import { Icon } from '../../../components/ui/Icon';
 import type { GuardianRow, GuardianState } from '../lib/guardianModel';
 import { formatPct } from '../lib/format';
 import { availabilityLevel } from '../lib/guardianModel';
+import { GUARDIAN_STATE } from '../../help/lib/guardianTopics';
 
 const STATE: Record<GuardianState, { tone: Tone; label: string; title: string }> = {
-  online: { tone: 'ok', label: 'Online', title: 'Answered the observer within the last 5 minutes' },
-  offline: { tone: 'crit', label: 'Offline', title: 'Polled recently, but has not answered for more than 5 minutes' },
-  unknown: { tone: 'neutral', label: 'Unknown', title: 'The observer has no recent poll of this guardian' },
+  online: { tone: 'ok', label: 'Online', title: GUARDIAN_STATE.online },
+  offline: { tone: 'crit', label: 'Offline', title: GUARDIAN_STATE.offline },
+  unknown: { tone: 'neutral', label: 'Unknown', title: GUARDIAN_STATE.unknown },
 };
 
 export function GuardianStatePill({ state, size }: { state: GuardianState; size?: 'sm' | 'md' }) {

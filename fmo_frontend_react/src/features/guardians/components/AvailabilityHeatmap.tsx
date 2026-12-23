@@ -10,6 +10,7 @@ import { prefetchGuardianHistory, useGuardianHistory } from '../hooks/useGuardia
 import {
   availabilityLevel,
   guardianSlots,
+  hasPolls,
   heatmapGrouping,
   slotUptime,
   type AvailabilityLevel,
@@ -17,6 +18,8 @@ import {
   type HistorySlot,
 } from '../lib/guardianModel';
 import { formatMs, formatPct } from '../lib/format';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { FEDERATION_HELP } from '../../help/lib/federationTopics';
 
 const LEGEND: { level: AvailabilityLevel; label: string }[] = [
   { level: 'ok', label: '≥ 98%' },
@@ -193,13 +196,15 @@ interface AvailabilityHeatmapProps {
 export function AvailabilityHeatmap({ federationId, rows, initialWindow = '7d', className }: AvailabilityHeatmapProps) {
   const [window, setWindow] = useState<GuardianHealthWindow>(initialWindow);
   const history = useGuardianHistory(federationId, window);
+  const polled = useMemo(() => history.data !== null && hasPolls(history.data, rows.map((row) => row.id)), [history.data, rows]);
 
   return (
-    <Card aria-labelledby="availability-title" className={className}>
+    <Card aria-labelledby="availability-title" className={className} tour={polled ? 'fed-availability' : undefined}>
       <CardHeader
         id="availability-title"
         title="Guardian availability"
-        description={`Share of the observer's status polls each guardian answered (${SLOT_DESCRIPTION[window]})`}
+        help={<TopicHelp topic={FEDERATION_HELP.availability} />}
+        description={`Estimated share of the observed time each guardian answered the observer (${SLOT_DESCRIPTION[window]})`}
         meta={<DataStamp kind="historical" at={history.data?.generated_at} scope={`${history.data?.window ?? window} window`} />}
         actions={<Segmented label="Time range" options={WINDOW_OPTIONS} value={window} onChange={setWindow} onIntent={(next) => prefetchGuardianHistory(federationId, next)} />}
       />
@@ -217,7 +222,7 @@ export function AvailabilityHeatmap({ federationId, rows, initialWindow = '7d', 
         </EmptyState>
       ) : (
         <>
-          <div aria-busy={history.switching} className={`transition-opacity duration-200 ${history.switching ? 'opacity-55' : ''}`}>
+          <div data-tour-figure aria-busy={history.switching} className={`transition-opacity duration-200 ${history.switching ? 'opacity-55' : ''}`}>
             <HeatmapGrid history={history.data} rows={rows} />
           </div>
           <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">

@@ -8,7 +8,7 @@ import { Kpi } from '../components/ui/Kpi';
 import { PageHeader } from '../components/ui/PageHeader';
 import { EmptyState, ErrorState, LoadingBlock, Skeleton } from '../components/ui/States';
 import { StatusPill } from '../components/ui/Status';
-import { InfoTip } from '../components/ui/Tooltip';
+import { HelpTip } from '../components/ui/HelpTip';
 import { formatUtcDate, formatUtcDateTime } from '../utils/time';
 import { useManifoldGuardian } from '../features/manifold/hooks';
 import { concentration } from '../features/manifold/lib/concentration';
@@ -243,9 +243,9 @@ export function ManifoldOperator() {
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
             <KeyChip value={profile.fman_pubkey} label="Manifold Guardian public key" head={12} tail={10} />
-            <InfoTip label="About the name" align="start">
+            <HelpTip label="About the name">
               The name is derived from the key by Manifold's naming rule. It is for recognition only: two keys can share a name, so always compare keys.
-            </InfoTip>
+            </HelpTip>
           </span>
         }
         actions={<DataStamp kind="live" at={resource.data!.observed_at} staleAfterSeconds={900} />}

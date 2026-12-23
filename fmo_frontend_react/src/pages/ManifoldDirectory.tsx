@@ -8,7 +8,7 @@ import { Icon } from '../components/ui/Icon';
 import { KeyChip } from '../components/ui/KeyChip';
 import { PageHeader } from '../components/ui/PageHeader';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
-import { InfoTip } from '../components/ui/Tooltip';
+import { HelpTip } from '../components/ui/HelpTip';
 import { useManifoldGuardians } from '../features/manifold/hooks';
 import {
   DEFAULT_QUERY,
@@ -205,9 +205,9 @@ export function ManifoldDirectory() {
                 className="size-3.5 rounded border-line-strong text-manifold focus:ring-manifold"
               />
               Fresh advertisements only
-              <InfoTip label="About freshness">
+              <HelpTip label="About freshness">
                 Manifold clients use an advertisement only while it is unexpired, issued no more than 2 hours ago and not dated in the future. A guardian that stops taking seats simply lets its advertisement expire.
-              </InfoTip>
+              </HelpTip>
             </label>
             <div className="flex items-center gap-3 text-xs text-ink-3">
               <span role="status">{head ? `${matched} of ${facets.guardians} guardians` : ''}</span>

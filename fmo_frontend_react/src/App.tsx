@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, useLocation, useParams } from '
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary, ReloadMessage } from './components/ui/ErrorBoundary';
 import { FederationSearchProvider } from './features/federations/components/FederationSearchProvider';
+import { TourProvider } from './features/help/components/TourProvider';
 import { Home } from './pages/Home';
 import { useTheme } from './hooks/useTheme';
 import {
@@ -75,9 +76,11 @@ function App() {
   return (
     <Router>
       <FederationSearchProvider>
-        <AppShell theme={theme} onToggleTheme={toggleTheme}>
-          <AppRoutes />
-        </AppShell>
+        <TourProvider>
+          <AppShell theme={theme} onToggleTheme={toggleTheme}>
+            <AppRoutes />
+          </AppShell>
+        </TourProvider>
       </FederationSearchProvider>
     </Router>
   );

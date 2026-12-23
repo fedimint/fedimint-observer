@@ -6,11 +6,13 @@ import { StatusPill, type Tone } from '../../../components/ui/Status';
 import { KeyChip } from '../../../components/ui/KeyChip';
 import { capitalize } from '../../../utils/format';
 import { prefetchFederationTab } from '../../../pages/federationPages';
+import { TopicHelp } from '../../help/components/TopicHelp';
+import { FEDERATION_HEALTH, FEDERATION_HELP } from '../../help/lib/federationTopics';
 
 const HEALTH: Record<FederationSummary['health'], { tone: Tone; label: string; title: string }> = {
-  online: { tone: 'ok', label: 'Online', title: 'More guardians answer the observer than consensus needs' },
-  degraded: { tone: 'warn', label: 'Degraded', title: 'Exactly as many guardians answer the observer as consensus needs' },
-  offline: { tone: 'crit', label: 'Offline', title: 'Fewer guardians answer the observer than consensus needs' },
+  online: { tone: 'ok', label: 'Online', title: FEDERATION_HEALTH.online },
+  degraded: { tone: 'warn', label: 'Degraded', title: FEDERATION_HEALTH.degraded },
+  offline: { tone: 'crit', label: 'Offline', title: FEDERATION_HEALTH.offline },
 };
 
 interface FederationHeaderProps {
@@ -72,10 +74,13 @@ export function FederationHeader({ id, federation, moduleKinds, network }: Feder
       <PageHeader
         eyebrow="Federation"
         title={federation.name || 'Unnamed federation'}
-        badges={<>
-          <StatusPill tone={health.tone} title={health.title} size="md">{health.label}</StatusPill>
-          {network !== 'unknown' && <StatusPill tone="neutral" icon={null} size="md">{capitalize(network)}</StatusPill>}
-        </>}
+        badges={
+          <span data-tour="fed-status" className="inline-flex flex-wrap items-center gap-2">
+            <StatusPill tone={health.tone} title={health.title} size="md">{health.label}</StatusPill>
+            {network !== 'unknown' && <StatusPill tone="neutral" icon={null} size="md">{capitalize(network)}</StatusPill>}
+            <TopicHelp topic={FEDERATION_HELP.status} />
+          </span>
+        }
         description={<KeyChip value={id} label="federation id" head={10} tail={8} />}
       />
       <nav aria-label="Federation sections" className="-mt-1 overflow-x-auto border-b border-line scrollbar-thin">
