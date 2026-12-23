@@ -2301,7 +2301,7 @@ async fn a_later_session_count_widens_the_fetch_window() {
         [
             Some((PROMPT, 10_000)),
             Some((PROMPT, 10_000)),
-            Some((PROMPT, 101)),
+            Some((PROMPT, 102)),
             Some((late, 10_000)),
         ],
     );
@@ -2310,7 +2310,11 @@ async fn a_later_session_count_widens_the_fetch_window() {
     assert!(tokio::time::timeout(Duration::from_secs(1), &mut sync)
         .await
         .is_err());
-    assert_eq!(guardians.fetched(), [100]);
+    assert_eq!(
+        guardians.fetched(),
+        [100, 101],
+        "the first counts are used before the late one"
+    );
 
     assert!(tokio::time::timeout(late, &mut sync).await.is_err());
     let window = 100..100 + super::MAX_SESSION_FETCHES as u64;
