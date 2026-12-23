@@ -6,7 +6,7 @@ import { GATEWAY_HELP, GATEWAY_V2_HELP } from '../src/features/help/lib/gatewayT
 import { GUARDIAN_HELP } from '../src/features/help/lib/guardianTopics.ts';
 import { HOME_HELP } from '../src/features/help/lib/homeTopics.ts';
 import { DOCS, termOf } from '../src/features/help/lib/topic.ts';
-import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox } from '../src/features/help/lib/tourGeometry.ts';
+import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, usesSheet } from '../src/features/help/lib/tourGeometry.ts';
 import { tourForPath } from '../src/features/help/lib/tourRoutes.ts';
 import { keepStep, stepBeside, TOURS } from '../src/features/help/lib/tours.ts';
 import { placePopover } from '../src/utils/popoverPosition.ts';
@@ -88,7 +88,8 @@ test('a tour keeps its step while other steps come and go, and moves on in order
   assert.equal(stepBeside(order, [a, c, d], c, -1), a);
 });
 
-test('the phone sheet leaves a band of the page visible under the header', () => {
+test('phones get a sheet in either orientation, and it leaves a band of the page visible under the header', () => {
+  assert.deepEqual([[375, 667], [667, 375], [740, 360], [1280, 900]].map(([width, height]) => usesSheet({ width, height })), [true, true, true, false]);
   for (const height of [320, 480, 568, 667, 900]) {
     const sheet = sheetMaxHeight(height, 56);
     assert.ok(sheet >= 176 && height - 12 - sheet - 56 >= 70, `${height}: ${sheet}`);

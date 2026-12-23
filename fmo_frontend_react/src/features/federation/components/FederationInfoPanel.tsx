@@ -45,7 +45,7 @@ export function FederationInfoPanel({ federation, config, showInvite, guardiansU
         </Field>
       </dl>
       {federation.invite && showInvite && !shuttingDown && (
-        <div data-tour="fed-invite" className="mt-4 flex flex-1 flex-col justify-end border-t border-line pt-4">
+        <div className="mt-4 flex flex-1 flex-col justify-end border-t border-line pt-4">
           <div className="mb-2 flex items-center gap-1 text-xs text-ink-3">Invite link<TopicHelp topic={FEDERATION_HELP.invite} /></div>
           {guardiansUnchecked && (
             <p className="mb-2 text-xs text-warn-ink">

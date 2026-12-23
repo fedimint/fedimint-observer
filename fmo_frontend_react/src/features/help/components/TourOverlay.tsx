@@ -3,12 +3,11 @@ import { createPortal } from 'react-dom';
 import { Button } from '../../../components/ui/Button';
 import { Icon } from '../../../components/ui/Icon';
 import type { Box } from '../../../utils/popoverPosition';
-import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, type TourCardPlacement } from '../lib/tourGeometry';
+import { placeTourCard, scrollDelta, sheetMaxHeight, spotlightBox, usesSheet, type TourCardPlacement } from '../lib/tourGeometry';
 import type { TourId } from '../lib/tourRoutes';
 import { keepStep, stepBeside, TOURS, type TourStep } from '../lib/tours';
 import { TopicBody } from './TopicBody';
 
-const SHEET_BELOW_PX = 640;
 const EDGE = 16;
 const SCROLL_STEP_PX = 48;
 const TARGET_ATTRIBUTES = ['data-tour', 'class', 'hidden', 'inert', 'aria-hidden'];
@@ -76,9 +75,9 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     const target = findTarget(step.target);
     if (!target) return;
     const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
-    const sheet = viewport.width < SHEET_BELOW_PX;
+    const sheet = usesSheet(viewport);
     const headerBottom = Math.max(0, document.querySelector('header')?.getBoundingClientRect().bottom ?? 0);
-    const sheetHeight = sheetMaxHeight(viewport.height, headerBottom);
+    const sheetHeight = sheetMaxHeight(viewport.height, headerBottom, EDGE);
     const fullHeight = card.current.offsetHeight + text.current.scrollHeight - text.current.offsetHeight;
     const size = { width: card.current.offsetWidth, height: sheet ? Math.min(fullHeight, sheetHeight) : fullHeight };
     document.body.style.paddingBottom = sheet ? `${size.height + 2 * EDGE}px` : '';

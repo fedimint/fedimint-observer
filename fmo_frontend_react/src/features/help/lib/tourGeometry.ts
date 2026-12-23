@@ -17,6 +17,7 @@ export interface TourInsets {
 
 const ARROW_INSET = 18;
 const MIN_CARD_HEIGHT = 240;
+const SHEET_BELOW: Size = { width: 640, height: 480 };
 const MIN_SHEET_HEIGHT = 176;
 const TARGET_BAND = 96;
 
@@ -51,7 +52,12 @@ export function placeTourCard(target: Box, card: Size, viewport: Size, insetTop 
   return { left: Math.max(margin, maxLeft), top: Math.max(minTop, maxTop), side: 'corner', arrow: null, maxHeight };
 }
 
-/** How tall the phone sheet may grow while a band of the page stays visible between it and the header */
+/** Whether the step card is a sheet at the bottom: a narrow or short screen has no room beside the target */
+export function usesSheet(viewport: Size): boolean {
+  return viewport.width < SHEET_BELOW.width || viewport.height < SHEET_BELOW.height;
+}
+
+/** How tall the sheet may grow while a band of the page stays visible between it and the header */
 export function sheetMaxHeight(viewportHeight: number, headerBottom: number, margin = 12): number {
   return Math.max(MIN_SHEET_HEIGHT, Math.min(viewportHeight * 0.7, viewportHeight - headerBottom - TARGET_BAND - margin));
 }
