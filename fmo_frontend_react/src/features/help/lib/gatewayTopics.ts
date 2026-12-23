@@ -72,7 +72,7 @@ const identity: HelpTopic = {
   title: 'Identity',
   body: ['Who the gateway is, as it registered itself with the federation.'],
   terms: [
-    { term: 'Gateway ID', text: 'The public key the gateway uses with this federation.' },
+    { term: 'Gateway ID', text: 'The public key that identifies the gateway.' },
     { term: 'Lightning node', text: 'The public key of the Lightning node behind it.' },
     { term: 'API endpoint', text: 'The address wallets reach the gateway at.' },
     termOf(trust, 'Vetted'),
@@ -96,23 +96,33 @@ const onlineNow: HelpTopic = {
     { term: 'Online', text: 'Answered a routing-info check and supports this federation.', swatch: 'ok' },
     { term: 'Degraded', text: 'Answered, but did not confirm support for this federation.', swatch: 'minor' },
     { term: 'Offline', text: 'Did not answer the latest check.', swatch: 'down' },
-    { term: 'Unknown', text: 'Not checked in the last 15 minutes.', swatch: 'neutral' },
+    { term: 'Unknown', text: 'Not checked in the last 15 minutes, or the observer could not run the check.', swatch: 'neutral' },
   ],
 };
 
+const CHECK_OUTCOME = 'A check asks the gateway for its routing information for this federation. It succeeds only when the gateway answers and confirms that it supports the federation.';
+
 const probeSuccess: HelpTopic = {
   title: 'Probe success',
-  body: ['Share of the observer\'s checks of these gateways that succeeded in the selected window. A check asks the gateway for its routing information.'],
+  body: [
+    'Share of the observer\'s checks of these gateways that succeeded in the selected window.',
+    CHECK_OUTCOME,
+    'Time without a check is left out; it does not count as a failure.',
+  ],
 };
 
 const medianResponse: HelpTopic = {
   title: 'Median response',
-  body: ['The middle value of the gateways\' response times in their latest successful checks, measured from the observer.'],
+  body: ['The middle value of the response times of the gateways that are Online now, each from its latest check and measured from the observer. Gateways in any other state are left out.'],
 };
 
 const trendV2: HelpTopic = {
   title: 'Gateway availability trend',
-  body: ['Share of checks that succeeded in each period, across every gateway of this Lightning module. Gaps mean the observer made no check. Times are in UTC.'],
+  body: [
+    'Share of checks that succeeded in each period, across every gateway of this Lightning module. Times are in UTC.',
+    CHECK_OUTCOME,
+    'A gap means the observer made no check in that period, which is not a failure.',
+  ],
 };
 
 const registry: HelpTopic = {
@@ -138,7 +148,10 @@ const contracts: HelpTopic = {
 
 const availabilityV2: HelpTopic = {
   title: 'Availability',
-  body: ['The gateway\'s status and response time in the latest check, then the share of checks that succeeded in the window. The strip shows the window oldest to newest: green when every check in a part succeeded, amber when some did, red when none did.'],
+  body: [
+    'The gateway\'s status and response time in the latest check, then the share of checks that succeeded in the window. The strip shows the window oldest to newest: green when every check in a part succeeded, amber when some did, red when none did and grey when no check was made.',
+    CHECK_OUTCOME,
+  ],
 };
 
 const directoryV2: HelpTopic = {

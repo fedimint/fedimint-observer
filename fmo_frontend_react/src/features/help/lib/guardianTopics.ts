@@ -1,4 +1,4 @@
-import { DOCS, termOf, type HelpTopic } from './topic.ts';
+import { DOCS, POLL_PACE, termOf, UPTIME_WEIGHTING, type HelpTopic } from './topic.ts';
 
 export const GUARDIAN_STATE = {
   online: 'Answered the observer within the last 5 minutes',
@@ -13,7 +13,7 @@ const guardian: HelpTopic = {
 
 const status: HelpTopic = {
   title: 'Status',
-  body: ['Whether the guardian answers the observer\'s status requests, which it sends once a minute.'],
+  body: ['Whether the guardian answers the observer\'s status requests.', POLL_PACE],
   terms: [
     { term: 'Online', text: `${GUARDIAN_STATE.online}.`, swatch: 'ok' },
     { term: 'Offline', text: `${GUARDIAN_STATE.offline}.`, swatch: 'down' },
@@ -23,12 +23,12 @@ const status: HelpTopic = {
 
 const uptime7d: HelpTopic = {
   title: '7d',
-  body: ['Share of the observer\'s polls answered over the last 7 days. The dot is green from 98%, amber from 90% and red below.'],
+  body: ['Share of the observed time in the last 7 days in which the guardian answered the observer. The dot is green from 98%, amber from 90% and red below.', UPTIME_WEIGHTING],
 };
 
 const uptime30d: HelpTopic = {
   title: '30d',
-  body: ['Share of the observer\'s polls answered over the last 30 days. The dot is green from 98%, amber from 90% and red below.'],
+  body: ['Share of the observed time in the last 30 days in which the guardian answered the observer. The dot is green from 98%, amber from 90% and red below.', UPTIME_WEIGHTING],
 };
 
 const latency: HelpTopic = {
@@ -61,7 +61,7 @@ const manifold: HelpTopic = {
 
 const issues: HelpTopic = {
   title: 'Issues',
-  body: ['Open warnings about this guardian: not answering, trailing in sessions or Bitcoin block height, an announced shutdown, or peers reporting it disconnected. Select the guardian to read them.'],
+  body: ['Open warnings about this guardian: not answering, trailing in sessions or Bitcoin block height, or an announced shutdown. Select the guardian to read them.'],
 };
 
 const table: HelpTopic = {
@@ -69,7 +69,7 @@ const table: HelpTopic = {
   body: ['Guardians run the federation together. It keeps working while enough of them agree, so one guardian offline is not a federation failure.'],
   terms: [
     termOf(status),
-    { term: '7d and 30d', text: 'Share of the observer\'s polls the guardian answered over the last 7 and 30 days.' },
+    { term: '7d and 30d', text: 'Estimated share of the observed time in the last 7 and 30 days in which the guardian answered the observer.' },
     termOf(latency),
     termOf(version),
     termOf(lastSeen),
@@ -126,12 +126,12 @@ const identity: HelpTopic = {
 
 const blockHeight: HelpTopic = {
   title: 'Block height',
-  body: ['The latest Bitcoin block the guardian\'s node reports. "Behind" means it is more than 6 blocks behind the observer\'s own view of the chain.'],
+  body: ['The latest Bitcoin block the guardian\'s node reports. With wallet v2 it is estimated from the block count the guardians agree on. "Behind" means it is more than 6 blocks behind the observer\'s own view of the chain.'],
 };
 
 const timeline: HelpTopic = {
   title: 'Health timeline',
-  body: ['Share of the observer\'s polls this guardian answered in each 4-hour block of the last 7 days, oldest on the left, with its mean response time over 30 days.'],
+  body: ['Share of the observed time in which this guardian answered the observer, in each 4-hour block of the last 7 days, oldest on the left, with its mean response time over 30 days.', UPTIME_WEIGHTING],
 };
 
 export const GUARDIAN_HELP = {

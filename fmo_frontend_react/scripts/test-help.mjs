@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FEDERATION_HELP } from '../src/features/help/lib/federationTopics.ts';
 import { GATEWAY_HELP, GATEWAY_V2_HELP } from '../src/features/help/lib/gatewayTopics.ts';
@@ -35,13 +36,25 @@ test('help links are the known fedimint.org pages over https', () => {
   for (const topic of TOPICS) if (topic.link) assert.ok(known.has(topic.link.href), topic.title);
 });
 
+test('help never reads an average or a missing check as more than it measures', () => {
+  const text = (topic) => [...topic.body, ...(topic.terms ?? []).map((term) => term.text)].join(' ');
+  for (const topic of TOPICS) assert.doesNotMatch(text(topic), /share of the observer's (status )?polls/i, topic.title);
+  for (const topic of [FEDERATION_HELP.availability, GUARDIAN_HELP.uptime7d, GUARDIAN_HELP.uptime30d, GUARDIAN_HELP.timeline]) {
+    assert.match(text(topic), /observed time.*estimate/s, topic.title);
+  }
+  for (const topic of [GATEWAY_V2_HELP.probeSuccess, GATEWAY_V2_HELP.trend, GATEWAY_V2_HELP.availability]) {
+    assert.match(text(topic), /answers and confirms that it supports the federation/, topic.title);
+    assert.match(text(topic), /without a check|no check/, topic.title);
+  }
+});
+
 test('termOf reuses a topic\'s first paragraph under its own or a given name', () => {
   assert.deepEqual(termOf(GUARDIAN_HELP.latency), { term: 'Latency', text: GUARDIAN_HELP.latency.body[0] });
   assert.equal(termOf(GATEWAY_HELP.trust, 'Vetted').term, 'Vetted');
   assert.ok(GUARDIAN_HELP.table.terms.some((term) => term.text === GUARDIAN_HELP.session.body[0]));
 });
 
-test('each tour steps through registered topics, with one step per element', () => {
+test('each tour uses registered topics and names each target only once', () => {
   for (const [id, steps] of Object.entries(TOURS)) {
     assert.ok(steps.length >= 4, id);
     assert.equal(new Set(steps.map((step) => step.target)).size, steps.length, id);
@@ -50,6 +63,14 @@ test('each tour steps through registered topics, with one step per element', () 
       assert.match(step.target, /^[a-z0-9-]+$/);
     }
   }
+});
+
+test('each tour target is set by exactly one component', () => {
+  const source = readdirSync('src', { recursive: true })
+    .filter((file) => file.endsWith('.tsx') && !file.includes('features/help/'))
+    .map((file) => readFileSync(`src/${file}`, 'utf8'))
+    .join('\n');
+  for (const { target } of Object.values(TOURS).flat()) assert.equal(source.split(`'${target}'`).length + source.split(`"${target}"`).length - 2, 1, target);
 });
 
 test('tourForPath offers a tour on the home, federation and gateway pages only', () => {
@@ -67,7 +88,7 @@ test('tourForPath offers a tour on the home, federation and gateway pages only',
 
 test('placePopover opens below, flips above when only that fits, and stays inside the viewport', () => {
   const size = { width: 280, height: 120 };
-  assert.deepEqual(placePopover(box(590, 100, 20, 20), size, VIEWPORT), { left: 460, top: 128, side: 'bottom', arrow: 140 });
+  assert.deepEqual(placePopover(box(590, 100, 20, 20), size, VIEWPORT), { left: 460, top: 128, side: 'bottom', arrow: 140, maxHeight: 660 });
 
   const above = placePopover(box(590, 760, 20, 20), size, VIEWPORT);
   assert.equal(above.side, 'top');
@@ -86,13 +107,39 @@ test('placePopover opens below, flips above when only that fits, and stays insid
   assert.ok(placePopover(box(100, 200, 20, 20), { width: 280, height: 400 }, { width: 320, height: 300 }).top >= 12);
 });
 
+test('placePopover fits a short screen: it stays on screen and scrolls past the height it is given', () => {
+  const popover = { width: 280, height: 400 };
+  for (const viewport of [{ width: 740, height: 360 }, { width: 320, height: 256 }, { width: 640, height: 140 }]) {
+    for (let top = 0; top <= viewport.height - 20; top += 5) {
+      const placed = placePopover(box(100, top, 20, 20), popover, viewport);
+      const height = Math.min(popover.height, placed.maxHeight);
+      assert.ok(placed.top >= 12, `${viewport.height}/${top}: top ${placed.top}`);
+      assert.ok(placed.top + height <= viewport.height - 12, `${viewport.height}/${top}: bottom ${placed.top + height}`);
+      assert.ok(height >= Math.min(160, viewport.height - 24), `${viewport.height}/${top}: height ${height}`);
+    }
+  }
+});
+
+test('placeTourCard fits a short screen whichever side it picks', () => {
+  const card = { width: 352, height: 420 };
+  for (const viewport of [{ width: 844, height: 390 }, { width: 740, height: 360 }, { width: 700, height: 200 }]) {
+    for (const target of [box(20, 80, 300, 60), box(420, 80, 300, 60), box(0, 64, viewport.width, 300), box(20, 80, 100, 900)]) {
+      const placed = placeTourCard(target, card, viewport, 64);
+      const height = Math.min(card.height, placed.maxHeight);
+      assert.ok(placed.top >= 12, `${viewport.height} ${placed.side}: top ${placed.top}`);
+      assert.ok(placed.top + height <= viewport.height - 12, `${viewport.height} ${placed.side}: bottom ${placed.top + height}`);
+      assert.ok(height >= Math.min(240, viewport.height - 24), `${viewport.height} ${placed.side}: height ${height}`);
+    }
+  }
+});
+
 test('placeTourCard tries below, above, right and left of the target before the corner', () => {
   const card = { width: 330, height: 220 };
-  assert.deepEqual(placeTourCard(box(400, 100, 300, 80), card, VIEWPORT), { left: 385, arrow: 165, top: 194, side: 'bottom' });
+  assert.deepEqual(placeTourCard(box(400, 100, 300, 80), card, VIEWPORT), { left: 385, arrow: 165, top: 194, side: 'bottom', maxHeight: 776 });
   assert.equal(placeTourCard(box(400, 600, 300, 150), card, VIEWPORT).side, 'top');
   assert.equal(placeTourCard(box(100, 100, 300, 690), card, VIEWPORT, 64).side, 'right');
   assert.equal(placeTourCard(box(800, 100, 390, 690), card, VIEWPORT, 64).side, 'left');
-  assert.deepEqual(placeTourCard(box(0, 64, 1200, 736), card, VIEWPORT, 64), { left: 858, top: 568, side: 'corner', arrow: null });
+  assert.deepEqual(placeTourCard(box(0, 64, 1200, 736), card, VIEWPORT, 64), { left: 858, top: 568, side: 'corner', arrow: null, maxHeight: 712 });
 
   const edge = placeTourCard(box(0, 100, 40, 40), card, VIEWPORT);
   assert.equal(edge.left, 12);

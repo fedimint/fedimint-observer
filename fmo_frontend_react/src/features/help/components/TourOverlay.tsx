@@ -10,6 +10,7 @@ import { TopicBody } from './TopicBody';
 
 const SHEET_BELOW_PX = 640;
 const EDGE = 16;
+const SCROLL_STEP_PX = 48;
 const FOCUSABLE = 'a[href], button:not([disabled])';
 const ARROW: Record<'bottom' | 'top' | 'right' | 'left', string> = {
   bottom: '-top-[5px] border-t border-l',
@@ -51,12 +52,13 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
   const [index, setIndex] = useState(0);
   const [geometry, setGeometry] = useState<Geometry | null>(null);
   const card = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLDivElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const step = steps[Math.min(index, steps.length - 1)] as TourStep | undefined;
   const last = index >= steps.length - 1;
 
   const measure = useCallback((scroll: boolean) => {
-    if (!step || !card.current) return;
+    if (!step || !card.current || !text.current) return;
     const target = findTarget(step.target);
     if (!target) {
       const present = presentSteps(tour);
@@ -65,8 +67,9 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
       return;
     }
     const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
-    const size = { width: card.current.offsetWidth, height: card.current.offsetHeight };
     const sheet = viewport.width < SHEET_BELOW_PX;
+    const scrolledAway = sheet ? 0 : text.current.scrollHeight - text.current.offsetHeight;
+    const size = { width: card.current.offsetWidth, height: card.current.offsetHeight + scrolledAway };
     const headerBottom = Math.max(0, document.querySelector('header')?.getBoundingClientRect().bottom ?? 0);
     const rect = target.getBoundingClientRect();
     if (scroll) {
@@ -80,12 +83,14 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
         && current.spot.left === spot.left && current.spot.top === spot.top
         && current.spot.width === spot.width && current.spot.height === spot.height
         && current.card?.left === placed?.left && current.card?.top === placed?.top
-        && current.card?.side === placed?.side && current.card?.arrow === placed?.arrow;
+        && current.card?.side === placed?.side && current.card?.arrow === placed?.arrow
+        && current.card?.maxHeight === placed?.maxHeight;
       return same ? current : { spot, card: placed };
     });
   }, [step, tour]);
 
   useLayoutEffect(() => {
+    if (text.current) text.current.scrollTop = 0;
     measure(true);
     let frame = 0;
     const follow = () => {
@@ -129,10 +134,15 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onClose();
+      } else if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
       } else if (event.key === 'ArrowRight') {
         forward();
       } else if (event.key === 'ArrowLeft') {
         back();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        text.current?.scrollBy({ top: event.key === 'ArrowDown' ? SCROLL_STEP_PX : -SCROLL_STEP_PX });
       } else if (event.key === 'Tab' && card.current) {
         const items = [...card.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
         const active = document.activeElement;
@@ -151,8 +161,7 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [back, forward, onClose]);
 
-  const placed = geometry?.card ?? null;
-  const sheet = geometry !== null && placed === null;
+  const placed = step ? geometry?.card ?? null : null;
 
   return createPortal(
     <div className="fixed inset-0 z-[90]">
@@ -172,9 +181,9 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
         aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-body`}
         tabIndex={-1}
-        style={placed ? { left: placed.left, top: placed.top } : undefined}
-        className={`fixed rounded-xl border border-line-strong bg-surface p-4 text-left shadow-2xl outline-none ${
-          sheet || !step ? 'inset-x-3 bottom-3 max-h-[70dvh] overflow-y-auto sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-88' : 'w-88 max-w-[calc(100vw-1.5rem)]'
+        style={placed ? { left: placed.left, top: placed.top, maxHeight: placed.maxHeight } : undefined}
+        className={`fixed flex flex-col rounded-xl border border-line-strong bg-surface p-4 text-left shadow-2xl outline-none ${
+          placed ? 'w-88 max-w-[calc(100vw-1.5rem)]' : 'inset-x-3 bottom-3 max-h-[max(70dvh,min(16rem,calc(100dvh-1.5rem)))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-88'
         }`}
       >
         {placed && placed.side !== 'corner' && placed.arrow !== null && (
@@ -184,7 +193,7 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
             className={`absolute size-2.5 rotate-45 border-line-strong bg-surface ${ARROW[placed.side]}`}
           />
         )}
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex shrink-0 items-start justify-between gap-3">
           <p className="pt-1 text-xs font-medium text-accent-ink tabular">
             {step ? `Step ${Math.min(index, steps.length - 1) + 1} of ${steps.length}` : 'Tour'}
           </p>
@@ -197,13 +206,15 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
             <Icon name="close" className="size-4" />
           </button>
         </div>
-        <div key={step?.target ?? 'empty'} aria-live="polite" className="fmo-section-enter">
-          <h2 id={`${id}-title`} className="mt-1 text-base font-medium text-ink">{step ? step.topic.title : 'Nothing to show yet'}</h2>
-          <div id={`${id}-body`} className="mt-1.5 text-sm leading-relaxed text-ink-2">
-            {step ? <TopicBody topic={step.topic} /> : <p>This page is still loading, or it has no data to explain. Try the tour again in a moment.</p>}
+        <div ref={text} aria-live="polite" aria-atomic="true" className="fmo-scroll-cue -mx-1 min-h-0 overflow-y-auto overscroll-contain px-1">
+          <div key={step?.target ?? 'empty'} className="fmo-section-enter">
+            <h2 id={`${id}-title`} className="mt-1 text-base font-medium text-ink">{step ? step.topic.title : 'Nothing to show yet'}</h2>
+            <div id={`${id}-body`} className="mt-1.5 text-sm leading-relaxed text-ink-2">
+              {step ? <TopicBody topic={step.topic} /> : <p>This page is still loading, or it has no data to explain. Try the tour again in a moment.</p>}
+            </div>
           </div>
         </div>
-        <div className="mt-4 flex items-center justify-between gap-3">
+        <div className="mt-4 flex shrink-0 items-center justify-between gap-3">
           <span aria-hidden="true" className="flex items-center gap-1.5">
             {steps.map((item, position) => (
               <span key={item.target} className={`h-1.5 rounded-full ${position === index ? 'w-5 bg-accent' : 'w-1.5 bg-line-strong'}`} />

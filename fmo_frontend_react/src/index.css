@@ -315,6 +315,19 @@
   animation: fmo-live 2.4s var(--fmo-ease) infinite;
 }
 
+/* A shadow at the bottom edge while there is more text to scroll to */
+.fmo-scroll-cue {
+  background:
+    linear-gradient(var(--fmo-surface), var(--fmo-surface)) bottom / 100% 16px no-repeat local,
+    linear-gradient(transparent, rgb(11 18 32 / 0.18)) bottom / 100% 10px no-repeat scroll;
+}
+
+.dark .fmo-scroll-cue {
+  background:
+    linear-gradient(var(--fmo-surface), var(--fmo-surface)) bottom / 100% 16px no-repeat local,
+    linear-gradient(transparent, rgb(255 255 255 / 0.16)) bottom / 100% 10px no-repeat scroll;
+}
+
 /* The tour's spotlight: its shadow dims everything outside the element a step points at */
 @keyframes fmo-tour-spot {
   from { outline-offset: 8px; outline-color: transparent; }

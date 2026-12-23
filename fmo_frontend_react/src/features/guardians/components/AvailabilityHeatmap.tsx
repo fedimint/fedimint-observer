@@ -202,7 +202,7 @@ export function AvailabilityHeatmap({ federationId, rows, initialWindow = '7d', 
         id="availability-title"
         title="Guardian availability"
         help={<TopicHelp topic={FEDERATION_HELP.availability} />}
-        description={`Share of the observer's status polls each guardian answered (${SLOT_DESCRIPTION[window]})`}
+        description={`Estimated share of the observed time each guardian answered the observer (${SLOT_DESCRIPTION[window]})`}
         meta={<DataStamp kind="historical" at={history.data?.generated_at} scope={`${history.data?.window ?? window} window`} />}
         actions={<Segmented label="Time range" options={WINDOW_OPTIONS} value={window} onChange={setWindow} onIntent={(next) => prefetchGuardianHistory(federationId, next)} />}
       />

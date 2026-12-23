@@ -69,7 +69,7 @@ export function GatewayV2Directory({ id, instance, timeWindow }: GatewayV2Direct
         <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.registered} />} label="Registered gateways" value={totals ? totals.registered.toLocaleString() : '—'} detail={registry?.next_after || pages.onLaterPage ? 'Across all pages' : 'With this federation'} />
         <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.onlineNow} />} tour={totals ? 'gateways-v2-online' : undefined} label="Online now" value={totals ? totals.online.toLocaleString() : '—'} detail={totals ? `${totals.degraded} degraded · ${totals.offline} offline · ${totals.unknown} unknown` : '—'} />
         <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.probeSuccess} />} tour={samples ? 'gateways-v2-probes' : undefined} label={`${timeWindow.toUpperCase()} probe success`} value={samples ? `${(successful / samples * 100).toFixed(1)}%` : '—'} detail={samples ? `${samples.toLocaleString()} checks` : 'History starts with the first probe'} />
-        <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.medianResponse} />} label="Median response" value={medianLatency === null ? '—' : `${medianLatency.toLocaleString()} ms`} detail="Latest successful checks" />
+        <StatTile help={<TopicHelp topic={GATEWAY_V2_HELP.medianResponse} />} label="Median response" value={medianLatency === null ? '—' : `${medianLatency.toLocaleString()} ms`} detail="Gateways online now" />
       </div>
       {registry && !registry.activity_caught_up && <p role="status" className={`mb-3 text-xs ${muted}`}>Historical contract activity is being indexed. Totals may increase as the backfill catches up.</p>}
       <GatewayV2AvailabilityTrend trend={registry?.availability_trend ?? []} timeWindow={timeWindow} />

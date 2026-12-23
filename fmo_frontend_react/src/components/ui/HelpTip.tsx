@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { placePopover, type PopoverPlacement } from '../../utils/popoverPosition';
 import { Icon } from './Icon';
@@ -22,8 +22,14 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
   const [placement, setPlacement] = useState<PopoverPlacement | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const open = mode !== 'closed';
+
+  const close = useCallback(() => {
+    clearTimeout(timer.current);
+    setMode('closed');
+  }, []);
 
   const hover = (next: Mode) => (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
@@ -38,10 +44,11 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
     const place = () => {
       const anchor = button.current?.getBoundingClientRect();
       const tip = panel.current;
-      if (!anchor || !tip) return;
+      const inner = content.current;
+      if (!anchor || !tip || !inner) return;
       setPlacement(placePopover(
         anchor,
-        { width: tip.offsetWidth, height: tip.offsetHeight },
+        { width: tip.offsetWidth, height: tip.offsetHeight - inner.offsetHeight + inner.scrollHeight },
         { width: document.documentElement.clientWidth, height: window.innerHeight },
       ));
     };
@@ -55,7 +62,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
   }, [open]);
 
   useEffect(() => {
-    if (mode === 'pinned') panel.current?.focus({ preventScroll: true });
+    if (mode === 'pinned') content.current?.focus({ preventScroll: true });
   }, [mode]);
 
   useEffect(() => {
@@ -65,7 +72,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
     const inside = (target: EventTarget | null) =>
       target instanceof Node && (button.current?.contains(target) || panel.current?.contains(target));
     const closeFromOutside = (event: Event) => {
-      if (!inside(event.target)) setMode('closed');
+      if (!inside(event.target)) close();
     };
     document.addEventListener('pointerdown', closeFromOutside, { signal, capture: true });
     document.addEventListener('focusin', closeFromOutside, { signal });
@@ -73,17 +80,17 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
       if (event.key !== 'Escape') return;
       event.stopPropagation();
       if (inside(document.activeElement)) button.current?.focus();
-      setMode('closed');
+      close();
     }, { signal, capture: true });
     return () => controller.abort();
-  }, [open]);
+  }, [open, close]);
 
   const onPanelKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Tab' || !panel.current) return;
     const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
     const active = document.activeElement;
     if (event.shiftKey) {
-      if (active !== panel.current && active !== items[0]) return;
+      if (items.some((item, index) => index > 0 && item === active)) return;
       event.preventDefault();
       button.current?.focus();
     } else if (items.length === 0 || active === items[items.length - 1]) {
@@ -91,7 +98,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
     } else {
       return;
     }
-    setMode('closed');
+    close();
   };
 
   return (
@@ -121,13 +128,12 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
           role="dialog"
           aria-label={title ? undefined : label}
           aria-labelledby={title ? `${id}-title` : undefined}
-          tabIndex={-1}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={onPanelKeyDown}
           onPointerEnter={hover('peek')}
           onPointerLeave={hover('closed')}
           style={{ left: placement?.left ?? 0, top: placement?.top ?? 0 }}
-          className="fixed z-[70] w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-line-strong bg-surface text-left text-xs font-normal leading-relaxed tracking-normal text-ink-2 shadow-lg outline-none"
+          className="fixed z-[70] w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-line-strong bg-surface text-left text-xs font-normal leading-relaxed tracking-normal text-ink-2 shadow-lg"
         >
           {placement && (
             <span
@@ -136,7 +142,7 @@ export function HelpTip({ label, title, children, className = '' }: HelpTipProps
               className={`absolute size-2 rotate-45 border-line-strong bg-surface ${placement.side === 'bottom' ? '-top-[5px] border-t border-l' : '-bottom-[5px] border-r border-b'}`}
             />
           )}
-          <div className="max-h-[calc(100dvh-1.5rem)] overflow-y-auto px-3.5 py-3">
+          <div ref={content} tabIndex={-1} style={{ maxHeight: placement ? placement.maxHeight - 2 : undefined }} className="fmo-scroll-cue overflow-y-auto overscroll-contain rounded-lg px-3.5 py-3 outline-none">
             {title && <p id={`${id}-title`} className="mb-1 text-sm font-medium text-ink">{title}</p>}
             {children}
           </div>

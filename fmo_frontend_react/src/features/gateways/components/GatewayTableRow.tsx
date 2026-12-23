@@ -43,7 +43,7 @@ export function GatewayTableRow({ gateway, strip, now, dataWindow, windowMinutes
           Node: {shortMiddle(gateway.node_pub_key, 8, 8, '...')}
         </div>
       </td>
-      <td data-tour="gateways-availability" className={cell}>
+      <td data-tour={gateway.coveragePct > 0 ? 'gateways-availability' : undefined} className={cell}>
         <div className="flex items-center justify-between gap-3">
           <span className={`rounded-md px-2.5 py-1 text-xs font-medium ${statusClasses(gateway.status)}`}>
             {gateway.status}
@@ -61,7 +61,7 @@ export function GatewayTableRow({ gateway, strip, now, dataWindow, windowMinutes
           <span>Unknown {formatCompactDuration(gateway.estimatedUnknownMinutes)}</span>
         </div>
       </td>
-      <td data-tour="gateways-activity" className={`${cell} text-ink-2`}>
+      <td data-tour={gateway.realActivityScore !== null ? 'gateways-activity' : undefined} className={`${cell} text-ink-2`}>
         <MobileLabel>Activity</MobileLabel>
         {gateway.realActivityScore !== null ? (
           <>

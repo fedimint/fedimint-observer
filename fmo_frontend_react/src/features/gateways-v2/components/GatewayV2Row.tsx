@@ -44,7 +44,7 @@ export function GatewayV2Row({ gateway, timeWindow, onSelect }: { gateway: Gatew
           <p className={`mt-1 text-xs ${muted}`}>{gateway.api_endpoint.startsWith('iroh:') ? 'Iroh' : 'HTTPS'} gateway</p>
           <p className={`mt-2 break-all font-mono text-xs ${muted}`} title={routing?.lightning_public_key}>Node: {routing ? shortMiddle(routing.lightning_public_key, 10, 8) : 'Awaiting node details'}</p>
         </div>
-        <div data-tour="gateways-v2-availability">
+        <div data-tour={gateway.samples ? 'gateways-v2-availability' : undefined}>
           <div className="flex items-center justify-between gap-2">
             <span className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize ${STATUS_COLORS[gateway.status]}`}>{gateway.status}</span>
             <span className={`text-xs ${muted}`}>{gateway.latency_ms === null ? '—' : `${gateway.latency_ms} ms`}</span>
@@ -53,13 +53,13 @@ export function GatewayV2Row({ gateway, timeWindow, onSelect }: { gateway: Gatew
           <ProbeStrip gateway={gateway} timeWindow={timeWindow} />
           <p className={`mt-1 text-xs ${muted}`}>{gateway.samples.toLocaleString()} checks · Oldest → newest</p>
         </div>
-        <div data-tour="gateways-v2-fees" className="text-xs">
+        <div data-tour={routing ? 'gateways-v2-fees' : undefined} className="text-xs">
           <p className={`mb-2 ${muted}`}>Routing fees</p>
           <p>Send: <span className="font-medium">{formatFee(routing?.send_fee_default)}</span></p>
           <p className="mt-2">Receive: <span className="font-medium">{formatFee(routing?.receive_fee)}</span></p>
           <p className={`mt-2 ${muted}`}>Probed {observedDate(gateway.probed_at)}</p>
         </div>
-        <div data-tour="gateways-v2-contracts" className="text-xs">
+        <div data-tour={routing ? 'gateways-v2-contracts' : undefined} className="text-xs">
           <p className={`mb-2 ${muted}`}>Contract activity ({timeWindow.toUpperCase()})</p>
           {routing ? (
             <>

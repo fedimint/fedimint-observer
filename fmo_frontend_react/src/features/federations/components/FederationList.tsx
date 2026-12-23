@@ -21,12 +21,12 @@ interface FederationListProps {
   secondaryColumn?: 'assets' | 'operational';
 }
 
-/** Column headings over the rows; phones show each row's labels instead */
+/** Column headings over the rows; phones show each row's labels instead, and keep only the session dates heading for its help */
 function FederationListHeader({ secondaryColumn }: { secondaryColumn: 'assets' | 'operational' }) {
   const shutDown = secondaryColumn === 'operational';
   return (
-    <div className={`hidden md:grid bg-surface-2 px-3 sm:px-6 py-3 text-xs text-ink-2 font-medium gap-4 border-y border-line ${shutDown ? 'grid-cols-2' : 'grid-cols-3'}`}>
-      <div className="flex items-center gap-1">Name<TopicHelp topic={HOME_HELP.name} /></div>
+    <div className={`md:grid bg-surface-2 px-3 sm:px-6 py-3 text-xs text-ink-2 font-medium gap-4 border-y border-line ${shutDown ? 'grid-cols-2' : 'hidden grid-cols-3'}`}>
+      <div className="hidden items-center gap-1 md:flex">Name<TopicHelp topic={HOME_HELP.name} /></div>
       <div className="flex items-center gap-1">
         {shutDown ? 'Observed session dates (UTC)' : 'Total assets'}
         <TopicHelp topic={shutDown ? HOME_HELP.sessionDates : HOME_HELP.totalAssets} />

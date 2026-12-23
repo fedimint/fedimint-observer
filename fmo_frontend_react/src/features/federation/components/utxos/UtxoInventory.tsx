@@ -25,7 +25,7 @@ export function UtxoInventory({ utxos, overview, overviewFailed, network }: Utxo
         message="This view compares reconstructed observer history with guardian wallet data. Results may change while history is catching up."
       />
 
-      <section data-tour={utxos.data ? 'utxo-inventory' : undefined} className="overflow-hidden rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(10,17,34,0.04)]">
+      <section data-tour={utxos.totalRows ? 'utxo-inventory' : undefined} className="overflow-hidden rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(10,17,34,0.04)]">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 sm:px-6">
           <div>
             <div className="flex items-center gap-1.5">

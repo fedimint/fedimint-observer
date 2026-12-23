@@ -112,7 +112,7 @@ export function FederationGuardians() {
 
 
         <div className="grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-2">
-          <Card aria-labelledby="connectivity-title" className="min-w-0" tour={live.data ? 'guardians-connectivity' : undefined}>
+          <Card aria-labelledby="connectivity-title" className="min-w-0" tour={live.data && matrix.reporters.length ? 'guardians-connectivity' : undefined}>
             <CardHeader
               id="connectivity-title"
               title="Peer connectivity"

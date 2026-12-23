@@ -75,14 +75,14 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
               value={<span className="tabular">{res.online}<span className="text-ink-3"> / {res.total}</span></span>}
               detail={res.offline > 0 ? `${res.offline} not answering` : res.unknown > 0 ? `${res.unknown} not recently polled` : 'All guardians answering the observer'}
               help={<TopicBody topic={FEDERATION_HELP.reachable} />}
-              tour="fed-reachable"
+              tour={live.data ? 'fed-reachable' : undefined}
             />
             <Kpi
               label="Reachability vs threshold"
               value={<StatusPill tone={state.tone} size="md">{state.label}</StatusPill>}
               detail={`Needs ${res.threshold} of ${res.total} · ${resilienceDetail(res)}`}
               help={<TopicBody topic={FEDERATION_HELP.threshold} />}
-              tour="fed-threshold"
+              tour={live.data ? 'fed-threshold' : undefined}
             />
             <Kpi
               label="Manifold Guardian assignments"
@@ -91,7 +91,7 @@ export function InfrastructureHealth({ federationId, observability, onSelectGuar
                 : <StatusPill tone={binding.tone} size="md">{binding.tone === 'warn' ? 'Failed' : 'None'}</StatusPill>}
               detail={seatBindings.data?.status === 'verified' ? `Verified for ${res.total} ${res.total === 1 ? 'guardian' : 'guardians'}` : binding.label}
               help={<><TopicBody topic={FEDERATION_HELP.manifold} /><p className="mt-1.5">{seatBindingsExplanation(seatBindings.data)}</p></>}
-              tour="fed-manifold"
+              tour={seatBindings.data ? 'fed-manifold' : undefined}
             />
             <Kpi
               label="Last answer"

@@ -9,8 +9,9 @@ const TourOverlay = lazy(() => import('./TourOverlay').then((module) => ({ defau
 function TourLoadError({ onClose }: { onClose: () => void }) {
   return (
     <div role="alert" className="fixed right-3 bottom-3 z-40 flex max-w-[calc(100vw-1.5rem)] items-center gap-3 rounded-xl border border-line-strong bg-surface p-3 text-sm text-ink-2 shadow-xl sm:right-4 sm:bottom-4">
-      The tour could not be loaded. Check your connection and try again.
-      <Button onClick={onClose}>Close</Button>
+      The tour could not be loaded. Check your connection, then reload the page.
+      <Button variant="primary" onClick={() => window.location.reload()}>Reload page</Button>
+      <Button variant="ghost" onClick={onClose}>Close</Button>
     </div>
   );
 }

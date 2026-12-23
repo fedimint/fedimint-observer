@@ -77,8 +77,9 @@ fedimint.org link) per figure, grouped in `homeTopics.ts`,
   what the page knows right now (counts, a status) goes in `TopicHelp`'s
   children. Leave out anything that tells people to hover.
 - A tour step is a topic and a `data-tour` name in `lib/tours.ts`. Put that
-  name on the element only while it shows data, since a step whose element is
-  absent is skipped. `lib/tourRoutes.ts` says which pages have a tour.
+  name on the element only while it shows data (a measured zero counts), since a
+  step whose element is absent is skipped and a list's step points at the first
+  row that has it. `lib/tourRoutes.ts` says which pages have a tour.
 - Whether the first-visit offer was answered is one `localStorage` flag
   (`tourPromptDismissed`). Neither the help nor the tour sends a request, apart
   from loading the tour's own code when a tour starts.

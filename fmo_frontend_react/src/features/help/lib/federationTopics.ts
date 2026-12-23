@@ -1,8 +1,8 @@
-import { DOCS, type HelpTopic } from './topic.ts';
+import { DOCS, POLL_PACE, UPTIME_WEIGHTING, type HelpTopic } from './topic.ts';
 
 export const FEDERATION_HEALTH = {
-  online: 'More guardians answer the observer than consensus needs',
-  degraded: 'Exactly as many guardians answer the observer as consensus needs',
+  online: 'More guardians answer the observer than consensus needs, or a federation\'s only guardian does',
+  degraded: 'Exactly as many guardians answer the observer as consensus needs, in a federation with more than one',
   offline: 'Fewer guardians answer the observer than consensus needs',
 } as const;
 
@@ -25,8 +25,9 @@ const status: HelpTopic = {
 const infrastructure: HelpTopic = {
   title: 'Infrastructure health',
   body: [
-    'How the federation\'s guardians are doing right now. The observer asks every guardian for its status once a minute and shows what came back.',
-    '"Live" means the latest result is less than three minutes old; "Stale" means it is older and may not show current problems.',
+    'How the federation\'s guardians are doing right now. The figures come from the observer\'s own status polls.',
+    POLL_PACE,
+    '"Live" means this page loaded the figures less than three minutes ago; "Stale" means they are older and may not show current problems. A guardian\'s last answer can be older than either.',
   ],
 };
 
@@ -54,7 +55,7 @@ const manifold: HelpTopic = {
 
 const lastAnswer: HelpTopic = {
   title: 'Last answer',
-  body: ['The latest status request any guardian answered. The observer polls every guardian once a minute.'],
+  body: ['The latest status request any guardian answered.', POLL_PACE],
 };
 
 const attention: HelpTopic = {
@@ -68,13 +69,14 @@ const attention: HelpTopic = {
 const availability: HelpTopic = {
   title: 'Guardian availability',
   body: [
-    'Share of the observer\'s status polls each guardian answered. Each block is one period of the selected range, oldest on the left; the percentage on the right covers the whole range.',
+    'Share of the observed time in which each guardian answered the observer. Each block is one period of the selected range, oldest on the left; the percentage on the right covers the whole range.',
+    UPTIME_WEIGHTING,
     'Offline means the guardian did not answer the observer; it is not by itself a federation failure.',
   ],
   terms: [
-    { term: '≥ 98%', text: 'Answered nearly every poll.', swatch: 'ok' },
-    { term: '90–98%', text: 'Missed some polls.', swatch: 'minor' },
-    { term: 'Below 90%', text: 'Missed many polls.', swatch: 'major' },
+    { term: '≥ 98%', text: 'Answered for nearly all of the observed time.', swatch: 'ok' },
+    { term: '90–98%', text: 'Did not answer for some of it.', swatch: 'minor' },
+    { term: 'Below 90%', text: 'Did not answer for more than a tenth of it.', swatch: 'major' },
     { term: 'Offline', text: 'Answered no poll in that period.', swatch: 'down' },
     { term: 'Not polled', text: 'The observer has no polls for that period.', swatch: 'none' },
   ],
@@ -106,15 +108,15 @@ const invite: HelpTopic = {
 const reachability: HelpTopic = {
   title: 'Historical reachability',
   body: [
-    'Guardians answering the observer\'s polls, averaged per period, against the consensus threshold.',
-    'While the line stays above the threshold, enough guardians were answering for the federation to process transactions.',
+    'Guardians answering the observer\'s polls, averaged over each period: a guardian that answered for half of the observed time counts as half.',
+    'The consensus threshold is drawn for reference. An average does not show how many guardians answered at the same moment, so a line above it is no proof that the federation could process transactions.',
   ],
 };
 
 const offlinePeriods: HelpTopic = {
   title: 'Offline periods',
   body: [
-    'Stretches in which a guardian answered none of the observer\'s polls: at least 2 hours in the 24-hour range, 8 hours in the 7-day range and a day in the 30-day range.',
+    'Stretches in which a guardian answered none of the observer\'s polls: at least 2 hours in the 24-hour and 7-day ranges, and a day in the 30-day range.',
     'An ongoing period has no end yet.',
   ],
 };
@@ -130,7 +132,7 @@ const latency: HelpTopic = {
 const activityTotal: HelpTopic = {
   title: 'Total volume and transactions',
   body: [
-    'Volume is the value moved by every transaction the observer has recorded for this federation; switch the metric to see how many transactions there were.',
+    'Volume is the value moved by the transactions the observer has recorded for this federation, without the days the outlier filter leaves out. Switch the metric to see how many transactions there were.',
     'Some payments, like Lightning payments, cause more than one Fedimint transaction, so this counts federation activity, not payments.',
   ],
 };
@@ -152,7 +154,7 @@ const utxos: HelpTopic = {
     'Results may change while the observer\'s history is catching up.',
   ],
   terms: [
-    { term: 'Guardians', text: 'One dot per compared guardian: green when it lists the output as spendable, amber when it lists it in another state, hollow when it does not list it.' },
+    { term: 'Guardians', text: 'One dot per compared guardian: green when it lists the output as spendable or as unconfirmed change, amber when it lists it in another state, hollow when it does not list it.' },
     { term: 'Verified', text: 'Enough guardians list the output as spendable, and it matches the observer\'s history.', swatch: 'ok' },
     { term: 'Pending', text: 'Not settled yet: part of a withdrawal or its change that is still being signed or confirmed, or the observer and the guardians have not caught up with each other. The row says which.', swatch: 'minor' },
     { term: 'Mismatch', text: 'The guardians, the observer\'s history or the Bitcoin chain disagree about the output; the row says how.', swatch: 'down' },

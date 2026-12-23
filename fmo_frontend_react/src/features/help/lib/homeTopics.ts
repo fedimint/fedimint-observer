@@ -60,7 +60,7 @@ const name: HelpTopic = {
   title: 'Name',
   body: ['The name the federation gives itself, with a badge when its state needs a second look.'],
   terms: [
-    { term: 'Warning icon', text: 'Some guardians are offline or out of sync.' },
+    { term: 'Warning icon', text: 'Some guardians, or too many for consensus, are not answering the observer.' },
     { term: 'Migrating', text: 'The federation announced a successor and a date after which it shuts down.' },
     { term: 'Shuts down', text: 'The federation announced an expiry date.' },
     { term: 'Presumed shut down', text: 'No guardian has answered the observer for a while. After 30 days the federation is listed as shut down.' },

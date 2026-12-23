@@ -63,7 +63,7 @@ export function GatewaySummaryBar({ summary, liveCount, switchingWindow }: Gatew
           {summary.unknown > 0 && <span className="inline-flex items-center gap-1.5 text-ink-2"><StatusDot tone="neutral" />{summary.unknown} unknown</span>}
           {summary.retired > 0 && <span className="text-ink-3">{summary.retired} retired</span>}
           <span className="text-ink-2">{summary.vetted} vetted</span>
-          <span data-tour="gateways-uptime" className="inline-flex items-center gap-1 font-semibold text-ink sm:ml-auto">
+          <span data-tour={summary.avg_uptime_pct !== null ? 'gateways-uptime' : undefined} className="inline-flex items-center gap-1 font-semibold text-ink sm:ml-auto">
             {summary.avg_uptime_pct !== null
               ? <span>{summary.avg_uptime_pct.toFixed(1)}% uptime <span className="font-normal text-xs text-ink-3">({(summary.avg_coverage_pct ?? 0).toFixed(0)}% observed)</span></span>
               : 'No uptime data'}

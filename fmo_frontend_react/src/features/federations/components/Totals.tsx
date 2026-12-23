@@ -240,7 +240,7 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
 
   return (
     <dl aria-label="Public federation totals" className="relative z-10 grid grid-cols-2 rounded-2xl border border-line bg-surface xl:grid-cols-[auto_1.5fr_1fr_1fr]">
-      <div data-tour={loadingTotals ? undefined : 'home-federations'} className="col-span-full flex flex-wrap items-center gap-x-2 rounded-t-2xl border-b border-line bg-surface-2/50 px-4 py-1.5 sm:px-6 xl:col-span-1 xl:flex-col xl:flex-nowrap xl:items-start xl:gap-0 xl:rounded-t-none xl:rounded-l-2xl xl:border-r xl:border-b-0 xl:pt-4 xl:pb-3">
+      <div data-tour={breakdown || federationCount != null ? 'home-federations' : undefined} className="col-span-full flex flex-wrap items-center gap-x-2 rounded-t-2xl border-b border-line bg-surface-2/50 px-4 py-1.5 sm:px-6 xl:col-span-1 xl:flex-col xl:flex-nowrap xl:items-start xl:gap-0 xl:rounded-t-none xl:rounded-l-2xl xl:border-r xl:border-b-0 xl:pt-4 xl:pb-3">
         <dt className="order-2 flex min-w-0 items-center gap-0.5 text-xs font-medium text-ink-2 sm:gap-1 sm:text-sm xl:order-none">
           {breakdown ? 'Public Federations' : federationLabel}
           <TopicHelp topic={HOME_HELP.federations} />
@@ -264,7 +264,7 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
         {publicNote && <dd className="order-5 xl:order-none xl:mt-1.5"><SummaryInfo detail={publicNote} disclosure={disclosure} /></dd>}
       </div>
       <SummaryNote label="Coverage details" details={[publicNote]} disclosure={disclosure} />
-      <div data-tour={loadingTotals ? undefined : 'home-custody'} className="relative col-span-2 flex min-w-0 flex-col px-5 pt-3 pb-3 sm:px-6 lg:pt-4 xl:col-span-1 xl:border-r xl:border-line">
+      <div data-tour={assets.kind === 'held' ? 'home-custody' : undefined} className="relative col-span-2 flex min-w-0 flex-col px-5 pt-3 pb-3 sm:px-6 lg:pt-4 xl:col-span-1 xl:border-r xl:border-line">
         <dt className="flex items-center gap-1.5 text-sm font-medium text-ink-2 sm:text-base">
           BTC Custodied
           <TopicHelp topic={HOME_HELP.custody}>{custodyHelp}</TopicHelp>
@@ -301,7 +301,7 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
         className="border-t border-line xl:border-t-0"
         label="Weekly Volume"
         help={HOME_HELP.weeklyVolume}
-        tour={loadingTotals ? undefined : 'home-weekly'}
+        tour={weekly ? 'home-weekly' : undefined}
         activity={weekly}
         loading={loadingTotals}
         trend={weeklyVolumes}
@@ -315,7 +315,7 @@ export function Totals({ data: totals, loading, failed }: ReturnType<typeof useT
         className="border-t border-l border-line xl:border-t-0"
         label="Lifetime Volume"
         help={HOME_HELP.lifetimeVolume}
-        tour={loadingTotals ? undefined : 'home-lifetime'}
+        tour={totals ? 'home-lifetime' : undefined}
         activity={totals ? { num_transactions: totals.tx_count, amount_transferred: totals.tx_volume } : null}
         loading={loadingTotals}
         trend={monthVolumes}

@@ -7,6 +7,7 @@ export interface TourCardPlacement {
   top: number;
   side: TourSide;
   arrow: number | null;
+  maxHeight: number;
 }
 
 export interface TourInsets {
@@ -15,17 +16,20 @@ export interface TourInsets {
 }
 
 const ARROW_INSET = 18;
+const MIN_CARD_HEIGHT = 240;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(min, max), Math.max(min, value));
 }
 
-/** The first side of the target with room for the card: below, above, right, left; otherwise the viewport's bottom right corner */
+/** The first side of the target with room for the card: below, above, right, left; otherwise the viewport's bottom right corner. A card taller than `maxHeight` has to scroll */
 export function placeTourCard(target: Box, card: Size, viewport: Size, insetTop = 0, gap = 14, margin = 12): TourCardPlacement {
   const right = target.left + target.width;
   const bottom = target.top + target.height;
-  const minTop = insetTop + margin;
-  const maxTop = viewport.height - margin - card.height;
+  const minTop = Math.min(insetTop + margin, Math.max(margin, viewport.height - margin - MIN_CARD_HEIGHT));
+  const maxHeight = viewport.height - margin - minTop;
+  const height = Math.min(card.height, maxHeight);
+  const maxTop = viewport.height - margin - height;
   const maxLeft = viewport.width - margin - card.width;
   const centreX = target.left + target.width / 2;
   const centreY = target.top + target.height / 2;
@@ -34,15 +38,15 @@ export function placeTourCard(target: Box, card: Size, viewport: Size, insetTop 
     return { left, arrow: clamp(centreX - left, ARROW_INSET, card.width - ARROW_INSET) };
   };
   const alongY = () => {
-    const top = clamp(centreY - card.height / 2, minTop, maxTop);
-    return { top, arrow: clamp(centreY - top, ARROW_INSET, card.height - ARROW_INSET) };
+    const top = clamp(centreY - height / 2, minTop, maxTop);
+    return { top, arrow: clamp(centreY - top, ARROW_INSET, height - ARROW_INSET) };
   };
 
-  if (bottom + gap + card.height <= viewport.height - margin) return { ...alongX(), top: bottom + gap, side: 'bottom' };
-  if (target.top - gap - card.height >= minTop) return { ...alongX(), top: target.top - gap - card.height, side: 'top' };
-  if (right + gap + card.width <= viewport.width - margin) return { ...alongY(), left: right + gap, side: 'right' };
-  if (target.left - gap - card.width >= margin) return { ...alongY(), left: target.left - gap - card.width, side: 'left' };
-  return { left: Math.max(margin, maxLeft), top: Math.max(minTop, maxTop), side: 'corner', arrow: null };
+  if (bottom + gap + height <= viewport.height - margin) return { ...alongX(), top: bottom + gap, side: 'bottom', maxHeight };
+  if (target.top - gap - height >= minTop) return { ...alongX(), top: target.top - gap - height, side: 'top', maxHeight };
+  if (right + gap + card.width <= viewport.width - margin) return { ...alongY(), left: right + gap, side: 'right', maxHeight };
+  if (target.left - gap - card.width >= margin) return { ...alongY(), left: target.left - gap - card.width, side: 'left', maxHeight };
+  return { left: Math.max(margin, maxLeft), top: Math.max(minTop, maxTop), side: 'corner', arrow: null, maxHeight };
 }
 
 /** How far to scroll so the target sits in the part of the viewport the header and the step card leave free; 0 when it already does */
