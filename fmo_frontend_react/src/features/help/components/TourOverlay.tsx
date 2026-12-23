@@ -10,7 +10,7 @@ import { TopicBody } from './TopicBody';
 
 const EDGE = 16;
 const SCROLL_STEP_PX = 48;
-const TARGET_ATTRIBUTES = ['data-tour', 'class', 'hidden', 'inert', 'aria-hidden'];
+const TARGET_ATTRIBUTES = ['data-tour', 'data-tour-figure', 'class', 'hidden', 'inert', 'aria-hidden'];
 const FOCUSABLE = 'a[href], button:not([disabled])';
 const ARROW: Record<'bottom' | 'top' | 'right' | 'left', string> = {
   bottom: '-top-[5px] border-t border-l',
@@ -67,7 +67,7 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
   const card = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const next = useRef<HTMLButtonElement>(null);
-  const spotted = useRef<HTMLElement | null>(null);
+  const spotted = useRef<{ element: HTMLElement; focus: number } | null>(null);
   const index = step ? steps.indexOf(step) : -1;
   const last = index === steps.length - 1;
 
@@ -92,10 +92,11 @@ export function TourOverlay({ tour, onClose }: TourOverlayProps) {
     const insets = { top: headerBottom + EDGE, bottom: sheet ? size.height + 2 * EDGE : EDGE };
     const framed = framedElement(target, viewport.height, insets);
     const rect = framed.getBoundingClientRect();
-    const replaced = spotted.current !== framed;
-    spotted.current = framed;
-    if (scroll || replaced) {
-      const delta = scrollDelta(rect, viewport.height, insets, Number(framed.dataset.tourFigure) || 0);
+    const focus = Number(framed.dataset.tourFigure) || 0;
+    const moved = spotted.current?.element !== framed || spotted.current.focus !== focus;
+    spotted.current = { element: framed, focus };
+    if (scroll || moved) {
+      const delta = scrollDelta(rect, viewport.height, insets, focus);
       if (delta !== 0) window.scrollBy({ top: delta, behavior: reducedMotion() ? 'auto' : 'smooth' });
     }
     const spot = spotlightBox(rect, viewport, headerBottom);

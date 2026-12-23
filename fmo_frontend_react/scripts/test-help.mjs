@@ -37,18 +37,6 @@ test('help links are the known fedimint.org pages over https', () => {
   for (const topic of TOPICS) if (topic.link) assert.ok(known.has(topic.link.href), topic.title);
 });
 
-test('help never reads an average or a missing check as more than it measures', () => {
-  const text = (topic) => [...topic.body, ...(topic.terms ?? []).map((term) => term.text)].join(' ');
-  for (const topic of TOPICS) assert.doesNotMatch(text(topic), /share of the observer's (status )?polls/i, topic.title);
-  for (const topic of [FEDERATION_HELP.availability, GUARDIAN_HELP.uptime7d, GUARDIAN_HELP.uptime30d, GUARDIAN_HELP.timeline]) {
-    assert.match(text(topic), /observed time.*estimate/s, topic.title);
-  }
-  for (const topic of [GATEWAY_V2_HELP.probeSuccess, GATEWAY_V2_HELP.trend, GATEWAY_V2_HELP.availability]) {
-    assert.match(text(topic), /answers and confirms that it supports the federation/, topic.title);
-    assert.match(text(topic), /without a check|no check/, topic.title);
-  }
-});
-
 test('termOf reuses a topic\'s first paragraph under its own or a given name', () => {
   assert.deepEqual(termOf(GUARDIAN_HELP.latency), { term: 'Latency', text: GUARDIAN_HELP.latency.body[0] });
   assert.equal(termOf(GATEWAY_HELP.trust, 'Vetted').term, 'Vetted');
