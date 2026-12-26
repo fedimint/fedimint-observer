@@ -212,3 +212,79 @@ fn window_estimates_match_the_gateways_page() {
         }
     );
 }
+
+#[tokio::test]
+#[ignore = "requires an empty isolated FMO_TEST_DATABASE"]
+async fn postgres_gateway_activity_follows_each_contract() -> anyhow::Result<()> {
+    let database = std::env::var("FMO_TEST_DATABASE")
+        .expect("Set FMO_TEST_DATABASE to an empty isolated database");
+    let pool = deadpool_postgres::Config {
+        url: Some(database),
+        ..Default::default()
+    }
+    .create_pool(
+        Some(deadpool_postgres::Runtime::Tokio1),
+        tokio_postgres::NoTls,
+    )?;
+    let mut connection = pool.get().await?;
+    let tx = connection.transaction().await?;
+    tx.batch_execute(
+        r#"CREATE TABLE transactions(federation_id BYTEA, txid BYTEA, session_index INTEGER);
+         CREATE TABLE session_times(federation_id BYTEA, session_index INTEGER,
+             estimated_session_timestamp TIMESTAMP);
+         CREATE TABLE transaction_inputs(federation_id BYTEA, txid BYTEA, in_index INTEGER, kind TEXT,
+             ln_contract_id BYTEA);
+         CREATE TABLE transaction_input_details(federation_id BYTEA, txid BYTEA, in_index INTEGER, details JSONB);
+         CREATE TABLE transaction_outputs(federation_id BYTEA, txid BYTEA, out_index INTEGER, kind TEXT,
+             ln_contract_interaction_kind TEXT, ln_contract_id BYTEA, amount_msat BIGINT);
+         CREATE TABLE transaction_output_details(federation_id BYTEA, txid BYTEA, out_index INTEGER, details JSONB);
+         INSERT INTO session_times VALUES
+             ('\x01', 0, '2026-11-01'), ('\x01', 1, '2026-12-01'), ('\x01', 2, NULL), ('\x02', 1, '2026-12-02');
+         INSERT INTO transactions VALUES
+             ('\x01', '\xa0', 0), ('\x01', '\xa1', 1), ('\x01', '\xa2', 1), ('\x01', '\xa3', 2), ('\x02', '\xa1', 1);
+         INSERT INTO transaction_outputs VALUES
+             ('\x01', '\xa0', 0, 'ln', 'fund', '\xc0', 5000),
+             ('\x01', '\xa1', 0, 'ln', 'fund', '\xc1', 1000),
+             ('\x01', '\xa1', 1, 'ln', 'fund', '\xc2', 200),
+             ('\x01', '\xa1', 2, 'ln', 'fund', '\xc3', 30),
+             ('\x01', '\xa1', 3, 'ln', 'fund', '\xc4', NULL),
+             ('\x01', '\xa1', 4, 'ln', 'offer', '\xc3', NULL),
+             ('\x01', '\xa1', 5, 'mint', NULL, NULL, 77),
+             ('\x01', '\xa1', 6, 'ln', 'fund', '\xc5', 900),
+             ('\x01', '\xa2', 0, 'ln', 'cancel', '\xc2', NULL),
+             ('\x01', '\xa2', 1, 'ln', 'cancel', '\xc0', NULL),
+             ('\x01', '\xa2', 2, 'ln', 'fund', '\xc1', 1),
+             ('\x01', '\xa3', 0, 'ln', 'fund', '\xc6', 8000),
+             ('\x02', '\xa1', 0, 'ln', 'fund', '\xc1', 4000);
+         INSERT INTO transaction_output_details
+             SELECT federation_id, txid, out_index, CASE ln_contract_id
+                 WHEN '\xc3' THEN '{"V0":{"Contract":{"contract":{"Incoming":{"gateway_key":"g1"}}}}}'::jsonb
+                 WHEN '\xc4' THEN '{"V0":{"Contract":{"contract":{"Outgoing":{"gateway_key":"g2"}}}}}'::jsonb
+                 WHEN '\xc5' THEN '{"V0":{}}'::jsonb
+                 ELSE '{"V0":{"Contract":{"contract":{"Outgoing":{"gateway_key":"g1"}}}}}'::jsonb END
+             FROM transaction_outputs WHERE ln_contract_interaction_kind = 'fund';
+         INSERT INTO transaction_inputs VALUES
+             ('\x01', '\xa2', 0, 'ln', '\xc1'), ('\x01', '\xa2', 1, 'ln', '\xc2'),
+             ('\x01', '\xa2', 2, 'ln', '\xc3'), ('\x01', '\xa2', 3, 'ln', '\xc0'),
+             ('\x01', '\xa2', 4, 'ln', '\xc4'), ('\x01', '\xa2', 5, 'mint', NULL);
+         INSERT INTO transaction_input_details VALUES
+             ('\x01', '\xa2', 0, '{"V0":{"witness":"07"}}'), ('\x01', '\xa2', 1, '{"V0":{"witness":null}}'),
+             ('\x01', '\xa2', 2, '{"V0":{"witness":null}}'), ('\x01', '\xa2', 3, '{"V0":{"witness":"07"}}');"#,
+    )
+    .await?;
+    let window_start = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
+        .and_then(|day| day.and_hms_opt(0, 0, 0))
+        .expect("valid time");
+    let mut activity: Vec<(String, i64, i64, i64, i64)> = tx
+        .query(GATEWAY_ACTIVITY_SQL, &[&vec![1u8], &window_start])
+        .await?
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
+        .collect();
+    activity.sort();
+    assert_eq!(
+        activity,
+        [("g1".into(), 4, 2, 1, 1231), ("g2".into(), 1, 0, 0, 0)]
+    );
+    Ok(())
+}

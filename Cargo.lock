@@ -2657,6 +2657,7 @@ dependencies = [
  "async-trait",
  "axum 0.7.9",
  "chrono",
+ "deadpool-postgres",
  "fedimint-api-client",
  "fedimint-connectors",
  "fedimint-core",
@@ -2668,6 +2669,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-postgres",
  "tracing",
 ]
 
