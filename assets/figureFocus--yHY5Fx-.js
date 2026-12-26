@@ -1,0 +1,1 @@
+function f(i,r,t){const n=i.filter(e=>e!==null&&Number.isFinite(e)).sort((e,u)=>e-u);if(n.length===0)return 0;const o=n[Math.floor((n.length-1)/2)],s=r>0?Math.min(1,Math.max(0,o/r)):0;return Number(((t.top+t.height*(1-s))/t.of).toFixed(3))}export{f};
