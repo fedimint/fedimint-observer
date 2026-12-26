@@ -239,9 +239,9 @@ async fn postgres_gateway_activity_follows_each_contract() -> anyhow::Result<()>
              ln_contract_interaction_kind TEXT, ln_contract_id BYTEA, amount_msat BIGINT);
          CREATE TABLE transaction_output_details(federation_id BYTEA, txid BYTEA, out_index INTEGER, details JSONB);
          INSERT INTO session_times VALUES
-             ('\x01', 0, '2026-11-01'), ('\x01', 1, '2026-12-02'), ('\x01', 2, NULL), ('\x02', 1, '2026-12-02');
+             ('\x01', 0, '2026-11-01'), ('\x01', 1, '2026-12-01'), ('\x01', 2, NULL), ('\x02', 1, '2026-12-02');
          INSERT INTO transactions VALUES
-             ('\x01', '\xa0', 0), ('\x01', '\xa1', 1), ('\x01', '\xa2', 1), ('\x01', '\xa3', 2), ('\x02', '\xb1', 1);
+             ('\x01', '\xa0', 0), ('\x01', '\xa1', 1), ('\x01', '\xa2', 1), ('\x01', '\xa3', 2), ('\x02', '\xa1', 1);
          INSERT INTO transaction_outputs VALUES
              ('\x01', '\xa0', 0, 'ln', 'fund', '\xc0', 5000),
              ('\x01', '\xa1', 0, 'ln', 'fund', '\xc1', 1000),
@@ -255,7 +255,7 @@ async fn postgres_gateway_activity_follows_each_contract() -> anyhow::Result<()>
              ('\x01', '\xa2', 1, 'ln', 'cancel', '\xc0', NULL),
              ('\x01', '\xa2', 2, 'ln', 'fund', '\xc1', 1),
              ('\x01', '\xa3', 0, 'ln', 'fund', '\xc6', 8000),
-             ('\x02', '\xb1', 0, 'ln', 'fund', '\xc1', 4000);
+             ('\x02', '\xa1', 0, 'ln', 'fund', '\xc1', 4000);
          INSERT INTO transaction_output_details
              SELECT federation_id, txid, out_index, CASE ln_contract_id
                  WHEN '\xc3' THEN '{"V0":{"Contract":{"contract":{"Incoming":{"gateway_key":"g1"}}}}}'::jsonb
