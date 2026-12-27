@@ -2,15 +2,16 @@ pub(crate) mod activity;
 mod activity_metadata;
 pub(crate) mod api_clients;
 mod custody;
-pub mod db;
 pub mod endpoints;
 mod guardians;
+mod ingest;
 pub(crate) mod list;
 mod meta;
-pub(crate) mod nostr;
+mod metadata;
 pub mod observer;
 mod projector;
 mod session;
+mod summary;
 mod transaction;
 
 use axum::extract::{Path, State};
@@ -38,13 +39,12 @@ use crate::{federation, AppState};
 
 pub fn get_federations_routes() -> Router<AppState> {
     Router::new()
+        .merge(crate::recommend::federations_routes())
         .route("/", get(list_observed_federations))
         .route("/", put(add_observed_federation))
         .route("/totals", get(get_federation_totals))
         .route("/activity", get(activity::series))
         .route("/activity/sources", get(activity::sources))
-        // TODO: move to nostr module
-        .route("/nostr/rating", put(publish_rating_event))
         .route("/page", get(list::list_federation_page))
         .route("/:federation_id", get(get_federation_overview))
         .route("/:federation_id/summary", get(list::get_federation_summary))
@@ -156,13 +156,6 @@ async fn get_federation_totals(
     State(state): State<AppState>,
 ) -> crate::error::Result<Json<FedimintTotals>> {
     Ok(state.federation_observer.totals().await?.into())
-}
-
-async fn publish_rating_event(
-    State(state): State<AppState>,
-    Json(event): Json<nostr_sdk::Event>,
-) -> crate::error::Result<()> {
-    Ok(state.federation_observer.submit_rating(event).await?)
 }
 
 #[derive(Deserialize, Debug)]

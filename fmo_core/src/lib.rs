@@ -1,23 +1,19 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use axum::routing::{get, put};
-use axum::Router;
 use clap::Parser;
-use tower_http::cors::CorsLayer;
 use tracing::{info, warn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::meta::{ConsensusMetaCache, MetaOverrideCache};
-use crate::config::{get_config_routes, FederationConfigCache};
+use crate::config::FederationConfigCache;
 use crate::federation::activity::ActivityCache;
-use crate::federation::get_federations_routes;
-use crate::federation::nostr::{get_nostr_federations, publish_federation_event};
 use crate::federation::observer::FederationObserver;
 use crate::module::{ModuleRegistry, ObserverModule, Services};
 
+mod api;
 mod config;
 mod error;
 mod federation;
@@ -27,11 +23,12 @@ mod link_preview;
 mod manifold;
 mod meta;
 pub mod module;
-mod observations;
 mod pagination;
 pub mod public_address;
 pub mod public_http;
+mod recommend;
 mod runtime;
+mod store;
 mod task;
 mod util;
 mod work;
@@ -149,40 +146,11 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
         }),
     );
 
-    let mut app = Router::new()
-        .route("/health", get(|| async { "Server is up and running!" }))
-        .route("/live", get(|| async { "alive" }))
-        .route("/ready", get(http::ready))
-        .route("/metrics", get(http::metrics))
-        .route("/link-preview", get(link_preview::link_preview))
-        .nest("/config", get_config_routes())
-        .nest("/federations", get_federations_routes())
-        .nest("/manifold", manifold::routes())
-        // TODO: move into nostr service/module
-        .route("/nostr/federations", get(get_nostr_federations))
-        .route(
-            "/nostr/federations/page",
-            get(federation::list::list_nostr_federation_page),
-        )
-        .route("/nostr/federations", put(publish_federation_event));
-    if let Some(routes) = modules.federation_routes() {
-        app = app.nest(
-            "/federations/:federation_id",
-            routes.with_state(services.clone()),
-        );
-    }
-    if let Some(routes) = modules.config_routes() {
-        app = app.nest("/config/:invite", routes.with_state(services));
-    }
-    let app = app
-        .layer(axum::middleware::from_fn_with_state(
-            http_metrics.clone(),
-            http::admission,
-        ))
-        .layer(tower_http::compression::CompressionLayer::new())
-        .layer(tower_http::trace::TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
-        .with_state(AppState {
+    let app = api::router(
+        &modules,
+        services,
+        http_metrics.clone(),
+        AppState {
             federation_config_cache: federation_observer.federation_config_cache().clone(),
             meta_override_cache: Default::default(),
             consensus_meta_cache: Default::default(),
@@ -191,7 +159,8 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
             activity_cache: Default::default(),
             link_preview_cache,
             public_origin,
-        });
+        },
+    );
 
     let listener = tokio::net::TcpListener::bind(&args.bind)
         .await

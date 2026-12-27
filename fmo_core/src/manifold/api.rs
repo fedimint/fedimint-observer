@@ -25,9 +25,9 @@ use super::peerbadge::{IssuerRevocationCheck, RevocationKind, RevocationState, T
 use super::seat_bindings::{verify_for_federation, FederationSeats};
 use super::{mg_display_name, SEAT_BINDINGS_OBSERVATION};
 use crate::error::ClientError;
-use crate::federation::db::Federation;
 use crate::federation::observer::FederationObserver;
 use crate::pagination::{keyset_page, KeysetPage, Page};
+use crate::store::db::Federation;
 use crate::AppState;
 
 const LISTED_AFTER_EXPIRY: TimeDelta = TimeDelta::days(7);

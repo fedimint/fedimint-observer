@@ -1030,7 +1030,7 @@ async fn postgres_one_federation_summary_reads_only_its_own_rows() -> anyhow::Re
     assert_eq!(observer.federations(only).await?.len(), 1);
     assert_eq!(observer.get_guardian_health_summary(only).await?.len(), 1);
     assert_eq!(
-        super::wallet_assets(&observer.connection().await?, only)
+        crate::federation::summary::wallet_assets(&observer.connection().await?, only)
             .await?
             .len(),
         1
@@ -1380,7 +1380,7 @@ async fn postgres_invalid_votes_leave_the_session_transaction_usable() -> anyhow
     let mut db = pool.get().await?;
     let tx = db.transaction().await?;
     tx.batch_execute("CREATE TEMP TABLE sessions (federation_id bytea, session_index int, time_vote_ceiling bigint); CREATE TEMP TABLE unix_time_votes (federation_id bytea, session_index int, item_index int, proposer int, time_vote bigint, module_instance_id int, time_vote_ceiling bigint, PRIMARY KEY (federation_id,session_index,item_index)); CREATE TEMP TABLE block_height_votes (federation_id bytea, session_index int, item_index int, proposer int, height_vote int)").await?;
-    let at = super::CiPosition {
+    let at = crate::store::rows::CiPosition {
         federation_id: endpoint_test_config().0,
         session_index: 0,
         item_index: 0,
@@ -1394,11 +1394,11 @@ async fn postgres_invalid_votes_leave_the_session_transaction_usable() -> anyhow
     )
     .await?;
     for time in [0, u64::MAX, 1_700_000_001] {
-        assert!(!super::insert_unix_time_vote(&tx, &at, 5, time).await?);
+        assert!(!crate::store::rows::insert_unix_time_vote(&tx, &at, 5, time).await?);
     }
-    assert!(!super::insert_block_height_vote(&tx, &at, u32::MAX).await?);
-    assert!(super::insert_block_height_vote(&tx, &at, 100).await?);
-    assert!(super::insert_unix_time_vote(&tx, &at, 5, 1_700_000_000).await?);
+    assert!(!crate::store::rows::insert_block_height_vote(&tx, &at, u32::MAX).await?);
+    assert!(crate::store::rows::insert_block_height_vote(&tx, &at, 100).await?);
+    assert!(crate::store::rows::insert_unix_time_vote(&tx, &at, 5, 1_700_000_000).await?);
     assert_eq!(
         tx.query_one("SELECT height_vote FROM block_height_votes", &[])
             .await?
@@ -1554,7 +1554,8 @@ async fn postgres_a_negative_ledger_balance_is_unknown_without_failing_the_other
     drop(connection);
     let observer = endpoint_test_observer(pool).await?;
 
-    let legacy = super::wallet_assets(&observer.connection().await?, None).await?;
+    let legacy =
+        crate::federation::summary::wallet_assets(&observer.connection().await?, None).await?;
     assert_eq!(
         legacy,
         std::collections::HashMap::from([
@@ -1947,7 +1948,7 @@ async fn postgres_custody_samples_count_a_lagging_federation_as_unknown() -> any
             (Some(FederationHealth::Offline), offline),
         ] {
             let summary = health.map(|health| BTreeMap::from([(lagging_partial_id, health)]));
-            let covered = super::covered_wallet_assets(
+            let covered = crate::federation::summary::covered_wallet_assets(
                 &connection,
                 &federations,
                 Some(lagging_partial_id),
@@ -2103,7 +2104,7 @@ async fn postgres_custody_estimates_count_a_lagging_federation_as_unknown() -> a
 async fn only_the_next_session_is_fetched_while_fetches_fail() {
     use futures::FutureExt;
 
-    let gate = super::SessionFetchGate::new(10);
+    let gate = crate::federation::ingest::SessionFetchGate::new(10);
     gate.report_session_count(20);
     assert!(gate.wait_turn(12).now_or_never().is_some());
 
@@ -2124,7 +2125,7 @@ async fn only_the_next_session_is_fetched_while_fetches_fail() {
 async fn only_sessions_the_guardians_closed_are_fetched_ahead() {
     use futures::FutureExt;
 
-    let gate = super::SessionFetchGate::new(10);
+    let gate = crate::federation::ingest::SessionFetchGate::new(10);
     assert_eq!(gate.session_count_needed(None).now_or_never(), Some(10));
     assert!(
         gate.session_count_needed(Some(10)).now_or_never().is_none(),
@@ -2162,7 +2163,7 @@ async fn only_sessions_the_guardians_closed_are_fetched_ahead() {
 
 #[test]
 fn the_session_count_is_what_a_threshold_of_guardians_closed() {
-    use super::answerable_session_count;
+    use crate::federation::ingest::answerable_session_count;
 
     assert_eq!(answerable_session_count(vec![10, 12, 11, 12], 4), Some(11));
     assert_eq!(
@@ -2186,7 +2187,7 @@ fn the_session_count_is_what_a_threshold_of_guardians_closed() {
 }
 
 struct FakeGuardians {
-    gate: super::SessionFetchGate,
+    gate: crate::federation::ingest::SessionFetchGate,
     counts: [Option<(Duration, u64)>; 4],
     closed: u64,
     count_requests: std::sync::Mutex<Vec<PeerId>>,
@@ -2197,7 +2198,7 @@ struct FakeGuardians {
 impl FakeGuardians {
     fn new(next_session: u64, closed: u64, counts: [Option<(Duration, u64)>; 4]) -> Self {
         Self {
-            gate: super::SessionFetchGate::new(next_session),
+            gate: crate::federation::ingest::SessionFetchGate::new(next_session),
             counts,
             closed,
             count_requests: Default::default(),
@@ -2217,8 +2218,8 @@ impl FakeGuardians {
                 tokio::time::sleep(FETCH).await;
                 (session_index, ())
             })
-            .buffered(super::MAX_SESSION_FETCHES);
-        super::sync_sessions(
+            .buffered(crate::federation::ingest::MAX_SESSION_FETCHES);
+        crate::federation::ingest::sync_sessions(
             &self.gate,
             &(0..4).map(PeerId::from).collect::<Vec<_>>(),
             |peer_id| {
@@ -2317,7 +2318,7 @@ async fn a_later_session_count_widens_the_fetch_window() {
     );
 
     assert!(tokio::time::timeout(late, &mut sync).await.is_err());
-    let window = 100..100 + super::MAX_SESSION_FETCHES as u64;
+    let window = 100..100 + crate::federation::ingest::MAX_SESSION_FETCHES as u64;
     assert_eq!(guardians.fetched(), window.collect::<Vec<_>>());
     assert_eq!(guardians.count_requests(3), 1);
 }
@@ -2344,7 +2345,7 @@ async fn a_late_session_count_still_helps_once_its_session_is_stored() {
     assert_eq!(guardians.fetched(), [100, 101]);
 
     assert!(tokio::time::timeout(late, &mut sync).await.is_err());
-    let asked_ahead = 100..101 + super::MAX_SESSION_FETCHES as u64;
+    let asked_ahead = 100..101 + crate::federation::ingest::MAX_SESSION_FETCHES as u64;
     assert_eq!(guardians.fetched(), asked_ahead.collect::<Vec<_>>());
     assert_eq!(guardians.count_requests(3), 1);
 }
@@ -2354,7 +2355,7 @@ async fn a_guardian_whose_session_count_timed_out_is_asked_again_for_the_next_se
     let guardians = FakeGuardians::new(10, 10, [Some((PROMPT, 10)), None, None, None]);
     let mut sync = Box::pin(guardians.sync());
 
-    let timed_out = super::SESSION_COUNT_TIMEOUT + Duration::from_secs(1);
+    let timed_out = crate::federation::ingest::SESSION_COUNT_TIMEOUT + Duration::from_secs(1);
     assert!(tokio::time::timeout(timed_out, &mut sync).await.is_err());
     assert_eq!(
         guardians.count_requests(3),
@@ -2370,9 +2371,9 @@ async fn a_guardian_whose_session_count_timed_out_is_asked_again_for_the_next_se
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_store_ends_the_sync_while_a_session_count_is_pending() {
-    let gate = super::SessionFetchGate::new(10);
+    let gate = crate::federation::ingest::SessionFetchGate::new(10);
     let guardians = [PeerId::from(0)];
-    let sync = super::sync_sessions(
+    let sync = crate::federation::ingest::sync_sessions(
         &gate,
         &guardians,
         |_| std::future::pending(),
