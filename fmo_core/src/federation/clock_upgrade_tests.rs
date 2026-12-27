@@ -12,9 +12,9 @@ use fedimint_core::PeerId;
 use fedimint_wallet_common::{WalletCommonInit, WalletConsensusItem};
 
 use super::{endpoint_test_config, endpoint_test_observer};
-use crate::federation::db::Federation;
 use crate::federation::observer::FederationObserver;
 use crate::module::{InputSummary, ModuleRegistry, ObserverModule, OutputSummary};
+use crate::store::db::Federation;
 
 const CLOCK_KIND: ModuleKind = ModuleKind::from_static_str("test_clock");
 const SELECTED_TIME: u32 = 1_704_067_200;
@@ -177,7 +177,7 @@ async fn postgres_clock_registration_repairs_populated_upgrades() -> anyhow::Res
     ))
     .await?;
     const CLOCK_VERSION: usize = 14;
-    let migrations = super::super::CORE_MIGRATIONS;
+    let migrations = crate::store::schema::CORE_MIGRATIONS;
     for migration in &migrations[..CLOCK_VERSION] {
         let tx = db.transaction().await?;
         tx.batch_execute(

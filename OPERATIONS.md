@@ -33,7 +33,7 @@ just run
 
 1. Take a database backup and verify a restore in an isolated database.
 2. Stop the existing collector and start the updated one. It applies the core
-   schema (currently v15) and the module migrations. Populated databases upgrade
+   schema (currently v16) and the module migrations. Populated databases upgrade
    from core v11 or newer; older ones need the previous release's migrations
    first. Each collector that takes the worker lease claims a new guardian-route
    write epoch, and PostgreSQL rejects route writes from the previous collector
@@ -97,8 +97,9 @@ just run
    times by primary key; the date is only known after those lookups. On
    staging (3,411 wallet and 270 Wallet v2 items) that is 0.4 s with a warm
    cache and up to 3.5 s cold, once an hour in a read-only transaction.
-4. Check `/ready`, then start API replicas with the same binary and module set,
-   and deploy the matching frontend.
+4. Check `/ready`, then start API replicas with the same binary, module set and
+   sources file (see [Data sources](#data-sources)), and deploy the matching
+   frontend.
 5. Downgrading the binary after migration is refused. Roll back by restoring a
    verified backup, or ship a forward fix.
 
@@ -199,6 +200,30 @@ gateways per federation module instance, and probe history kept for
 activity is attributed by the module key a gateway reports about itself, which
 the observer cannot verify; a key claimed by more than one gateway is shown as
 contested and credited to neither.
+
+## Data sources
+
+Services outside the build push observations about federations to
+`PUT /sources/:source/federations/:federation_id/:kind` (see `ARCHITECTURE.md`).
+Push sources are declared at deploy time:
+
+| Environment variable | Default | Purpose |
+| --- | ---: | --- |
+| `FO_SOURCES_FILE` | unset | Path of the JSON document declaring the push sources and their kinds (format in `fmo_core/src/source/config.rs`); unset declares none |
+| `FO_SOURCE_TOKEN_<ID>` | none | Bearer token of the push source `<id>`, its id in upper case (`FO_SOURCE_TOKEN_UPTIME_PROBE`); 32 to 512 bytes, for example from `openssl rand -hex 32` |
+
+The file holds no secrets; the tokens do, so keep them out of it and out of
+logs. Startup fails if a declared source has no token or a short one.
+
+Give the collector and every API replica the same sources file and tokens. Any
+instance accepts pushes and serves `GET /federations/:id/sources`, so a replica
+without them answers that source's pushes with `401` and leaves its public
+observations out. The collector deletes observations past their kind's
+retention, and those of sources or kinds it no longer declares 30 days after
+their last write; it does so whether or not it declares any sources. `/metrics`
+counts each source's writes in
+`fmo_source_observations_total{source,result}`, with `result` one of `stored`,
+`superseded` or `rejected`.
 
 ## Egress policy
 

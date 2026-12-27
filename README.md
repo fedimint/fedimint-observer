@@ -40,6 +40,8 @@ This service is already used by [bitcoinmints.com](https://bitcoinmints.com/?tab
 be considered kinda stable.
 
 ## Development
+[ARCHITECTURE.md](ARCHITECTURE.md) describes how the code is laid out, how data moves through it and where new code belongs.
+
 Fedimint Observer comes with a [Nix](https://nixos.org/) development environment (`nix develop`) providing Rust, `just`, and local PostgreSQL (`PGHOST`, `PGPORT`, and `PGUSER` are exported automatically).
 
 ### Backend & local database

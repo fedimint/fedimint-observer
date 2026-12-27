@@ -13,15 +13,18 @@ use tokio_postgres::error::SqlState;
 use tracing::{info, info_span, Instrument};
 
 use crate::error::ClientError;
-use crate::federation::observer::{
-    insert_block_height_vote, insert_consensus_item, insert_input_details, insert_output_details,
-    insert_unix_time_vote, CiPosition, FederationObserver, SyncProgress,
-};
-use crate::federation::{db, instance_to_kind};
+use crate::federation::instance_to_kind;
+use crate::federation::observer::FederationObserver;
 use crate::module::{
     module_instance_id, CiMeta, DbTransaction, ItemMeta, ObserverModule, ProcessCtx,
 };
+use crate::store::db;
+use crate::store::rows::{
+    insert_block_height_vote, insert_consensus_item, insert_input_details, insert_output_details,
+    insert_unix_time_vote, CiPosition,
+};
 use crate::task::supervise;
+use crate::util::SyncProgress;
 
 const BATCH_SESSIONS: i64 = 100;
 /// Every store and reset wakes it; this is a safety net.
@@ -301,6 +304,21 @@ impl FederationObserver {
             }
         );
         Ok(())
+    }
+
+    /// A repair's durable request is deleted once its rebuild is done.
+    pub(super) async fn repair_session_times(self) -> anyhow::Result<()> {
+        let mut wakeup = self.work_notifications.subscribe("session-time-repair");
+        loop {
+            wakeup.borrow_and_update();
+            let permit = self.work_budget.acquire().await?;
+            let repaired = self.process_session_time_repair().await?;
+            drop(permit);
+            if repaired {
+                continue;
+            }
+            wakeup.changed().await?;
+        }
     }
 
     pub(super) async fn process_session_time_repair(&self) -> anyhow::Result<bool> {

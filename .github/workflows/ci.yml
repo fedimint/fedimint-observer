@@ -53,7 +53,7 @@ jobs:
       - uses: cachix/install-nix-action@v27
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Test v2 migrations, accounting replay and instance pagination
+      - name: Test v2 migrations, accounting replay, instance pagination and source observations
         env:
           FMO_TEST_DATABASE: postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/observer_v2_test
         run: |

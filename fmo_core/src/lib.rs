@@ -1,23 +1,21 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
-use axum::routing::{get, put};
-use axum::Router;
 use clap::Parser;
-use tower_http::cors::CorsLayer;
 use tracing::{info, warn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::meta::{ConsensusMetaCache, MetaOverrideCache};
-use crate::config::{get_config_routes, FederationConfigCache};
+use crate::config::FederationConfigCache;
 use crate::federation::activity::ActivityCache;
-use crate::federation::get_federations_routes;
-use crate::federation::nostr::{get_nostr_federations, publish_federation_event};
 use crate::federation::observer::FederationObserver;
 use crate::module::{ModuleRegistry, ObserverModule, Services};
+use crate::source::{ObservationSource, SourceRegistry};
 
+mod api;
 mod config;
 mod error;
 mod federation;
@@ -27,11 +25,13 @@ mod link_preview;
 mod manifold;
 mod meta;
 pub mod module;
-mod observations;
 mod pagination;
 pub mod public_address;
 pub mod public_http;
+mod recommend;
 mod runtime;
+pub mod source;
+mod store;
 mod task;
 mod util;
 mod work;
@@ -57,6 +57,11 @@ struct Args {
 
     #[arg(long, env = "FO_PUBLIC_URL")]
     public_url: Option<String>,
+
+    /// JSON file declaring the sources that push observations over HTTP
+    #[arg(long, env = "FO_SOURCES_FILE")]
+    sources_file: Option<PathBuf>,
+
     #[command(flatten)]
     runtime: runtime::RuntimeOptions,
 }
@@ -84,6 +89,7 @@ impl FedimintObserver {
 #[derive(Default)]
 pub struct FedimintObserverBuilder {
     modules: Vec<Arc<dyn ObserverModule>>,
+    sources: Vec<Arc<dyn ObservationSource>>,
 }
 
 impl FedimintObserverBuilder {
@@ -92,13 +98,21 @@ impl FedimintObserverBuilder {
         self
     }
 
+    pub fn with_source(mut self, source: impl ObservationSource) -> Self {
+        self.sources.push(Arc::new(source));
+        self
+    }
+
     /// Parses the command line and environment.
     pub async fn run(self) -> anyhow::Result<()> {
-        run(ModuleRegistry::new(self.modules)?).await
+        run(ModuleRegistry::new(self.modules)?, self.sources).await
     }
 }
 
-async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
+async fn run(
+    modules: ModuleRegistry,
+    mut sources: Vec<Arc<dyn ObservationSource>>,
+) -> anyhow::Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let args = Args::parse();
     args.runtime.validate()?;
@@ -119,10 +133,20 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
         )
         .init();
 
+    if let Some(path) = &args.sources_file {
+        sources.extend(
+            source::load_push_sources(path, |name| std::env::var(name).ok())?
+                .into_iter()
+                .map(|source| Arc::new(source) as Arc<dyn ObservationSource>),
+        );
+    }
+    let sources = SourceRegistry::new(sources)?;
+
     info!(
         "Observing modules {:?}",
         modules.kinds().collect::<Vec<_>>()
     );
+    info!("Data sources {:?}", sources.ids().collect::<Vec<_>>());
     if args.admin_auth.len() < 16 {
         warn!("FO_ADMIN_AUTH is shorter than 16 characters; use a long random secret");
     }
@@ -133,6 +157,7 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
         &args.admin_auth,
         &args.mempool_url,
         modules.clone(),
+        sources,
         &args.runtime,
     )
     .await?;
@@ -149,40 +174,11 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
         }),
     );
 
-    let mut app = Router::new()
-        .route("/health", get(|| async { "Server is up and running!" }))
-        .route("/live", get(|| async { "alive" }))
-        .route("/ready", get(http::ready))
-        .route("/metrics", get(http::metrics))
-        .route("/link-preview", get(link_preview::link_preview))
-        .nest("/config", get_config_routes())
-        .nest("/federations", get_federations_routes())
-        .nest("/manifold", manifold::routes())
-        // TODO: move into nostr service/module
-        .route("/nostr/federations", get(get_nostr_federations))
-        .route(
-            "/nostr/federations/page",
-            get(federation::list::list_nostr_federation_page),
-        )
-        .route("/nostr/federations", put(publish_federation_event));
-    if let Some(routes) = modules.federation_routes() {
-        app = app.nest(
-            "/federations/:federation_id",
-            routes.with_state(services.clone()),
-        );
-    }
-    if let Some(routes) = modules.config_routes() {
-        app = app.nest("/config/:invite", routes.with_state(services));
-    }
-    let app = app
-        .layer(axum::middleware::from_fn_with_state(
-            http_metrics.clone(),
-            http::admission,
-        ))
-        .layer(tower_http::compression::CompressionLayer::new())
-        .layer(tower_http::trace::TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
-        .with_state(AppState {
+    let app = api::router(
+        &modules,
+        services,
+        http_metrics.clone(),
+        AppState {
             federation_config_cache: federation_observer.federation_config_cache().clone(),
             meta_override_cache: Default::default(),
             consensus_meta_cache: Default::default(),
@@ -191,7 +187,8 @@ async fn run(modules: ModuleRegistry) -> anyhow::Result<()> {
             activity_cache: Default::default(),
             link_preview_cache,
             public_origin,
-        });
+        },
+    );
 
     let listener = tokio::net::TcpListener::bind(&args.bind)
         .await

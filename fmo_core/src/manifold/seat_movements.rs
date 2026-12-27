@@ -13,9 +13,9 @@ use tokio_postgres::Client;
 use super::seat_bindings::{verify_for_federation, FederationSeats, SEAT_BINDINGS_META_KEY};
 use super::{mg_display_name, SEAT_BINDINGS_OBSERVATION};
 use crate::error::ClientError;
-use crate::federation::db::Federation;
 use crate::module::Services;
 use crate::pagination::{decode_cursor, encode_cursor, Page};
+use crate::store::db::Federation;
 use crate::AppState;
 
 pub(crate) async fn save_seat_bindings_observation(

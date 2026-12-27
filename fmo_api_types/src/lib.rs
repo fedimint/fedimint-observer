@@ -857,3 +857,12 @@ pub struct FlipProvider {
     pub credential: TrustCredential,
     pub confirmed_federations: Vec<serde_json::Value>,
 }
+
+/// The newest observation of one kind from a data source.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourceObservation {
+    pub source: String,
+    pub kind: String,
+    pub observed_at: DateTime<Utc>,
+    pub data: serde_json::Value,
+}

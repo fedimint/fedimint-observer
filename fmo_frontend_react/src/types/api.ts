@@ -559,3 +559,10 @@ export interface ManifoldSeatMovementsPage {
   next_after: string | null;
   total: number;
 }
+
+export interface SourceObservation {
+  source: string;
+  kind: string;
+  observed_at: string;
+  data: Record<string, unknown>;
+}

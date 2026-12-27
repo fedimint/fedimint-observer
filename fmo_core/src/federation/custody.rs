@@ -1,22 +1,33 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Bound, RangeInclusive};
+use std::time::Duration;
 
 use anyhow::Context;
-use chrono::{NaiveDate, NaiveDateTime, Utc};
+use chrono::{Days, NaiveDate, NaiveDateTime, Utc};
 use deadpool_postgres::GenericClient;
 use fedimint_core::config::FederationId;
 use fedimint_core::encoding::Encodable;
 use fedimint_core::{Amount, NumPeers};
 use fmo_api_types::FederationHealth;
+use tokio::time::sleep;
+use tokio_postgres::IsolationLevel;
+use tracing::{debug, info, warn};
 
-use super::db::Federation;
 use super::guardians::MAX_HEALTH_ROUND;
 use super::list::{self, ActiveAssets};
-use super::observer::{federation_filter, federation_id_from_db};
+use super::observer::{query_federations, FederationObserver};
+use super::summary::{
+    expiry_timestamp, query_meta_observations, wallet_assets, ACTIVE_ASSETS_DEADLINE,
+};
+use crate::store::db::Federation;
+use crate::store::rows::{federation_filter, federation_id_from_db};
+use crate::util::query_value;
 
 #[cfg(test)]
 mod tests;
 
+const CUSTODY_SAMPLE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+pub(super) const CUSTODY_HISTORY_DAYS: i32 = 90;
 /// Rollbacks below zero kept for the log; the rest are only counted
 const MAX_INCONSISTENT_EXAMPLES: usize = 8;
 
@@ -515,4 +526,170 @@ pub(crate) async fn store(
         )
         .await?;
     Ok(())
+}
+
+impl FederationObserver {
+    pub(super) async fn sample_custody(self) -> anyhow::Result<()> {
+        loop {
+            let health = self.get_guardian_health_summary(None).await?;
+            self.record_custody_sample(&health).await?;
+            sleep(CUSTODY_SAMPLE_INTERVAL).await;
+        }
+    }
+
+    /// Stores the sample under its balance snapshot's UTC day unless no active
+    /// federation reported a balance; returns the snapshot time
+    pub(super) async fn record_custody_sample(
+        &self,
+        health: &BTreeMap<FederationId, FederationHealth>,
+    ) -> anyhow::Result<chrono::DateTime<Utc>> {
+        let (assets, observed_at) =
+            tokio::time::timeout(ACTIVE_ASSETS_DEADLINE, self.active_assets_at(health))
+                .await
+                .context("Custody sample timed out")??;
+        if assets.reporting == 0 {
+            return Ok(observed_at);
+        }
+        self.connection()
+            .await?
+            .execute(
+                "INSERT INTO observer_daily_custody
+                     (day, observed_at, assets_msat, reporting, unknown, observed_federations)
+                 VALUES ($1, $2, $3, $4, $5, (SELECT count(*) FROM federations))
+                 ON CONFLICT (day) DO UPDATE SET observed_at = EXCLUDED.observed_at,
+                     assets_msat = EXCLUDED.assets_msat, reporting = EXCLUDED.reporting,
+                     unknown = EXCLUDED.unknown, observed_federations = EXCLUDED.observed_federations,
+                     estimated = false
+                 WHERE observer_daily_custody.estimated
+                    OR observer_daily_custody.observed_at < EXCLUDED.observed_at",
+                &[
+                    &observed_at.date_naive(),
+                    &observed_at,
+                    &i64::try_from(assets.held.msats)?,
+                    &i64::try_from(assets.reporting)?,
+                    &i64::try_from(assets.unknown)?,
+                ],
+            )
+            .await?;
+        Ok(observed_at)
+    }
+
+    pub(super) async fn estimate_custody_history(self) -> anyhow::Result<()> {
+        loop {
+            self.estimate_custody(Utc::now().date_naive()).await?;
+            sleep(CUSTODY_SAMPLE_INTERVAL).await;
+        }
+    }
+
+    /// Rebuilds unsampled past days in the window from today's balances
+    pub(super) async fn estimate_custody(&self, today: NaiveDate) -> anyhow::Result<()> {
+        let last = today.pred_opt().context("Custody day out of range")?;
+        let first = today
+            .checked_sub_days(Days::new(u64::try_from(CUSTODY_HISTORY_DAYS)?))
+            .context("Custody day out of range")?;
+
+        let mut connection = self.connection().await?;
+        let transaction = connection
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await?;
+        let pending = query_value::<bool>(
+            &transaction,
+            "SELECT EXISTS (SELECT 1 FROM session_time_repairs
+                            WHERE block_height = -1 OR attempted_at IS NOT NULL)",
+            &[],
+        )
+        .await?;
+        if pending {
+            info!("Session times are being rebuilt; custody estimates wait for the next run");
+            return Ok(());
+        }
+        let federations = query_federations(&transaction, None).await?;
+        let mut metas = query_meta_observations(&transaction, None).await?;
+        let legacy = wallet_assets(&transaction, None).await?;
+        let mut flows = daily_flows(&transaction, first).await?;
+        let mut coverage = session_coverage(&transaction, &federations, first, last).await?;
+        let mut polled = HashMap::new();
+        for module in self
+            .modules()
+            .modules()
+            .filter(|module| module.reports_assets())
+        {
+            polled.insert(
+                module.kind().to_string(),
+                module
+                    .daily_balances(&transaction, &federations, first, last)
+                    .await?,
+            );
+        }
+        transaction.commit().await?;
+
+        let sources = federations
+            .iter()
+            .map(|federation| {
+                let id = federation.federation_id;
+                let day_coverage = coverage.remove(&id).unwrap_or_default();
+                CustodySource {
+                    balance: legacy.get(&id).copied().unwrap_or(Some(Amount::ZERO)),
+                    polled: self.polled_balances(federation, &polled),
+                    expiry: expiry_timestamp(metas.remove(&id).as_ref(), federation),
+                    flows: flows.remove(&id).unwrap_or_default(),
+                    active_days: day_coverage.active,
+                    covered_days: day_coverage.covered,
+                }
+            })
+            .collect::<Vec<_>>();
+        let estimates = estimate(&sources, first..=last)?;
+        if estimates.inconsistent > 0 {
+            let examples = estimates
+                .examples
+                .iter()
+                .map(|example| {
+                    format!(
+                        "{} on {}: {} msat",
+                        federations[example.source].federation_id, example.day, example.msats
+                    )
+                })
+                .collect::<Vec<_>>();
+            warn!(
+                count = estimates.inconsistent,
+                ?examples,
+                "Custody rollback went below zero; those federations count as unknown on those days"
+            );
+        }
+        let transaction = connection.transaction().await?;
+        store(&transaction, first..=last, &estimates.days).await?;
+        transaction.commit().await?;
+        debug!(days = estimates.days.len(), "Estimated custody history");
+        Ok(())
+    }
+
+    /// What the federation's live-polled modules held at the end of each day:
+    /// `None` without such a module, and only the days every one of them can
+    /// show, so a module missing from this build leaves every day unknown
+    pub(super) fn polled_balances(
+        &self,
+        federation: &Federation,
+        histories: &HashMap<String, HashMap<FederationId, BTreeMap<NaiveDate, Amount>>>,
+    ) -> Option<BTreeMap<NaiveDate, Amount>> {
+        let mut kinds = self.polled_custody_kinds(federation).into_iter();
+        let history = |kind: String| {
+            histories
+                .get(&kind)
+                .and_then(|federations| federations.get(&federation.federation_id))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut total = history(kinds.next()?);
+        for kind in kinds {
+            let other = history(kind);
+            total = total
+                .into_iter()
+                .filter_map(|(day, amount)| Some((day, amount.checked_add(*other.get(&day)?)?)))
+                .collect();
+        }
+        Some(total)
+    }
 }

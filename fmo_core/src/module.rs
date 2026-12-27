@@ -17,9 +17,9 @@ use fedimint_core::{Amount, OutPoint, PeerId, TransactionId};
 
 pub use crate::config::INVITE_FETCH_TIMEOUT;
 pub use crate::error::{AppError as ApiError, ClientError, Result as ApiResult};
-pub use crate::federation::db::Federation;
 use crate::federation::observer::FederationObserver;
 pub use crate::pagination::{key_text, keyset_page, KeysetPage, Page};
+pub use crate::store::db::Federation;
 pub use crate::util::{module_instance_id, query, query_one, query_opt, query_value};
 
 pub type DbTransaction<'a> = deadpool_postgres::Transaction<'a>;
@@ -92,6 +92,11 @@ impl Services {
     /// A pooled database connection
     pub async fn connection(&self) -> anyhow::Result<deadpool_postgres::Object> {
         self.0.connection().await
+    }
+
+    /// The build's data sources, see [`crate::source`]
+    pub(crate) fn sources(&self) -> &crate::source::SourceRegistry {
+        self.0.sources()
     }
 
     /// Connections to federations' guardians
