@@ -10,10 +10,15 @@ members = [
     "fmo_modules/fmo_module_wallet",
     "fmo_server",
 ]
-# Builds only with --features stability_pool_v1, see its Cargo.toml
 exclude = ["fmo_modules/fmo_module_stability_pool"]
 
 resolver = "2"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [workspace.dependencies]
 fedimint-api-client = { version = "0.12.0", git = "https://github.com/fedimint/fedimint", tag = "v0.12.0" }

@@ -1,5 +1,4 @@
-//! Core's database schema: its migrations, the schemas and migrations of the
-//! build's modules, and the materialized views they declare.
+//! Core and module migrations, and the refresh of materialized views.
 
 use std::time::{Duration, Instant};
 
@@ -10,9 +9,7 @@ use crate::federation::observer::FederationObserver;
 use crate::module::schema_name;
 use crate::util::query_value;
 
-// Older SQL is retained for new databases; populated databases upgrade from
-// v11.
-const CORE_MIGRATIONS: &[&str] = &[
+pub(crate) const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v0.sql"),
     include_str!("../../schema/v1.sql"),
     include_str!("../../schema/v2.sql"),
@@ -26,22 +23,37 @@ const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v10.sql"),
     include_str!("../../schema/v11.sql"),
     include_str!("../../schema/v12.sql"),
+    include_str!("../../schema/v13.sql"),
+    include_str!("../../schema/v14.sql"),
+    include_str!("../../schema/v15.sql"),
 ];
 
-/// Core migrations a database of this build has applied
-pub(crate) fn core_schema_version() -> i32 {
-    CORE_MIGRATIONS.len() as i32 - 1
-}
-
 impl FederationObserver {
-    /// Whether core's schema (the first on the search path) has the table,
-    /// for telling released migrations from pre-release ones of the same
-    /// number
-    async fn has_table(&self, table: &str) -> anyhow::Result<bool> {
+    /// Whether the v12 database has `session_time_repairs`.
+    async fn has_session_time_repair_schema(&self) -> anyhow::Result<bool> {
         query_value(
             &self.connection().await?,
-            "SELECT to_regclass($1) IS NOT NULL",
-            &[&table],
+            "SELECT to_regclass('session_time_repairs') IS NOT NULL",
+            &[],
+        )
+        .await
+    }
+
+    /// Whether v13 is this release's rather than a pre-release one
+    async fn has_guardian_endpoint_fence_schema(&self) -> anyhow::Result<bool> {
+        query_value(
+            &self.connection().await?,
+            "SELECT to_regclass('guardian_endpoint_write_state') IS NOT NULL",
+            &[],
+        )
+        .await
+    }
+
+    pub(crate) async fn has_unix_time_clock_schema(&self) -> anyhow::Result<bool> {
+        query_value(
+            &self.connection().await?,
+            "SELECT to_regclass('federation_unix_time_clocks') IS NOT NULL",
+            &[],
         )
         .await
     }
@@ -86,31 +98,27 @@ impl FederationObserver {
                 .await?
             {
                 -1 => {
-                    // No schema version table, assume schema is not set up
                     info!("No schema version found, setting up schema");
                     None
                 }
                 version => Some(version as usize),
             };
 
-        // Databases that applied the pre-release v12..v14 of this branch,
-        // since merged into one v12. A pre-release v12 lacks the
-        // session_time_repairs table that v12 now creates.
         let pre_release = match maybe_schema_version {
-            Some(13 | 14) => true,
-            Some(12) => !self.has_table("session_time_repairs").await?,
+            Some(14) => !self.has_unix_time_clock_schema().await?,
+            Some(13) => !self.has_guardian_endpoint_fence_schema().await?,
+            Some(12) => !self.has_session_time_repair_schema().await?,
             _ => false,
         };
         ensure!(
             !pre_release,
-            "Database schema is from a pre-release build whose v12..v14 migrations were since merged into v12; restore the database from a v11 backup or start a new one"
+            "Database schema is from a pre-release build whose v12..v14 migrations were since merged into v12 and v13; restore the database from a v11 backup or start a new one"
         );
         ensure!(
             maybe_schema_version.is_none_or(|version| version < CORE_MIGRATIONS.len()),
             "Database schema is newer than this binary; use a compatible observer version"
         );
 
-        // Earlier versions require Rust backfills from the previous release.
         const MIN_UPGRADE_VERSION: usize = 11;
         if let Some(version) = maybe_schema_version {
             ensure!(
@@ -142,7 +150,6 @@ impl FederationObserver {
         .await?
             == 0
         {
-            // Seed block times table
             self.connection()
                 .await?
                 .batch_execute(include_str!(concat!(
@@ -152,12 +159,10 @@ impl FederationObserver {
                 .await?;
         }
 
-        self.setup_module_schemas().await
+        self.setup_module_schemas().await?;
+        self.setup_manifold_schema().await
     }
 
-    /// Creates every registered module's schema and runs the module's own
-    /// migrations a database hasn't seen, each in its own transaction with the
-    /// module's schema first on the search path
     async fn setup_module_schemas(&self) -> anyhow::Result<()> {
         for kind in self.modules().kinds() {
             let module = self.modules().get(kind).expect("listed by the registry");
@@ -184,7 +189,6 @@ impl FederationObserver {
             for (index, sql) in migrations.iter().enumerate().skip(applied) {
                 info!("Running migration {} of module {kind}", index + 1);
                 let dbtx = connection.transaction().await?;
-                // Like core migrations: no statement deadline, a bounded lock wait
                 dbtx.batch_execute(&format!(
                     "SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '30s';
                      SET LOCAL search_path TO {schema}, public"

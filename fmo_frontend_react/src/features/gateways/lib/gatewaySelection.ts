@@ -1,7 +1,5 @@
-// Which gateways the page shows, and which banner, given its two sources: the
-// observer's recorded history and the federation's own live registry. Pure, so
-// every combination of loading, failure and empty data can be tested alone.
-import type { GatewayInfo, GatewayWindow } from '../../../types/api';
+// Combines recorded gateway history with the federation's live registry.
+import type { FederationHealth, GatewayInfo, GatewayWindow } from '../../../types/api';
 
 export type GatewayWarningLevel = 'info' | 'warning' | 'error';
 
@@ -36,22 +34,32 @@ interface GatewaySources {
   federationFailed: boolean;
   federationOffline: boolean;
   dataWindow: GatewayWindow;
+
+  listNarrowed?: boolean;
 }
 
-/** The live registry's fresher details over the recorded history, which keeps its own timings and activity */
-export function mergeGatewayData(observedGateways: GatewayInfo[], liveGateways: GatewayInfo[]): GatewayInfo[] {
-  if (observedGateways.length === 0) return liveGateways;
+export type LiveLookupGate = 'run' | 'wait' | 'offline';
+
+/** Whether the live registry lookup runs, waits, or is skipped: an offline health from the page's summary may be old, so it is rechecked first */
+export function liveLookupGate(cached: FederationHealth, recheck: { health: FederationHealth | undefined; loading: boolean }): LiveLookupGate {
+  if (cached !== 'offline') return 'run';
+  if (recheck.health) return recheck.health === 'offline' ? 'offline' : 'run';
+  return recheck.loading ? 'wait' : 'offline';
+}
+
+/** Refreshes live details while preserving recorded timing and activity. */
+export function mergeGatewayData(observedGateways: GatewayInfo[], liveGateways: GatewayInfo[], fallbackToLive = true): GatewayInfo[] {
+  if (observedGateways.length === 0) return fallbackToLive ? liveGateways : observedGateways;
   if (liveGateways.length === 0) return observedGateways;
 
-  const observedById = new Map(observedGateways.map((gateway) => [gateway.gateway_id, gateway] as const));
-  const liveIds = new Set(liveGateways.map((gateway) => gateway.gateway_id));
-
-  const merged = liveGateways.map((liveGateway) => {
-    const observedGateway = observedById.get(liveGateway.gateway_id);
-    if (!observedGateway) return liveGateway;
-
+  const liveById = new Map(liveGateways.map((gateway) => [gateway.gateway_id, gateway] as const));
+  return observedGateways.map((observedGateway) => {
+    const liveGateway = liveById.get(observedGateway.gateway_id);
+    if (!liveGateway) return observedGateway;
+    // Recorded metrics win; live data only refreshes gateway-owned details.
     return {
       ...liveGateway,
+      ...observedGateway,
       lightning_alias: liveGateway.lightning_alias || observedGateway.lightning_alias,
       api_endpoint: liveGateway.api_endpoint || observedGateway.api_endpoint,
       node_pub_key: liveGateway.node_pub_key || observedGateway.node_pub_key,
@@ -65,14 +73,6 @@ export function mergeGatewayData(observedGateways: GatewayInfo[], liveGateways: 
       metrics_window: observedGateway.metrics_window ?? liveGateway.metrics_window,
     };
   });
-
-  for (const observedGateway of observedGateways) {
-    if (!liveIds.has(observedGateway.gateway_id)) {
-      merged.push(observedGateway);
-    }
-  }
-
-  return merged;
 }
 
 // Banners are only for problems or empty states; normal pages show none
@@ -83,12 +83,13 @@ export function selectGatewayData({
   federationFailed,
   federationOffline,
   dataWindow,
+  listNarrowed = false,
 }: GatewaySources): GatewaySelection {
   const liveGateways = live.status === 'done' ? live.gateways : [];
   const liveError = live.status === 'done' ? live.error : null;
 
   if (observed !== null) {
-    const gateways = liveGateways.length > 0 ? mergeGatewayData(observed, liveGateways) : observed;
+    const gateways = liveGateways.length > 0 ? mergeGatewayData(observed, liveGateways, !listNarrowed) : observed;
     if (observedError) {
       return {
         gateways,
@@ -114,7 +115,7 @@ export function selectGatewayData({
         },
       };
     }
-    if (observed.length > 0) return { gateways, warning: null, retry: false };
+    if (observed.length > 0 || listNarrowed) return { gateways, warning: null, retry: false };
     if (liveGateways.length > 0) {
       return {
         gateways,
@@ -154,7 +155,6 @@ export function selectGatewayData({
     };
   }
 
-  // Registry-only rows stand in for the history only once loading it has failed
   if (observedError && liveGateways.length > 0) {
     return {
       gateways: liveGateways,

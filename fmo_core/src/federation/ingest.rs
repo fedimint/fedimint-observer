@@ -1,41 +1,126 @@
-//! Collection of federations' history: fetches each observed federation's
-//! signed sessions from its guardians and stores them with core's rows of
-//! their items, from the summaries of the build's modules. Also fetches block
-//! times, which date sessions, and re-stores ranges of stored sessions on an
-//! admin's request (backfill). Modules' own tables are derived from the stored
-//! sessions afterwards (`projector.rs`).
+//! Collection: session sync, backfill and block times.
 
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use chrono::DateTime;
-use deadpool_postgres::Transaction;
+use deadpool_postgres::{GenericClient, Transaction};
+use fedimint_api_client::api::FederationApiExt;
 use fedimint_core::config::{ClientConfig, FederationId};
 use fedimint_core::core::DynModuleConsensusItem;
 use fedimint_core::encoding::Encodable;
+use fedimint_core::endpoint_constants::SESSION_COUNT_ENDPOINT;
 use fedimint_core::epoch::ConsensusItem;
+use fedimint_core::module::ApiRequestErased;
 use fedimint_core::session_outcome::SessionOutcome;
 use fedimint_core::util::backoff_util::background_backoff;
 use fedimint_core::util::retry;
-use fedimint_core::PeerId;
-use futures::StreamExt;
+use fedimint_core::{NumPeers, PeerId};
+use futures::stream::FuturesUnordered;
+use futures::{FutureExt, Stream, StreamExt};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 use tracing::{debug, info, info_span, warn, Instrument};
 
 use crate::federation::instance_to_kind;
 use crate::federation::observer::FederationObserver;
-use crate::store::db;
+use crate::store::db::{self, Federation};
 use crate::store::rows::{
     insert_block_height_vote, insert_consensus_item, insert_input_details, insert_output_details,
     insert_unix_time_vote, CiPosition,
 };
 use crate::util::{query_value, SyncProgress};
 
+const SESSION_FETCH_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(90);
+pub(super) const SESSION_COUNT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const MAX_SESSION_FETCHES: usize = 32;
+
 impl FederationObserver {
-    pub(crate) async fn fetch_block_times(self) {
+    pub(super) async fn register_unix_time_clock(
+        &self,
+        federation: &Federation,
+    ) -> anyhow::Result<()> {
+        let decoders = self.modules().decoders_for_config(&federation.config);
+        let mut selected = None;
+        let mut sources = 0;
+        for (&instance, cfg) in &federation.config.modules {
+            let Some(module) = self.modules().get(cfg.kind.as_str()) else {
+                continue;
+            };
+            match module.unix_time_voters(cfg, &decoders) {
+                Ok(None) => {}
+                Ok(Some(voters)) => {
+                    sources += 1;
+                    if selected.is_none() && !voters.is_empty() {
+                        selected = Some((instance, cfg.kind.as_str(), voters));
+                    }
+                }
+                Err(err) => {
+                    sources += 1;
+                    warn!(
+                        federation_id = %federation.federation_id,
+                        instance,
+                        ?err,
+                        "Could not decode consensus clock config"
+                    );
+                }
+            }
+        }
+        let Some((instance, kind, voters)) = selected else {
+            return Ok(());
+        };
+        let quorum = NumPeers::from(voters.len()).threshold() as i32;
+        let voters: Vec<i32> = voters
+            .into_iter()
+            .map(|peer| peer.to_usize() as i32)
+            .collect();
+        let mut connection = self.connection().await?;
+        let tx = connection.transaction().await?;
+        let inserted = tx
+            .execute(
+                "INSERT INTO federation_unix_time_clocks
+                    (federation_id, module_instance_id, voters, quorum, accept_legacy)
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+                &[
+                    &federation.federation_id.consensus_encode_to_vec(),
+                    &i32::from(instance),
+                    &voters,
+                    &quorum,
+                    &(sources == 1),
+                ],
+            )
+            .await?;
+        if inserted != 0 {
+            // A worker without this module may have finished the upgrade repair
+            // before a later build could register the clock.
+            tx.execute(
+                "SELECT schedule_read_model_rebuild($1, 0) WHERE EXISTS
+                     (SELECT FROM sessions WHERE federation_id = $1)",
+                &[&federation.federation_id.consensus_encode_to_vec()],
+            )
+            .await?;
+        }
+        if inserted != 0 && sources > 1 {
+            // Pre-v14 rows have no module ID. Re-decode their source using the
+            // normal bounded projector; its cursor and repaired rows move
+            // together.
+            tx.execute(
+                "UPDATE module_cursors SET next_session = 0, updated_at = now()
+                 WHERE federation_id = $1 AND module_kind = $2 AND EXISTS (
+                     SELECT FROM unix_time_votes WHERE federation_id = $1 AND module_instance_id = -1)",
+                &[&federation.federation_id.consensus_encode_to_vec(), &kind],
+            ).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn fetch_block_times(self) {
         const SLEEP_SECS: u64 = 60;
         loop {
             if let Err(e) = self.fetch_block_times_inner().await {
@@ -49,9 +134,6 @@ impl FederationObserver {
     async fn fetch_block_times_inner(&self) -> anyhow::Result<()> {
         let esplora_client = self.esplora();
 
-        // block_times.sql seeds the table on first start, so the fallback only
-        // matters if that seed is ever dropped. Block 820k was mined Dec 2023,
-        // before any compatible federation.
         let next_block_height = self.last_fetched_block_height().await?.unwrap_or(820_000) + 1;
         let current_block_height = esplora_client.get_height().await?;
 
@@ -106,21 +188,26 @@ impl FederationObserver {
         federation_id: FederationId,
         config: ClientConfig,
     ) -> anyhow::Result<()> {
-        // Shared, so the supervisor restarting this task doesn't leak
-        // guardian connections
-        let api = self.federation_api(&config.global)?;
         let decoders = self.modules().decoders_for_config(&config);
 
         info!("Starting background job for {federation_id}");
         let next_session = self.next_session_index(federation_id).await?;
         debug!("Next session {next_session}");
-        let api_fetch = api.clone();
         let gate = SessionFetchGate::new(next_session);
+        let guardians = config
+            .global
+            .api_endpoints
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
         let fetch_gate = gate.clone();
-        let mut session_stream = futures::stream::iter(next_session..)
+        let observer = self.clone();
+        let global = config.global.clone();
+        let session_stream = futures::stream::iter(next_session..)
             .map(move |session_index| {
                 debug!("Starting fetch job for session {session_index}");
-                let api_fetch_single = api_fetch.clone();
+                let observer = observer.clone();
+                let global = global.clone();
                 let decoders_single = decoders.clone();
                 let gate = fetch_gate.clone();
                 async move {
@@ -129,9 +216,24 @@ impl FederationObserver {
                         background_backoff(),
                         || async {
                             gate.wait_turn(session_index).await;
-                            let result = api_fetch_single
-                                .await_block(session_index, &decoders_single)
-                                .await;
+                            let api = match observer.federation_api(&global) {
+                                Ok(api) => api,
+                                Err(e) => {
+                                    gate.record(false);
+                                    return Err(e);
+                                }
+                            };
+                            let result = match tokio::time::timeout(
+                                SESSION_FETCH_ATTEMPT_TIMEOUT,
+                                api.await_block(session_index, &decoders_single),
+                            )
+                            .await
+                            {
+                                Ok(result) => result,
+                                Err(_) => Err(anyhow::anyhow!(
+                                    "session {session_index} fetch attempt timed out; refreshing guardian routes"
+                                )),
+                            };
                             gate.record(result.is_ok());
                             result
                         },
@@ -142,50 +244,76 @@ impl FederationObserver {
                     (session_index, signed_session_outcome)
                 }
             })
-            .buffered(32);
+            .buffered(MAX_SESSION_FETCHES);
 
-        let mut progress = SyncProgress::new("session", next_session);
-        while let Some((session_index, signed_session_outcome)) = session_stream.next().await {
-            let _permit = self.work_budget.acquire().await?;
-            let mut connection = self.connection().await?;
-            let dbtx = connection.transaction().await?;
-            // Waiting is right for every lock this takes: a step of a
-            // read-model rebuild (record_new_session) or another writer's
-            // commit of the federation's totals. Both are short, but the
-            // default 5 s would fail the session and restart the sync.
-            dbtx.batch_execute("SET LOCAL lock_timeout = '60s'").await?;
-            let new = self
-                .process_session(
+        sync_sessions(
+            &gate,
+            &guardians,
+            |peer_id| self.guardian_session_count(&config.global, peer_id),
+            session_stream,
+            |session_index, signed_session_outcome| {
+                self.store_session(
                     federation_id,
                     &config,
                     session_index,
                     signed_session_outcome,
-                    &dbtx,
                 )
-                .await?;
-            // Read models count each session once, in the transaction that
-            // stores it. A session that was already stored has been counted.
-            if new {
-                dbtx.execute(
-                    "SELECT record_new_session($1, $2)",
-                    &[
-                        &federation_id.consensus_encode_to_vec(),
-                        &(session_index as i32),
-                    ],
-                )
-                .await?;
-            }
-            dbtx.commit().await?;
-            self.projector_wakeups().wake(federation_id);
-            gate.stored(session_index);
-            progress.record(session_index);
-        }
-
-        unreachable!("Session stream should never end")
+            },
+        )
+        .await
     }
 
-    /// Stores a session and its items. Returns whether the session was new;
-    /// items of a stored session are filled in where missing.
+    async fn guardian_session_count(
+        &self,
+        global: &fedimint_core::config::GlobalClientConfig,
+        peer_id: PeerId,
+    ) -> anyhow::Result<u64> {
+        let api = self.federation_api(global)?;
+        Ok(api
+            .request_single_peer(
+                SESSION_COUNT_ENDPOINT.to_owned(),
+                ApiRequestErased::default(),
+                peer_id,
+            )
+            .await?)
+    }
+
+    async fn store_session(
+        &self,
+        federation_id: FederationId,
+        config: &ClientConfig,
+        session_index: u64,
+        signed_session_outcome: SessionOutcome,
+    ) -> anyhow::Result<()> {
+        let _permit = self.work_budget.acquire().await?;
+        let mut connection = self.connection().await?;
+        let dbtx = connection.transaction().await?;
+        dbtx.batch_execute("SET LOCAL lock_timeout = '60s'").await?;
+        let new = self
+            .process_session(
+                federation_id,
+                config,
+                session_index,
+                signed_session_outcome,
+                &dbtx,
+            )
+            .await?;
+        if new {
+            dbtx.execute(
+                "SELECT record_new_session($1, $2)",
+                &[
+                    &federation_id.consensus_encode_to_vec(),
+                    &(session_index as i32),
+                ],
+            )
+            .await?;
+        }
+        dbtx.commit().await?;
+        self.projector_wakeups().wake(federation_id);
+        Ok(())
+    }
+
+    /// Stores a session and its items.
     async fn process_session(
         &self,
         federation_id: FederationId,
@@ -230,9 +358,7 @@ impl FederationObserver {
                     )
                     .await?;
                 }
-                _ => {
-                    // Ignore unknown CIs
-                }
+                _ => {}
             }
         }
 
@@ -360,21 +486,16 @@ impl FederationObserver {
             insert_consensus_item(dbtx, &at, &kind, &data).await?;
         }
 
-        // Votes date the session: session_times, a core read model, is built
-        // from them in this transaction (record_new_session)
         if let Some(height) = module.block_height_vote(&ci) {
             insert_block_height_vote(dbtx, &at, height).await?;
         }
         if let Some(time) = module.unix_time_vote(&ci) {
-            insert_unix_time_vote(dbtx, &at, time).await?;
+            insert_unix_time_vote(dbtx, &at, ci.module_instance_id(), time).await?;
         }
 
         Ok(())
     }
 
-    /// Checks a backfill request and starts it in the background, returning
-    /// the stored sessions it covers. One backfill per federation runs at a
-    /// time; see [`Self::backfill_federation`].
     pub async fn start_backfill(
         &self,
         federation_id: FederationId,
@@ -411,7 +532,6 @@ impl FederationObserver {
         static RUNNING: std::sync::LazyLock<
             std::sync::Mutex<std::collections::HashSet<FederationId>>,
         > = std::sync::LazyLock::new(Default::default);
-        /// Ends the federation's entry in `RUNNING` however the backfill ends
         struct Running(FederationId);
         impl Drop for Running {
             fn drop(&mut self) {
@@ -430,8 +550,7 @@ impl FederationObserver {
             format!("backfill of {federation_id}"),
             async move {
                 let _running = running;
-                // A panic must not reach the task group, which would stop
-                // every task (see `supervise`)
+                // A panic must not reach the task group.
                 match futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
                     worker.backfill_federation(federation_id, session_start, session_end),
                 ))
@@ -442,19 +561,12 @@ impl FederationObserver {
                     Err(_) => warn!("Backfill panicked"),
                 }
             }
-            // Outlives the request, so not inside its span
             .instrument(info_span!(parent: None, "backfill", fed = %federation_id.to_prefix())),
         );
         Ok((session_start, session_end))
     }
 
-    /// Reprocesses stored sessions of a federation, filling in core rows that
-    /// are missing. Commits every `BACKFILL_BATCH` sessions, so an interrupted
-    /// run keeps its progress, and has the session times and daily activity
-    /// rebuilt from `session_start` by the repair worker: once with the first
-    /// batch, so an interrupted run's batches are covered, and once after the
-    /// last. Module tables are rebuilt by resetting the module's cursor instead
-    /// (`reset_module_cursor`).
+    /// Reprocesses sessions in batches and repairs their read models.
     async fn backfill_federation(
         &self,
         federation_id: FederationId,
@@ -518,37 +630,118 @@ impl FederationObserver {
     }
 }
 
-/// Up to 32 sessions are fetched at once, each retrying on its own. While the
-/// guardians don't answer, that is 32 failing requests a minute for a
-/// federation that may have been gone for months. Then only the fetch of the
-/// next session to store keeps trying; the first fetch that succeeds lets the
-/// others go on.
+/// Sessions at least a threshold of guardians closed, so `await_block` answers
+pub(super) fn answerable_session_count(mut counts: Vec<u64>, guardians: usize) -> Option<u64> {
+    if guardians == 0 {
+        return None;
+    }
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+    counts
+        .get(NumPeers::from(guardians).threshold() - 1)
+        .copied()
+}
+
+/// Stores sessions in order while session counts let fetches ask ahead
+pub(super) async fn sync_sessions<Outcome, Count, Store>(
+    gate: &SessionFetchGate,
+    guardians: &[PeerId],
+    session_count: impl Fn(PeerId) -> Count,
+    mut sessions: impl Stream<Item = (u64, Outcome)> + Unpin,
+    store: impl Fn(u64, Outcome) -> Store,
+) -> anyhow::Result<()>
+where
+    Count: Future<Output = anyhow::Result<u64>>,
+    Store: Future<Output = anyhow::Result<()>>,
+{
+    let store_in_order = async {
+        let mut progress = SyncProgress::new("session", gate.next_to_store());
+        while let Some((session_index, outcome)) = sessions.next().await {
+            store(session_index, outcome).await?;
+            gate.stored(session_index);
+            progress.record(session_index);
+        }
+        unreachable!("Session stream should never end")
+    };
+    tokio::select! {
+        result = store_in_order => result,
+        never = follow_session_count(gate, guardians, session_count) => match never {},
+    }
+}
+
+/// Asks each guardian at most once per session, using answers as they arrive
+async fn follow_session_count<Count>(
+    gate: &SessionFetchGate,
+    guardians: &[PeerId],
+    session_count: impl Fn(PeerId) -> Count,
+) -> Infallible
+where
+    Count: Future<Output = anyhow::Result<u64>>,
+{
+    let mut idle = guardians.to_vec();
+    let mut counts = BTreeMap::new();
+    let mut answers = FuturesUnordered::new();
+    let mut asked_for = None;
+    loop {
+        tokio::select! {
+            next_session = gate.session_count_needed(asked_for) => {
+                asked_for = Some(next_session);
+                answers.extend(idle.drain(..).map(|peer_id| {
+                    tokio::time::timeout(SESSION_COUNT_TIMEOUT, session_count(peer_id))
+                        .map(move |answer| (peer_id, answer))
+                }));
+            }
+            Some((peer_id, answer)) = answers.next() => {
+                idle.push(peer_id);
+                match answer {
+                    Ok(Ok(count)) => {
+                        counts.insert(peer_id, count);
+                    }
+                    Ok(Err(err)) => {
+                        debug!(answering_peer = %peer_id, ?err, "Guardian session count request failed");
+                        counts.remove(&peer_id);
+                    }
+                    Err(_) => {
+                        debug!(answering_peer = %peer_id, "Guardian session count request timed out");
+                        counts.remove(&peer_id);
+                    }
+                }
+                if let Some(session_count) =
+                    answerable_session_count(counts.values().copied().collect(), guardians.len())
+                {
+                    gate.report_session_count(session_count);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
-struct SessionFetchGate(Arc<SessionFetchGateState>);
+pub(super) struct SessionFetchGate(Arc<SessionFetchGateState>);
 
 struct SessionFetchGateState {
-    /// Whether the last fetch that finished failed
     failing: AtomicBool,
     next_to_store: AtomicU64,
+    session_count: AtomicU64,
     changed: Notify,
 }
 
 impl SessionFetchGate {
-    fn new(next_to_store: u64) -> Self {
+    pub(super) fn new(next_to_store: u64) -> Self {
         Self(Arc::new(SessionFetchGateState {
             failing: AtomicBool::new(false),
             next_to_store: AtomicU64::new(next_to_store),
+            session_count: AtomicU64::new(next_to_store),
             changed: Notify::new(),
         }))
     }
 
-    /// Returns once the session's fetch may ask the guardians
-    async fn wait_turn(&self, session_index: u64) {
+    /// Returns once the session is next, or closed while fetches succeed
+    pub(super) async fn wait_turn(&self, session_index: u64) {
         loop {
-            // Created before checking, so a change in between still wakes it
             let changed = self.0.changed.notified();
-            if !self.0.failing.load(Ordering::SeqCst)
-                || self.0.next_to_store.load(Ordering::SeqCst) >= session_index
+            if self.0.next_to_store.load(Ordering::SeqCst) >= session_index
+                || (!self.0.failing.load(Ordering::SeqCst)
+                    && session_index < self.0.session_count.load(Ordering::SeqCst))
             {
                 return;
             }
@@ -556,14 +749,43 @@ impl SessionFetchGate {
         }
     }
 
-    fn record(&self, succeeded: bool) {
+    pub(super) fn next_to_store(&self) -> u64 {
+        self.0.next_to_store.load(Ordering::SeqCst)
+    }
+
+    /// Returns the next session once it is unasked and not known to be closed
+    pub(super) async fn session_count_needed(&self, asked_for: Option<u64>) -> u64 {
+        loop {
+            let changed = self.0.changed.notified();
+            let next_session = self.next_to_store();
+            if asked_for != Some(next_session)
+                && next_session >= self.0.session_count.load(Ordering::SeqCst)
+            {
+                return next_session;
+            }
+            changed.await;
+        }
+    }
+
+    pub(super) fn report_session_count(&self, session_count: u64) {
+        let known = self
+            .0
+            .session_count
+            .fetch_max(session_count, Ordering::SeqCst);
+        if session_count > known {
+            debug!(session_count, "Guardians closed more sessions");
+            self.0.changed.notify_waiters();
+        }
+    }
+
+    pub(super) fn record(&self, succeeded: bool) {
         let was_failing = self.0.failing.swap(!succeeded, Ordering::SeqCst);
         if was_failing && succeeded {
             self.0.changed.notify_waiters();
         }
     }
 
-    fn stored(&self, session_index: u64) {
+    pub(super) fn stored(&self, session_index: u64) {
         self.0
             .next_to_store
             .store(session_index + 1, Ordering::SeqCst);
@@ -571,12 +793,6 @@ impl SessionFetchGate {
     }
 }
 
-/// The summary core stores an input or output with: the module's, or, when the
-/// build has no module of its kind or the module can't summarize it (a variant
-/// newer than the build), none. The item is then stored without amount or
-/// details, which the module's projector fills in once a build summarizes it.
-/// Failing instead would roll back the session and stall the federation's
-/// sync on it until the build is upgraded.
 fn summary_or_default<S: Default>(kind: &str, item: &str, summary: Option<anyhow::Result<S>>) -> S {
     match summary {
         Some(Ok(summary)) => summary,
@@ -593,34 +809,11 @@ fn summary_or_default<S: Default>(kind: &str, item: &str, summary: Option<anyhow
 
 #[cfg(test)]
 mod tests {
-    use futures::FutureExt;
-
-    use super::{summary_or_default, SessionFetchGate};
+    use crate::federation::ingest::summary_or_default;
     use crate::module::{InputSummary, OutputSummary};
-
-    #[tokio::test]
-    async fn only_the_next_session_is_fetched_while_fetches_fail() {
-        let gate = SessionFetchGate::new(10);
-        assert!(gate.wait_turn(12).now_or_never().is_some());
-
-        gate.record(false);
-        assert!(gate.wait_turn(10).now_or_never().is_some());
-        let mut later = Box::pin(gate.wait_turn(12));
-        assert!((&mut later).now_or_never().is_none());
-
-        // Storing session 10 makes 11 the next, 12 still waits
-        gate.stored(10);
-        assert!(gate.wait_turn(11).now_or_never().is_some());
-        assert!((&mut later).now_or_never().is_none());
-
-        // A fetch that succeeds lets the waiting ones go on
-        gate.record(true);
-        assert!(later.now_or_never().is_some());
-    }
 
     #[test]
     fn unsummarizable_items_are_stored_without_summary() {
-        // A module that doesn't know an item's version must not stall ingest
         let input: InputSummary = summary_or_default(
             "mint",
             "input",

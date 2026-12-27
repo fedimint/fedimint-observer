@@ -1,14 +1,4 @@
-//! Presentation: the HTTP API. Assembles the routes of every layer and the
-//! middleware they share. Handlers live next to the read queries they serve
-//! (`federation/`, `config/`, `recommend`, and each module crate's
-//! `federation_routes()`/`config_routes()`).
-//!
-//! - `/config/*`: stable API for inspecting federations by invite code
-//! - `/federations/*`: unstable API for observed federations, including
-//!   modules' endpoints under `/federations/:federation_id`
-//! - `/nostr/*`, `/federations/nostr/*`: recommendations (`crate::recommend`)
-//! - `/health`, `/live`, `/ready`, `/metrics`: probes, outside admission
-//!   control
+//! Presentation: assembles every layer's routes and their shared middleware.
 
 use std::sync::Arc;
 
@@ -20,7 +10,7 @@ use crate::config::get_config_routes;
 use crate::federation::get_federations_routes;
 use crate::http::{self, HttpMetrics};
 use crate::module::{ModuleRegistry, Services};
-use crate::AppState;
+use crate::{link_preview, manifold, AppState};
 
 pub(crate) fn router(
     modules: &ModuleRegistry,
@@ -33,10 +23,11 @@ pub(crate) fn router(
         .route("/live", get(|| async { "alive" }))
         .route("/ready", get(http::ready))
         .route("/metrics", get(http::metrics))
+        .route("/link-preview", get(link_preview::link_preview))
         .nest("/config", get_config_routes())
         .nest("/federations", get_federations_routes())
+        .nest("/manifold", manifold::routes())
         .merge(crate::recommend::routes());
-    // The modules' endpoints, at the same paths core served them from
     if let Some(routes) = modules.federation_routes() {
         app = app.nest(
             "/federations/:federation_id",

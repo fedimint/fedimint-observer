@@ -1,33 +1,28 @@
 import { api } from '../../../services/api';
-import { parseConfig } from '../../../utils/config';
-import { federationNames } from '../../../utils/migration';
+import { configSource, parseConfig } from '../../../utils/config';
 import { useApiResource } from '../../../hooks/useApiResource';
 
-/**
- * The federation's summary from the observer's list, its config, and the
- * successor its guardians named, when the observer tracks that one.
- */
-export function useFederationDetails(id: string) {
-  return useApiResource(async (signal) => {
-    // Every request needs only the id, so none waits for another; only the
-    // invite fallback waits for the federation list.
-    const federationRequest = api.getFederations(signal).then((federations) => {
-      const fed = federations.find((f) => f.id === id);
-      if (!fed) {
-        throw new Error('Federation not found');
-      }
-      // The successor gets a link and a name only when the observer tracks it
-      const successorName = fed.successor_id ? federationNames(federations).get(fed.successor_id) : undefined;
-      const successor = fed.successor_id && successorName !== undefined ? { id: fed.successor_id, name: successorName } : null;
-      return { fed, successor };
-    });
-    // The config by federation ID works for actively observed federations; the
-    // invite code works for any federation with a valid invite
-    const configRequest = api.getFederationConfig(id, signal)
-      .catch(async () => api.getFederationConfigByInvite((await federationRequest).fed.invite, signal))
-      .then(parseConfig);
 
-    const [{ fed, successor }, config] = await Promise.all([federationRequest, configRequest]);
-    return { federation: fed, successor, config };
-  }, [id], { label: 'federation details' });
+export function useFederationDetails(id: string) {
+  const summary = useApiResource(async (signal) => {
+    const federation = await api.getFederationSummary(id, signal);
+    const successor = federation.successor_id && federation.successor_name
+      ? { id: federation.successor_id, name: federation.successor_name }
+      : null;
+    return { federation, successor };
+  }, [id], { label: 'federation summary' });
+  const storedConfig = useApiResource(
+    (signal) => api.getFederationConfig(id, signal).then(parseConfig),
+    [id],
+    { label: 'stored federation config' },
+  );
+  const invite = summary.data?.federation.invite;
+  const source = configSource(storedConfig.failed, invite);
+  const inviteConfig = useApiResource(
+    (signal) => api.getFederationConfigByInvite(invite ?? '', signal).then(parseConfig),
+    [invite],
+    { enabled: source === 'invite', label: 'federation config by invite' },
+  );
+  const config = { ...(source === 'invite' ? inviteConfig : storedConfig), reload: storedConfig.reload };
+  return { summary, config };
 }
