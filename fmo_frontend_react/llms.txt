@@ -144,6 +144,10 @@ Both the transaction ID and session lists accept `limit` from 1 to 500
   existing seat assignments, newest first. The response has `items`,
   `next_after`, and `total`. Each item includes `peer_id`, previous and new
   Manifold Guardian keys, and `observed_at`.
+- `GET /federations/{id}/sources` returns an array with the newest public
+  observation of each kind from data sources other than the guardians. Each
+  item has `source`, `kind`, `observed_at`, and the source's own `data` object.
+  The array is empty when the server declares no data sources.
 
 ## Wallet and Lightning modules
 

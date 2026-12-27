@@ -24,13 +24,30 @@ use tracing::info;
 
 use crate::federation::endpoints::verify_and_merge_announcements;
 use crate::federation::list::{Silence, MIN_POLLED_SILENT_HOURS, PRESUMED_SHUT_DOWN_AFTER};
-use crate::federation::observer::{federation_filter, federation_id_from_db, FederationObserver};
+use crate::federation::observer::FederationObserver;
+use crate::store::rows::{federation_filter, federation_id_from_db};
 use crate::util::{module_instance_id, query};
 
 mod history;
 pub(super) use history::{get_guardian_health_history, get_guardian_live_health};
 
 impl FederationObserver {
+    pub(crate) async fn prune_health(self, days: u32) -> anyhow::Result<()> {
+        loop {
+            self.connection().await?.execute(
+                "DELETE FROM guardian_health WHERE (federation_id, guardian_id, time) IN (
+                    SELECT h.federation_id, h.guardian_id, h.time FROM guardian_health h
+                    WHERE h.time < (now() AT TIME ZONE 'UTC') - make_interval(days => $1)
+                      AND EXISTS (SELECT 1 FROM guardian_health newer
+                          WHERE newer.federation_id = h.federation_id AND newer.guardian_id = h.guardian_id
+                            AND newer.time > h.time)
+                    ORDER BY h.time LIMIT 5000
+                 )", &[&(days as i32)],
+            ).await?;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    }
+
     pub async fn monitor_health(
         &self,
         federation_id: FederationId,

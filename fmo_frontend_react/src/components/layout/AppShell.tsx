@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useAdminSession } from '../../features/admin/useAdminSession';
 import { FederationSearchBox } from '../../features/federations/components/FederationSearchBox';
 import { useTour } from '../../features/help/hooks/useTour';
 import type { Theme } from '../../hooks/useTheme';
@@ -185,6 +186,17 @@ function TourButton({ onStart, inMenu = false }: { onStart: () => void; inMenu?:
   );
 }
 
+function AdminLink() {
+  const { admin } = useAdminSession();
+  const label = admin ? `Admin, signed in as ${admin.session.role}` : 'Admin sign-in';
+  return (
+    <NavLink to="/admin" title={label} aria-label={label} className={`relative ${iconButton}`}>
+      <Icon name="key" className="size-4" />
+      {admin && <span className="absolute top-1 right-1 size-2 rounded-full bg-ok ring-2 ring-surface" />}
+    </NavLink>
+  );
+}
+
 function SourceLink() {
   return (
     <a
@@ -253,6 +265,7 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
           <FederationSearchBox className="ml-auto hidden max-w-xl flex-1 lg:block [&_input]:bg-surface-2" />
           <div className="hidden items-center gap-1 lg:flex">
             {tour && <TourButton onStart={start} />}
+            <AdminLink />
             <ThemeButton theme={theme} onToggleTheme={onToggleTheme} />
             <SourceLink />
           </div>
@@ -285,6 +298,7 @@ export function AppShell({ theme, onToggleTheme, children }: AppShellProps) {
               {tour && <TourButton inMenu onStart={() => { setMenuOpen(false); start(); }} />}
               <div className="flex items-center gap-1">
                 <ThemeButton theme={theme} onToggleTheme={onToggleTheme} showLabel />
+                <AdminLink />
                 <SourceLink />
               </div>
             </div>

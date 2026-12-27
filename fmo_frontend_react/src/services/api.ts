@@ -34,7 +34,7 @@ import { federationRoute } from '../utils/federationRoute';
 
 const BASE_URL = import.meta.env.VITE_FMO_API_BASE_URL || 'https://observer.fedimint.org/api';
 
-const path = (strings: TemplateStringsArray, ...segments: (string | number)[]) =>
+export const path = (strings: TemplateStringsArray, ...segments: (string | number)[]) =>
   BASE_URL + strings.reduce((url, part, i) => url + part + (i < segments.length ? encodeURIComponent(segments[i]) : ''), '');
 
 const HISTORY_SHARE_MS = 60_000;

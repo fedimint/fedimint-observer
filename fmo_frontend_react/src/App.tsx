@@ -5,6 +5,7 @@ import { ErrorBoundary, ReloadMessage } from './components/ui/ErrorBoundary';
 import { FederationSearchProvider } from './features/federations/components/FederationSearchProvider';
 import { TourProvider } from './features/help/components/TourProvider';
 import { Home } from './pages/Home';
+import { AdminSessionProvider } from './features/admin/useAdminSession';
 import { useTheme } from './hooks/useTheme';
 import {
   FederationDetail,
@@ -16,6 +17,7 @@ import {
 } from './pages/federationPages';
 
 const Activity = lazy(() => import('./pages/Activity').then((module) => ({ default: module.Activity })));
+const Admin = lazy(() => import('./pages/Admin').then((module) => ({ default: module.Admin })));
 const Nostr = lazy(() => import('./pages/Nostr').then((module) => ({ default: module.Nostr })));
 const ManifoldDirectory = lazy(() => import('./pages/ManifoldDirectory').then((module) => ({ default: module.ManifoldDirectory })));
 const ManifoldOperator = lazy(() => import('./pages/ManifoldOperator').then((module) => ({ default: module.ManifoldOperator })));
@@ -47,6 +49,7 @@ function AppRoutes() {
             <Route path="/" element={<Home />} />
             <Route path="/activity" element={<Activity />} />
             <Route path="/nostr" element={<Nostr />} />
+            <Route path="/admin" element={<Admin />} />
             <Route path="/federations/:id" element={<PerFederation page={FederationLayout} />}>
               <Route index element={<FederationDetail />} />
               <Route path="guardians" element={<FederationGuardians />} />
@@ -75,13 +78,15 @@ function App() {
 
   return (
     <Router>
-      <FederationSearchProvider>
-        <TourProvider>
-          <AppShell theme={theme} onToggleTheme={toggleTheme}>
-            <AppRoutes />
-          </AppShell>
-        </TourProvider>
-      </FederationSearchProvider>
+      <AdminSessionProvider>
+        <FederationSearchProvider>
+          <TourProvider>
+            <AppShell theme={theme} onToggleTheme={toggleTheme}>
+              <AppRoutes />
+            </AppShell>
+          </TourProvider>
+        </FederationSearchProvider>
+      </AdminSessionProvider>
     </Router>
   );
 }

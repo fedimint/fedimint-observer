@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { CollapsibleCard } from '../components/ui/CollapsibleCard';
 import { ListCard } from '../components/ui/ListCard';
 import { CursorPager } from '../components/ui/CursorPager';
+import { ObserveButton } from '../features/admin/components/ObserveButton';
 import { InspectFederationCard } from '../features/nostr/components/InspectFederationCard';
 import { NostrFederationList, NostrListColumns } from '../features/nostr/components/NostrFederationList';
 import { useNostrFederations } from '../features/nostr/hooks/useNostrFederations';
@@ -125,7 +126,12 @@ export function Nostr() {
         label="Unlisted Nostr federation pages"
         emptyText="All announced Nostr federations are listed by this Observer"
         nameLabel="Name / ID"
-        renderName={nameOrId}
+        renderName={(fed) => (
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {nameOrId(fed)}
+            <ObserveButton invite={fed.invite} />
+          </span>
+        )}
         {...pagerProps}
       />
     </div>

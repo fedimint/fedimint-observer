@@ -16,10 +16,10 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 use tokio_postgres::Row;
 
-use super::observer::federation_id_from_db;
 use crate::error::ClientError;
 use crate::manifold::SEAT_BINDINGS_OBSERVATION;
 use crate::pagination::{decode_cursor, encode_cursor, Page, KEY_TEXT_CHARS};
+use crate::store::rows::federation_id_from_db;
 use crate::AppState;
 
 const DEFAULT_START_OFFSET: Days = Days::new(89);
