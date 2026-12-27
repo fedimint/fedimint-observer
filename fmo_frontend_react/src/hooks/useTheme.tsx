@@ -1,21 +1,27 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { readStorage, writeStorage } from '../utils/storage';
 
 export type Theme = 'light' | 'dark' | 'auto';
 
 type ThemeContextValue = {
   theme: Theme;
+  isDark: boolean;
   toggleTheme: () => void;
 };
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-const prefersDarkMode = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+const subscribeToColorScheme = (onChange: () => void) => {
+  const media = window.matchMedia(DARK_QUERY);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+};
+
+const prefersDarkMode = () => window.matchMedia(DARK_QUERY).matches;
 
 const getStoredTheme = (): Theme | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
   const stored = readStorage('theme');
   if (stored === 'light' || stored === 'dark' || stored === 'auto') {
     return stored;
@@ -28,42 +34,35 @@ const getInitialTheme = (): Theme => {
   if (stored) {
     return stored;
   }
-  // Default to 'auto' if no preference is stored
   return 'auto';
-};
-
-const applyThemeClass = (theme: Theme) => {
-  if (typeof document === 'undefined') {
-    return;
-  }
-  const root = document.documentElement;
-  // For 'auto', follow the system preference
-  const effectiveTheme = theme === 'auto' ? (prefersDarkMode() ? 'dark' : 'light') : theme;
-  if (effectiveTheme === 'dark') {
-    root.classList.add('dark');
-  } else {
-    root.classList.remove('dark');
-  }
 };
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const prefersDark = useSyncExternalStore(subscribeToColorScheme, prefersDarkMode);
+  const isDark = theme === 'dark' || (theme === 'auto' && prefersDark);
 
-  // Apply theme class whenever theme changes
+  const firstApply = useRef(true);
   useEffect(() => {
-    applyThemeClass(theme);
-  }, [theme]);
+    const root = document.documentElement;
+    // A switch cross-fades colours briefly; the first paint and reduced motion do not
+    const fade = !firstApply.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    firstApply.current = false;
+    if (fade) root.classList.add('theme-switching');
+    root.classList.toggle('dark', isDark);
+    if (!fade) return;
+    const timer = setTimeout(() => root.classList.remove('theme-switching'), 260);
+    return () => {
+      clearTimeout(timer);
+      root.classList.remove('theme-switching');
+    };
+  }, [isDark]);
 
-  // Listen for storage changes from other tabs/windows
   useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
     const handleStorage = (event: StorageEvent) => {
       if (event.key === 'theme' && (event.newValue === 'light' || event.newValue === 'dark' || event.newValue === 'auto')) {
         setTheme(event.newValue);
       } else if (event.key === 'theme' && event.newValue === null) {
-        // Theme was cleared, default to auto
         setTheme('auto');
       }
     };
@@ -71,25 +70,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  // Listen for system preference changes and apply them when in 'auto' mode
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) {
-      return;
-    }
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => {
-      // Re-apply theme to pick up system preference changes when in auto mode
-      if (theme === 'auto') {
-        applyThemeClass('auto');
-      }
-    };
-    media.addEventListener('change', handler);
-    return () => media.removeEventListener('change', handler);
-  }, [theme]);
-
   const toggleTheme = useCallback(() => {
     setTheme(prev => {
-      // Cycle through: light -> dark -> auto -> light
       let newTheme: Theme;
       if (prev === 'light') {
         newTheme = 'dark';
@@ -98,16 +80,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       } else {
         newTheme = 'light';
       }
-      
-      // Save to localStorage, or clear it for auto mode
-      if (typeof window !== 'undefined') {
-        writeStorage('theme', newTheme === 'auto' ? null : newTheme);
-      }
+
+      writeStorage('theme', newTheme === 'auto' ? null : newTheme);
       return newTheme;
     });
   }, []);
 
-  const value = useMemo(() => ({ theme, toggleTheme }), [theme, toggleTheme]);
+  const value = useMemo(() => ({ theme, isDark, toggleTheme }), [theme, isDark, toggleTheme]);
 
   return (
     <ThemeContext.Provider value={value}>

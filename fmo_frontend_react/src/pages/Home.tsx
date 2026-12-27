@@ -1,210 +1,192 @@
-import { useEffect, useState } from 'react';
-import { api } from '../services/api';
-import type { FederationSummary } from '../types/api';
-import { Totals } from '../components/Totals';
-import { FederationRow } from '../components/FederationRow';
+import { useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '../components/ui/Button';
+import { ListCard } from '../components/ui/ListCard';
+import { CursorPager } from '../components/ui/CursorPager';
+import { Totals } from '../features/federations/components/Totals';
+import { FederationSearchBox } from '../features/federations/components/FederationSearchBox';
+import { FederationSortControl } from '../features/federations/components/FederationSortControl';
+import { FederationList, FederationListSkeleton } from '../features/federations/components/FederationList';
+import { CollapsibleFederations } from '../features/federations/components/CollapsibleFederations';
+import { useFederationGroup } from '../features/federations/hooks/useFederationGroup';
+import { useFederationSort } from '../features/federations/hooks/useFederationSort';
+import { useFederationSearch } from '../features/federations/hooks/useFederationSearch';
+import { useTotals } from '../features/federations/hooks/useTotals';
+import { PUBLIC_FEDERATION_SCOPE } from '../features/federations/lib/federationList';
+import { TopicHelp } from '../features/help/components/TopicHelp';
+import { HOME_HELP } from '../features/help/lib/homeTopics';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { usePageSize } from '../hooks/usePageSize';
+import type { PageSize } from '../utils/pageSize';
+
+type GroupPages = ReturnType<typeof useFederationGroup>;
+
+function GroupPager({ group, label, pageSize, onPageSizeChange }: { group: GroupPages; label: string; pageSize: PageSize; onPageSizeChange: (size: PageSize) => void }) {
+  if (group.page === null) return null;
+  return (
+    <CursorPager
+      label={label}
+      page={group.pageNumber}
+      hasNext={group.hasNext}
+      loading={group.loadingPage}
+      onPrevious={group.previous}
+      onNext={group.next}
+      pageSize={pageSize}
+      onPageSizeChange={onPageSizeChange}
+      total={group.total ?? undefined}
+    />
+  );
+}
+
+const LG = '(min-width: 64rem)';
+
+/** Scrolls to the matches of a search made in the top bar, unless they already start in the upper half of the window */
+function useMatchesInView(search: string, loaded: boolean) {
+  const start = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!search || !loaded || !start.current || !window.matchMedia(LG).matches) return;
+    const { top } = start.current.getBoundingClientRect();
+    if (top < 0 || top > window.innerHeight / 2) start.current.scrollIntoView();
+  }, [search, loaded]);
+  return start;
+}
 
 export function Home() {
-  const [federations, setFederations] = useState<FederationSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [collapseOffline, setCollapseOffline] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+  const totals = useTotals();
+  const { sortKey, sortDirection, setSort } = useFederationSort();
+  const {
+    searchQuery,
+    isInvite,
+    resolveInvite,
+    resolvedFederationId,
+    isResolvingInvite,
+    lookupError,
+  } = useFederationSearch();
+  const [pageSize, setPageSize] = usePageSize('federations', 25);
+  const wanted = resolvedFederationId ?? searchQuery;
+  const search = useDebouncedValue(wanted);
+  const active = useFederationGroup('active', search, sortKey, sortDirection, pageSize);
+  const offline = useFederationGroup('offline', search, sortKey, sortDirection, pageSize);
+  const shutDown = useFederationGroup('shut_down', search, sortKey, sortDirection, pageSize);
+  const matchesStart = useMatchesInView(search, !totals.loading && !active.loading);
+  const pagerProps = { pageSize, onPageSizeChange: setPageSize };
 
-  useEffect(() => {
-    api
-      .getFederations()
-      .then((data) => {
-        // Order by assets under management, largest first
-        setFederations([...data].sort((a, b) => b.deposits - a.deposits));
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error('Failed to fetch federations:', err);
-        setLoading(false);
-      });
-  }, []);
-
-  const activeFederations = federations.filter((fed) => fed.health !== 'offline');
-  const offlineFederations = federations.filter((fed) => fed.health === 'offline');
-
-  // Filter federations based on search query
-  const filterFederations = (feds: FederationSummary[]) => {
-    if (!searchQuery.trim()) return feds;
-    
-    const query = searchQuery.toLowerCase();
-    return feds.filter((fed) => {
-      const name = fed.name?.toLowerCase() || '';
-      const invite = fed.invite?.toLowerCase() || '';
-      return name.includes(query) || invite.includes(query);
-    });
-  };
-
-  const filteredActiveFederations = filterFederations(activeFederations);
-  const filteredOfflineFederations = filterFederations(offlineFederations);
-
-  // Compute global maxes across all federations for consistent chart scale
-  const globalMaxTransaction = federations.reduce((max, fed) => {
-    const fedMax = Math.max(...fed.last_7d_activity.map(d => d.num_transactions));
-    return Math.max(max, fedMax);
-  }, 0);
-
-  const globalMaxVolume = federations.reduce((max, fed) => {
-    const fedMax = Math.max(...fed.last_7d_activity.map(d => d.amount_transferred / 100000000000)); // convert to BTC
-    return Math.max(max, fedMax);
-  }, 0);
+  const groups = [active, offline, shutDown];
+  const noMatches =
+    search === wanted && groups.every((g) => g.page !== null && g.error === null && g.total === 0);
+  const unobservedFederationId = resolvedFederationId && noMatches ? resolvedFederationId : null;
+  const offersLookup = isInvite && !resolvedFederationId && !isResolvingInvite && noMatches;
+  const hasLookupNote = isResolvingInvite || lookupError !== null || offersLookup;
 
   return (
     <div className="pb-4">
-      <div className="my-8 sm:my-16">
-        <Totals />
+      <div className="mb-6 sm:mb-8">
+        <Totals {...totals} />
       </div>
 
-      {/* Search Bar */}
-      <div className="mb-6">
-        <div className="relative">
-          <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-            <svg
-              className="w-4 h-4 text-gray-500 dark:text-gray-400"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 20 20"
-            >
-              <path
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="m19 19-4-4m0-7A7 7 0 1 1 1 8a7 7 0 0 1 14 0Z"
-              />
+      <div ref={matchesStart} className="scroll-mt-20" />
+      <div className={`mb-6 space-y-2 ${hasLookupNote ? '' : 'lg:hidden'}`}>
+        <FederationSearchBox className="lg:hidden" />
+        {isResolvingInvite && (
+          <div role="status" className="flex items-center gap-2 text-xs text-accent-ink">
+            <svg className="w-3.5 h-3.5 animate-spin" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
+            <span>Looking up federation on Observer API…</span>
           </div>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="block w-full p-4 pl-10 text-sm text-gray-900 border border-gray-300 rounded-lg bg-white focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-800 dark:border-gray-600 dark:placeholder-gray-400 dark:text-white dark:focus:ring-blue-500 dark:focus:border-blue-500"
-            placeholder="Search federations by name or invite code..."
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-            >
-              <svg
-                className="w-4 h-4"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
-            </button>
-          )}
-        </div>
-      </div>
-
-  <div className="relative overflow-x-auto bg-white shadow-md rounded-lg border border-gray-200 dark:bg-gray-800 dark:border-gray-700">
-    <div className="p-4 sm:p-5 text-base sm:text-lg font-semibold text-left rtl:text-right text-gray-900 bg-white dark:text-white dark:bg-gray-800">
-          Observed Federations
-          <p className="mt-1 text-xs sm:text-sm font-normal text-gray-500 dark:text-gray-400">
-            List of all active federations this instance is collecting statistics on
+        )}
+        {lookupError && (
+          <p role="alert" className="text-xs text-crit-ink">
+            {lookupError}
           </p>
-        </div>
-        <div className="hidden md:grid bg-gray-50 dark:bg-gray-700 px-3 sm:px-6 py-3 text-xs text-gray-700 dark:text-gray-400 uppercase font-semibold grid-cols-3 gap-4 border-y border-gray-200 dark:border-gray-600">
-          <div>Name</div>
-          <div>Total Assets</div>
-          <div>Activity Charts (7d)</div>
-        </div>
-  <div className="divide-y divide-gray-200 dark:divide-gray-700">
-          {loading ? (
-            <div className="px-3 sm:px-6 py-4 text-center text-xs sm:text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800">
-              Loading...
-            </div>
-          ) : filteredActiveFederations.length === 0 ? (
-            <div className="px-3 sm:px-6 py-4 text-center text-xs sm:text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800">
-              {searchQuery ? 'No federations match your search' : 'No active federations found'}
-            </div>
-          ) : (
-            filteredActiveFederations.map((fed) => (
-              <FederationRow
-                key={fed.id}
-                id={fed.id}
-                name={fed.name || 'Unnamed'}
-                totalAssets={fed.deposits}
-                health={fed.health}
-                activityData={fed.last_7d_activity}
-                maxTransaction={globalMaxTransaction}
-                maxVolume={globalMaxVolume}
-              />
-            ))
-          )}
-        </div>
-      </div>
-
-  <div className="relative overflow-x-auto bg-white shadow-md rounded-lg border border-gray-200 dark:bg-gray-800 dark:border-gray-700 mt-6">
-        <div
-          className="p-4 sm:p-5 text-base sm:text-lg font-semibold text-left rtl:text-right text-gray-900 bg-white dark:text-white dark:bg-gray-800 cursor-pointer"
-          onClick={() => setCollapseOffline(!collapseOffline)}
-        >
-          <svg
-            className={`w-3 h-3 shrink-0 inline mr-2 transition-transform ${collapseOffline ? 'rotate-180' : ''}`}
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 10 6"
-          >
-            <path
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M9 5 5 1 1 5"
-            />
-          </svg>
-          <span>Shut Down Federations</span>
-          <p className="mt-1 text-xs sm:text-sm font-normal text-gray-500 dark:text-gray-400">
-            List of federations that have ceased operations but were observed in the past
-          </p>
-        </div>
-        {!collapseOffline && (
-          <>
-            <div className="hidden md:grid bg-gray-50 dark:bg-gray-700 px-3 sm:px-6 py-3 text-xs text-gray-700 dark:text-gray-400 uppercase font-semibold grid-cols-3 gap-4 border-y border-gray-200 dark:border-gray-600">
-              <div>Name</div>
-              <div>Total Assets</div>
-              <div>Activity Charts (7d)</div>
-            </div>
-            <div className="divide-y divide-gray-200 dark:divide-gray-700">
-              {loading ? (
-                <div className="px-3 sm:px-6 py-4 text-center text-xs sm:text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800">
-                  Loading...
-                </div>
-              ) : filteredOfflineFederations.length === 0 ? (
-                <div className="px-3 sm:px-6 py-4 text-center text-xs sm:text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800">
-                  {searchQuery ? 'No offline federations match your search' : 'No offline federations'}
-                </div>
-              ) : (
-                filteredOfflineFederations.map((fed) => (
-                  <FederationRow
-                    key={fed.id}
-                    id={fed.id}
-                    name={fed.name || 'Unnamed'}
-                    totalAssets={fed.deposits}
-                    health={fed.health}
-                    activityData={fed.last_7d_activity}
-                    maxTransaction={globalMaxTransaction}
-                    maxVolume={globalMaxVolume}
-                  />
-                ))
-              )}
-            </div>
-          </>
+        )}
+        {offersLookup && (
+          <div className="flex items-center justify-between gap-3 p-3 text-sm rounded-lg bg-surface-2 border border-line">
+            <span className="text-ink-2">
+              Non-matching invite code. Look up federation ID on Observer API?
+            </span>
+            <Button variant="primary" onClick={resolveInvite}>
+              Look up on Observer API
+            </Button>
+          </div>
         )}
       </div>
+
+      {unobservedFederationId && (
+        <div
+          role="status"
+          className="mb-6 p-4 text-sm text-accent-ink rounded-lg bg-accent-soft border border-accent/30"
+        >
+          <span className="font-semibold">Valid federation invite: </span>
+          Federation <code className="font-mono">{unobservedFederationId.slice(0, 8)}…{unobservedFederationId.slice(-8)}</code> is outside this Observer’s public directory.
+          {' '}<Link
+            to="/nostr"
+            className="underline font-medium hover:text-accent-ink"
+          >
+            Inspect it on the Nostr page
+          </Link>
+          .
+        </div>
+      )}
+
+      <ListCard>
+        <div className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between bg-surface">
+          <div className="text-base font-medium text-left rtl:text-right text-ink">
+            <div className="flex items-center gap-1.5">
+              <h1>Active Public Federations</h1>
+              <TopicHelp topic={HOME_HELP.list} />
+            </div>
+            <p className="mt-0.5 text-xs sm:text-sm font-normal text-ink-3">
+              {PUBLIC_FEDERATION_SCOPE}
+            </p>
+            {active.error && active.page && (
+              <p role="status" className="mt-1 text-xs font-normal text-warn-ink">
+                {active.error.kind === 'refresh'
+                  ? 'Could not refresh the list; showing the last data that loaded. Retrying automatically.'
+                  : 'Could not load that page. Try again.'}
+              </p>
+            )}
+          </div>
+          <FederationSortControl sortKey={sortKey} sortDirection={sortDirection} onChange={setSort} />
+        </div>
+        <FederationList
+          federations={active.federations}
+          failed={active.failed}
+          scale={active.scale}
+          loading={active.loading ? <FederationListSkeleton /> : null}
+          emptyText={search ? 'No active public federations match your search' : 'No active public federations found'}
+          pager={<GroupPager group={active} label="Active public federation pages" {...pagerProps} />}
+        />
+      </ListCard>
+
+      <CollapsibleFederations
+        id="offline-federations"
+        title="Offline Public Federations"
+        description="Federations where fewer guardians answered the observer in the last 5 minutes than consensus needs"
+        help={<TopicHelp topic={HOME_HELP.list} />}
+        emptyText={search ? 'No offline public federations match your search' : 'No offline public federations'}
+        federations={offline.federations}
+        total={offline.total}
+        loading={offline.loading}
+        failed={offline.failed}
+        scale={active.page ? active.scale : offline.scale}
+        pager={<GroupPager group={offline} label="Offline public federation pages" {...pagerProps} />}
+      />
+
+      <CollapsibleFederations
+        id="shut-down-federations"
+        title="Shut-Down Public Federations"
+        description="Federations whose announced expiry date has passed, or whose guardians have not answered the observer for 30 days"
+        emptyText={search ? 'No shut-down public federations match your search' : 'No shut-down public federations'}
+        federations={shutDown.federations}
+        total={shutDown.total}
+        loading={shutDown.loading}
+        failed={shutDown.failed}
+        scale={active.page ? active.scale : shutDown.scale}
+        pager={<GroupPager group={shutDown} label="Shut-down public federation pages" {...pagerProps} />}
+        secondaryColumn="operational"
+      />
     </div>
   );
 }

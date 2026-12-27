@@ -1,0 +1,24 @@
+import type { ReactNode } from 'react';
+import { Icon } from '../../../components/ui/Icon';
+
+
+export function CollectorNote({ relays, children }: { relays: readonly string[]; children?: ReactNode }) {
+  return (
+    <div className="flex gap-3 rounded-xl border border-manifold/25 bg-manifold-soft px-4 py-3 text-xs leading-relaxed text-manifold-ink">
+      <Icon name="info" className="mt-px size-4" />
+      <div className="min-w-0 space-y-1">
+        <p>
+          Collected from{' '}
+          {relays.map((relay, i) => (
+            <span key={relay}>
+              <code className="font-mono">{relay.replace(/^wss:\/\//, '').replace(/\/$/, '')}</code>
+              {i < relays.length - 2 ? ', ' : i === relays.length - 2 ? ' and ' : ''}
+            </span>
+          ))}
+          . Signatures are checked; contents are the publisher's own claims.
+        </p>
+        {children && <p className="opacity-90">{children}</p>}
+      </div>
+    </div>
+  );
+}
