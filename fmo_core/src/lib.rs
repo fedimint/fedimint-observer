@@ -1,24 +1,3 @@
-//! Module-agnostic core of Fedimint Observer.
-//!
-//! An observer build picks its modules and data sources and runs:
-//!
-//! ```ignore
-//! FedimintObserver::builder()
-//!     .with_module(MintObserver)
-//!     .with_module(WalletObserver::default())
-//!     .with_module(LnObserver::default())
-//!     .with_source(MyProbe::default())
-//!     .run()
-//!     .await
-//! ```
-//!
-//! Core is layered: collection (`federation/ingest.rs`, `guardians.rs`,
-//! `metadata.rs`, [`source`]), processing (`federation/projector.rs`),
-//! storage (`store`), recommendations (`recommend`) and presentation (`api`,
-//! and the handlers next to their read queries). `ARCHITECTURE.md` at the
-//! repository root describes the layers, the data flow and the extension
-//! points.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,21 +10,24 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::meta::{ConsensusMetaCache, MetaOverrideCache};
 use crate::config::FederationConfigCache;
+use crate::federation::activity::ActivityCache;
 use crate::federation::observer::FederationObserver;
 use crate::module::{ModuleRegistry, ObserverModule, Services};
 use crate::source::{ObservationSource, SourceRegistry};
 
-/// The HTTP API: assembles every layer's routes
 mod api;
-/// Fedimint config fetching service implementation
 mod config;
-/// HTTP error responses with sanitized internal errors.
 mod error;
 mod federation;
+mod guardian_api;
 mod http;
+mod link_preview;
+mod manifold;
 mod meta;
 pub mod module;
 mod pagination;
+pub mod public_address;
+pub mod public_http;
 mod recommend;
 mod runtime;
 pub mod source;
@@ -73,8 +55,10 @@ struct Args {
     )]
     mempool_url: String,
 
-    /// JSON document declaring the sources that push observations over HTTP;
-    /// each source's token is read from `FO_SOURCE_TOKEN_<ID>`
+    #[arg(long, env = "FO_PUBLIC_URL")]
+    public_url: Option<String>,
+
+    /// JSON file declaring the sources that push observations over HTTP
     #[arg(long, env = "FO_SOURCES_FILE")]
     sources_file: Option<PathBuf>,
 
@@ -89,9 +73,11 @@ struct AppState {
     consensus_meta_cache: ConsensusMetaCache,
     federation_observer: FederationObserver,
     http_metrics: Arc<http::HttpMetrics>,
+    activity_cache: Arc<ActivityCache>,
+    link_preview_cache: Arc<link_preview::LinkPreviewCache>,
+    public_origin: Option<Arc<str>>,
 }
 
-/// Entry point of an observer build
 pub struct FedimintObserver;
 
 impl FedimintObserver {
@@ -107,24 +93,17 @@ pub struct FedimintObserverBuilder {
 }
 
 impl FedimintObserverBuilder {
-    /// Decode and process this module's items. A module added to a build
-    /// later fills its own tables from the stored sessions, and completes the
-    /// core rows of its items, which were stored without amounts or details.
     pub fn with_module(mut self, module: impl ObserverModule) -> Self {
         self.modules.push(Arc::new(module));
         self
     }
 
-    /// Collect observations from a source other than the guardians, such as
-    /// an external observability service. Sources that push over HTTP are
-    /// usually declared in `FO_SOURCES_FILE` instead. See [`source`].
     pub fn with_source(mut self, source: impl ObservationSource) -> Self {
         self.sources.push(Arc::new(source));
         self
     }
 
-    /// Parses the command line and environment, then runs the observer and its
-    /// API server until it fails
+    /// Parses the command line and environment.
     pub async fn run(self) -> anyhow::Result<()> {
         run(ModuleRegistry::new(self.modules)?, self.sources).await
     }
@@ -134,11 +113,15 @@ async fn run(
     modules: ModuleRegistry,
     mut sources: Vec<Arc<dyn ObservationSource>>,
 ) -> anyhow::Result<()> {
-    // Dependencies enable both Rustls providers. Select one before any
-    // background HTTPS/WebSocket task can initialize a TLS client.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let args = Args::parse();
     args.runtime.validate()?;
+    let public_origin = args
+        .public_url
+        .as_deref()
+        .map(link_preview::public_origin)
+        .transpose()?
+        .map(Arc::<str>::from);
 
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer())
@@ -181,6 +164,15 @@ async fn run(
     let services = Services::new(federation_observer.clone());
     let shutdown_observer = federation_observer.clone();
     let http_metrics = Arc::new(http::HttpMetrics::new(args.runtime.http_concurrency));
+    let link_preview_cache = Arc::new(link_preview::LinkPreviewCache::default());
+    let preview_observer = federation_observer.clone();
+    let preview_cache = link_preview_cache.clone();
+    federation_observer.task_group().spawn_cancellable(
+        "refresh link previews",
+        task::supervise("Link preview refresher", move || {
+            link_preview::refresh_loop(preview_observer.clone(), preview_cache.clone())
+        }),
+    );
 
     let app = api::router(
         &modules,
@@ -192,6 +184,9 @@ async fn run(
             consensus_meta_cache: Default::default(),
             federation_observer,
             http_metrics,
+            activity_cache: Default::default(),
+            link_preview_cache,
+            public_origin,
         },
     );
 
@@ -204,8 +199,6 @@ async fn run(
         .await
         .context("Starting axum server")?;
 
-    // A shutdown caused by losing the worker lease, not by a signal, is a
-    // failure: exiting with an error lets a process manager restart us
     anyhow::ensure!(
         !runtime::worker_lease_lost(),
         "Lost the worker lease and stopped the collectors"

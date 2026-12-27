@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, bail, ensure, Context};
 use axum::extract::{Path, State};
 use axum::Json;
+use fedimint_api_client::api::DynGlobalApi;
 use fedimint_core::config::{FederationId, JsonClientConfig};
 use fedimint_core::invite_code::InviteCode;
 use fedimint_meta_client::api::MetaFederationApi;
@@ -21,10 +22,7 @@ use crate::AppState;
 pub type MetaFields = BTreeMap<String, serde_json::Value>;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60);
-/// Override URLs and consensus metas come from federation configs anyone can
-/// make the observer download, so both caches are bounded
 const MAX_CACHED_METAS: usize = 256;
-/// Meta files are small JSON documents
 const MAX_META_OVERRIDE_BYTES: usize = 1024 * 1024;
 const CONSENSUS_META_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -40,74 +38,104 @@ pub async fn fetch_federation_meta(
     federation_meta(&config, &state).await
 }
 
-#[derive(Debug, Clone)]
+type OverrideFiles = HashMap<String, (Arc<[u8]>, SystemTime)>;
+
+/// Cache compact wire documents so federations sharing a URL share one
+/// download.
+#[derive(Debug, Clone, Default)]
 pub struct MetaOverrideCache {
-    client: reqwest::Client,
-    override_files: Arc<tokio::sync::RwLock<HashMap<String, (serde_json::Value, SystemTime)>>>,
+    override_files: Arc<RwLock<OverrideFiles>>,
 }
 
-impl Default for MetaOverrideCache {
-    fn default() -> Self {
-        Self {
-            // The URL comes from a federation's config: bound how long a fetch
-            // can hang and how far it can be redirected
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .redirect(reqwest::redirect::Policy::limited(3))
-                .build()
-                .expect("valid HTTP client configuration"),
-            override_files: Default::default(),
-        }
-    }
+const OVERRIDE_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_OVERRIDE_FILES: usize = 16;
+const MAX_OVERRIDE_URL_BYTES: usize = 8192;
+
+type OverrideEntries<'a> = HashMap<String, &'a serde_json::value::RawValue>;
+
+fn select_override(
+    entries: OverrideEntries<'_>,
+    federation_id: FederationId,
+) -> anyhow::Result<MetaFields> {
+    let value = entries
+        .get(&federation_id.to_string())
+        .context("No override for this federation")?;
+    Ok(parse_meta_lenient(serde_json::from_str::<MetaFields>(
+        value.get(),
+    )?))
 }
 
 impl MetaOverrideCache {
+    /// Read one federation's fields, retaining at most 16 MiB of shared file
+    /// contents.
     pub async fn fetch_meta_cached(
         &self,
         url: &str,
         federation_id: FederationId,
     ) -> anyhow::Result<MetaFields> {
-        let current_meta_cache_entry = self.override_files.read().await.get(url).cloned();
-        let meta = match current_meta_cache_entry {
-            Some((meta, last_update))
-                if SystemTime::now()
-                    .duration_since(last_update)
-                    .unwrap_or_default()
-                    <= REFRESH_INTERVAL =>
-            {
-                meta
+        ensure!(
+            url.len() <= MAX_OVERRIDE_URL_BYTES,
+            "Meta override URL is too long"
+        );
+        let cached = self.override_files.read().await.get(url).cloned();
+        if let Some((body, updated)) = cached {
+            if updated.elapsed().unwrap_or_default() <= REFRESH_INTERVAL {
+                return select_override(serde_json::from_slice(&body)?, federation_id);
             }
-            _ => {
-                let meta = self.fetch_meta_inner(url).await?;
-                let mut cache = self.override_files.write().await;
-                if !cache.contains_key(url) {
-                    make_room(&mut cache, MAX_CACHED_METAS);
-                }
-                cache.insert(url.to_owned(), (meta.clone(), SystemTime::now()));
-                meta
-            }
-        };
-
-        let federation_meta = parse_meta_lenient(serde_json::from_value::<MetaFields>(
-            meta.get(federation_id.to_string())
-                .ok_or_else(|| anyhow!("No entry for federation {federation_id} in {url}"))?
-                .clone(),
-        )?);
-        Ok(federation_meta)
+        }
+        let body = download_override(async {
+            Ok(crate::public_http::request(
+                reqwest::Method::GET,
+                url.parse()?,
+                OVERRIDE_FETCH_TIMEOUT,
+            )
+            .await?
+            .send()
+            .await?)
+        })
+        .await?;
+        self.cache_document(url, body, federation_id).await
     }
 
-    async fn fetch_meta_inner(&self, url: &str) -> anyhow::Result<serde_json::Value> {
-        let mut response = self.client.get(url).send().await?.error_for_status()?;
+    async fn cache_document(
+        &self,
+        url: &str,
+        body: Vec<u8>,
+        federation_id: FederationId,
+    ) -> anyhow::Result<MetaFields> {
+        let meta = select_override(serde_json::from_slice(&body)?, federation_id);
+        let mut cache = self.override_files.write().await;
+        if !cache.contains_key(url) {
+            make_room(&mut cache, MAX_OVERRIDE_FILES);
+        }
+        cache.insert(url.to_owned(), (body.into(), SystemTime::now()));
+        meta
+    }
+}
+
+/// Give DNS, connection setup and the final response chunk one shared deadline.
+async fn download_override(
+    response: impl std::future::Future<Output = anyhow::Result<reqwest::Response>>,
+) -> anyhow::Result<Vec<u8>> {
+    tokio::time::timeout(OVERRIDE_FETCH_TIMEOUT, async {
+        let mut response = response.await?;
+        ensure!(
+            response.status().is_success(),
+            "Meta override returned {}",
+            response.status()
+        );
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
-            body.extend_from_slice(&chunk);
             ensure!(
-                body.len() <= MAX_META_OVERRIDE_BYTES,
+                chunk.len() <= MAX_META_OVERRIDE_BYTES - body.len(),
                 "Meta override file is larger than {MAX_META_OVERRIDE_BYTES} bytes"
             );
+            body.extend_from_slice(&chunk);
         }
-        Ok(serde_json::from_slice(&body)?)
-    }
+        Ok(body)
+    })
+    .await
+    .context("Meta override download timed out")?
 }
 
 type ConsensusMetaCacheInner = Arc<RwLock<HashMap<FederationId, (Option<MetaFields>, SystemTime)>>>;
@@ -136,17 +164,12 @@ impl ConsensusMetaCache {
                     {
                         let mut metas = self.metas.write().await;
 
-                        // Another request may have started a refresh since we
-                        // read the entry
                         if metas.get(&federation_id).is_some_and(|(_, started)| {
                             now.duration_since(*started).unwrap_or_default() <= REFRESH_INTERVAL
                         }) {
                             return meta;
                         }
 
-                        // Since this process is about to start a background refresh, we update the
-                        // timestamp. No crash tolerance needed since it's an in-memory cache that
-                        // gets reset on crash anyway.
                         metas
                             .entry(federation_id)
                             .and_modify(|(_val, timestamp)| *timestamp = SystemTime::now());
@@ -162,7 +185,8 @@ impl ConsensusMetaCache {
                 meta
             }
             None => {
-                // TODO: deduplicate efforts by making the content of the map subscribable
+                // TODO: Coalesce concurrent cache misses for the same
+                // federation.
                 Self::update_meta_cache(&self.metas, config, observer).await
             }
         }
@@ -174,10 +198,12 @@ impl ConsensusMetaCache {
         observer: &FederationObserver,
     ) -> Option<MetaFields> {
         let federation_id = config.global.calculate_federation_id();
-        let meta = tokio::time::timeout(
-            CONSENSUS_META_TIMEOUT,
-            Self::try_fetch_meta_inner(config, observer),
-        )
+        let meta = tokio::time::timeout(CONSENSUS_META_TIMEOUT, async {
+            // Unobserved federations use lookup capacity, separate from trusted
+            // calls.
+            let api = observer.lookup_api(&config.global, None)?;
+            Self::try_fetch_meta_inner(config, &api).await
+        })
         .await
         .unwrap_or_else(|_| Err(anyhow!("timed out")))
         .map_err(|e| {
@@ -195,8 +221,19 @@ impl ConsensusMetaCache {
 
     pub(crate) async fn try_fetch_meta_inner(
         config: &JsonClientConfig,
-        observer: &FederationObserver,
+        api_client: &DynGlobalApi,
     ) -> anyhow::Result<Option<MetaFields>> {
+        Ok(Self::try_fetch_consensus_meta_raw(config, api_client)
+            .await?
+            .map(parse_meta_lenient))
+    }
+
+    /// Returns the original consensus field strings for seat-binding signature
+    /// verification, before lenient parsing can change the signed bytes.
+    pub(crate) async fn try_fetch_consensus_meta_raw(
+        config: &JsonClientConfig,
+        api_client: &DynGlobalApi,
+    ) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
         let Some((meta_instance_id, _)) = config
             .modules
             .iter()
@@ -204,10 +241,6 @@ impl ConsensusMetaCache {
         else {
             bail!("No meta module found in federation");
         };
-
-        // The observer's shared client: one built per refresh keeps its
-        // guardian connections open for the life of the process
-        let api_client = observer.federation_api(&config.global)?;
 
         let module_api = api_client.with_module(*meta_instance_id);
 
@@ -222,7 +255,7 @@ impl ConsensusMetaCache {
             .as_object()
             .context("Failed to parse consensus meta as JSON object")?;
 
-        Ok(Some(parse_meta_lenient(consensus_meta_map.clone())))
+        Ok(Some(consensus_meta_map.clone()))
     }
 }
 
@@ -249,3 +282,6 @@ impl MetaFieldsExt for MetaFields {
             .ok()
     }
 }
+
+#[cfg(test)]
+mod tests;

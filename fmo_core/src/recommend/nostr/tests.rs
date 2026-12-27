@@ -23,7 +23,6 @@ fn only_correctly_signed_ratings_are_accepted() {
     assert_eq!(parsed.star_vote, Some(5));
 
     // What a PUT body can carry: the signed event with its content edited.
-    // Deserializing it succeeds, so the signature check must catch it.
     let mut json = serde_json::to_value(&event).unwrap();
     json["content"] = "[1/5] terrible".into();
     let forged: nostr_sdk::Event = serde_json::from_value(json).unwrap();
@@ -42,7 +41,6 @@ fn bad_submitted_events_are_client_errors() {
     .unwrap();
     let status = |error: anyhow::Error| error.downcast_ref::<ClientError>().unwrap().status();
 
-    // A rating sent as a federation announcement: wrong kind
     let error = parse_submitted::<ParsedFederationEvent>(&rating).unwrap_err();
     assert_eq!(status(error), axum::http::StatusCode::BAD_REQUEST);
 
@@ -56,12 +54,11 @@ fn bad_submitted_events_are_client_errors() {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_NOSTR_TEST_DATABASE"]
-async fn edited_ratings_count_once() -> anyhow::Result<()> {
-    let database = std::env::var("FMO_NOSTR_TEST_DATABASE")?;
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
+async fn postgres_edited_ratings_count_once() -> anyhow::Result<()> {
+    let database = std::env::var("FMO_TEST_DATABASE")?;
     let (client, driver) = tokio_postgres::connect(&database, tokio_postgres::NoTls).await?;
     let driver = tokio::spawn(driver);
-    // A schema of the test's own, so nothing else is touched
     let schema = format!("fmo_nostr_test_{}", std::process::id());
     client
         .batch_execute(&format!(
@@ -82,17 +79,26 @@ async fn edited_ratings_count_once() -> anyhow::Result<()> {
                  ('\\x07', '\\xbb', 2, '{{\"pubkey\": \"alice\", \"created_at\": 50}}');"
         ))
         .await?;
-    let ratings = client
-        .query(super::FEDERATION_RATINGS_SQL, &[])
-        .await?
-        .iter()
-        .map(|row| {
-            (
-                row.get::<_, Vec<u8>>(0),
-                (row.get::<_, i64>(1), row.get::<_, Option<f64>>(2)),
-            )
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let by_federation = |rows: Vec<tokio_postgres::Row>| {
+        rows.iter()
+            .map(|row| {
+                (
+                    row.get::<_, Vec<u8>>(0),
+                    (row.get::<_, i64>(1), row.get::<_, Option<f64>>(2)),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let ratings = by_federation(
+        client
+            .query(super::FEDERATION_RATINGS_SQL, &[&None::<Vec<u8>>])
+            .await?,
+    );
+    let only_bb = by_federation(
+        client
+            .query(super::FEDERATION_RATINGS_SQL, &[&Some(vec![0xbb_u8])])
+            .await?,
+    );
     client
         .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .await?;
@@ -101,5 +107,9 @@ async fn edited_ratings_count_once() -> anyhow::Result<()> {
 
     assert_eq!(ratings[&vec![0xaa]], (2, Some(4.5)));
     assert_eq!(ratings[&vec![0xbb]], (1, Some(2.0)));
+    assert_eq!(
+        only_bb,
+        std::collections::BTreeMap::from([(vec![0xbb], (1, Some(2.0)))])
+    );
     Ok(())
 }

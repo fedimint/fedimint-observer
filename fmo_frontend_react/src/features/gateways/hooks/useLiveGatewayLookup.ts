@@ -1,29 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../../services/api';
 import { errorMessage } from '../../../utils/errors';
-import type { LiveLookup } from '../lib/gatewaySelection';
+import type { LiveLookup, LiveLookupGate } from '../lib/gatewaySelection';
 
 const LIVE_LOOKUP_TIMEOUT_MS = 10_000;
 
-interface LiveGatewayLookupOptions {
-  /** The federation's invite code, once known */
-  invite: string | undefined;
-  /** An offline federation's guardians can't answer; the lookup would hang for a minute */
-  offline: boolean;
-  /** Whether the federation, and so its invite, is still loading */
-  federationPending: boolean;
-}
-
-/**
- * The gateways in the federation's own registry, asked of its guardians through
- * the observer. It only adds details, so it never holds up the page.
- */
-export function useLiveGatewayLookup({ invite, offline, federationPending }: LiveGatewayLookupOptions) {
+export function useLiveGatewayLookup(invite: string | undefined, gate: LiveLookupGate) {
   const [live, setLive] = useState<LiveLookup>({ status: 'pending' });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!invite || offline) return;
+    if (!invite || gate !== 'run') return;
     const controller = new AbortController();
     let cancelled = false;
     let timedOut = false;
@@ -50,16 +37,16 @@ export function useLiveGatewayLookup({ invite, offline, federationPending }: Liv
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [invite, offline, attempt]);
+  }, [invite, gate, attempt]);
 
   const lookup = useMemo<LiveLookup>(() => {
-    if (invite && !offline) return live;
-    return { status: federationPending ? 'pending' : 'skipped' };
-  }, [federationPending, invite, live, offline]);
+    if (invite && gate === 'run') return live;
+    return { status: gate === 'wait' ? 'pending' : 'skipped' };
+  }, [gate, invite, live]);
 
   return {
     lookup,
-    /** Repeats a lookup that failed; a pending or successful one is left alone */
+
     retryIfFailed: () => {
       if (live.status === 'done' && live.error) setAttempt((count) => count + 1);
     },

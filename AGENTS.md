@@ -32,7 +32,8 @@ just run                          # run fmo_server
 just watch                        # run with auto-reload
 just clippy                       # fastest compile and lint check
 just clippy-fix
-just test                         # all tests
+just test                         # all unit tests
+just test-postgres                # ignored PostgreSQL regressions (after `just pg_start`)
 just test_package fmo_core        # one crate
 just format
 just typos
@@ -50,10 +51,13 @@ npm ci
 npm run dev
 npm run lint
 npm run build
+npm test
 ```
 
-The frontend unit tests are the `test:` scripts in `package.json`
-(`npm run test:config`, `npm run test:gateways`, ...); CI runs all of them.
+The frontend unit tests live in `scripts/test-*.mjs` and run via `npm test`.
+To filter by name, put the option before the glob:
+`node --experimental-strip-types --test --test-name-pattern="..." "scripts/test-*.mjs"`;
+to run one file, `node --experimental-strip-types --test scripts/<file>.mjs`.
 
 Environment (`sample.env` is a template; the server doesn't load `.env`, so
 export it: `set -a; . ./.env; set +a`): `FO_BIND` (default `127.0.0.1:3000`),
@@ -80,10 +84,14 @@ sources file and tokens as the worker.
 - `fmo_modules/`: one crate per Fedimint module (`fmo_module_mint`, `_wallet`,
   `_ln` and their `_mintv2`, `_walletv2`, `_lnv2` counterparts), decoding and
   processing its inputs, outputs and consensus items.
-  `fmo_module_stability_pool` (Fedi's stability pool v1) is outside the
-  workspace: `fmo_server --features stability_pool_v1` registers it, and it
-  won't build until Fedi's `stability-pool-common` supports this Fedimint
-  version.
+  `fmo_module_stability_pool` (Fedi's stability pool v1, module kind
+  `stability_pool`) is kept outside the workspace for reference and no build
+  registers it: its `stability-pool-common` source is gone, and Fedi's
+  current crates build against Fedi's own Fedimint fork. For kinds with no
+  registered module, such as `stability_pool` and Fedi's newer
+  `multi_sig_stability_pool`, the raw session is kept, their transaction
+  inputs and outputs are stored without decoded amounts or details, and their
+  consensus items get no decoded row.
 - `fmo_server/`: the default build, `FedimintObserver::builder().with_module(...)`
   with the v1 and v2 mint, wallet and ln modules.
 - `fmo_frontend_react/`: React + TypeScript frontend.
@@ -94,6 +102,13 @@ sources file and tokens as the worker.
   response shapes.
 - `/federations/*`: unstable monitoring API.
 - Admin endpoints need the `FO_ADMIN_AUTH` bearer token.
+- Lists the frontend shows are paged by the backend: `?limit=` (1-500,
+  default 100) and an opaque `?after=` cursor; responses carry `next_after`
+  (null on the last page) and `total`. Lists with a computed order (health,
+  uptime, freshness, price) page with `pagination::keyset_page`, whose cursor
+  is the last row's sort key, so rows changing between requests never shift a
+  page. Search, filters and order run on the backend. `GET /federations` and
+  `GET /nostr/federations` stay unpaged for existing clients.
 - Errors: `AppError` carries an HTTP status and a client-safe message;
   unexpected errors are logged and returned as a sanitized `500`. Errors the
   client caused or should see (unknown federation, bad parameters, unreachable
@@ -132,17 +147,16 @@ sources file and tokens as the worker.
   `federation_task()` and `task()` run supervised like core's tasks (ln:
   gateway polling and overview refresh; lnv2: registry polling, probes and
   retention; wallet: Bitcoin enrichment jobs; walletv2: balance, history and
-  deposit collection).
+  deposit collection). A module that reports a live-polled balance rebuilds
+  its past days for the custody estimate in `daily_balances()`.
 - Handlers and tasks get a `Services` handle (database, connectors, mempool
   client, federation configs). Guardian API clients come from
   `Services::federation_api()` (observed federations) and
-  `Services::lookup_api()` (invite lookups): one shared client per guardian
-  set, never one per request, because each client keeps its guardian
-  connections open.
+  `Services::lookup_api()` (invite lookups); never build one directly.
 
 ### Database
 
-PostgreSQL. Core migrations are `fmo_core/schema/v0.sql` to `v13.sql`; some
+PostgreSQL. Core migrations are `fmo_core/schema/v0.sql` to `v16.sql`; some
 modules also keep SQL in `fmo_modules/<module>/schema/`. A populated database
 upgrades only from v11 or newer (`MIN_UPGRADE_VERSION`); older ones need the
 previous release's backfills. Old migrations stay for fresh setups.
@@ -163,6 +177,11 @@ Key tables:
   `gateway_health_hourly`, `contract_activity`, `contract_resolutions`.
 - `fmo_walletv2`: `wallets` (balance and history position), `chain` (on-chain
   history), `deposit_jobs`.
+- `fmo_manifold` (core's Manifold discovery, migrated at startup apart from
+  core's versions): `advertisements` (with each one's derived listing and
+  credential evidence), `presence_daily`, `version_changes`, `revocations`,
+  `revocation_checks`, `sync_state`. Retention and trust are in
+  `OPERATIONS.md`, "Manifold discovery".
 
 Read models, updated as data is written so requests never aggregate the full
 history:

@@ -17,11 +17,12 @@ is laid out, how data moves through it, and where new code belongs.
 ## Layers of `fmo_core`
 
 ```
-            guardians      mempool    Nostr relays  data sources
-                │             │             │             │
-   ┌────────────▼─────────────▼─────────────▼─────────────▼─────┐
+     guardians   mempool   Nostr, Manifold relays   data sources
+         │          │                 │                   │
+   ┌─────▼──────────▼─────────────────▼───────────────────▼─────┐
    │ Collection   federation/ingest.rs   guardians.rs           │
-   │              metadata.rs            recommend/ (sync)      │
+   │              metadata.rs            custody.rs (samples)   │
+   │              recommend/ (sync)      manifold/ (collector)  │
    │              source/ (data sources: pulled or pushed)      │
    └────────────┬───────────────────────────────────────────────┘
                 │ writes through
@@ -31,13 +32,15 @@ is laid out, how data moves through it, and where new code belongs.
                 │ stored sessions           │ module tables, read models
    ┌────────────▼───────────────────────────┴───────────────────┐
    │ Processing   federation/projector.rs + each module's       │
-   │              process_* (fmo_modules)                       │
+   │              process_* (fmo_modules), custody.rs           │
    └────────────────────────────────────────────────────────────┘
                                 │ read by
    ┌────────────────────────────▼───────────────────────────────┐
    │ Presentation api.rs → federation/mod.rs, summary.rs,       │
-   │              session.rs, transaction.rs, config/,          │
-   │              recommend/, source/api.rs, module routes      │
+   │              list.rs, activity.rs, session.rs,             │
+   │              transaction.rs, config/, recommend/,          │
+   │              manifold/, link_preview.rs, source/api.rs,    │
+   │              modules' routes                               │
    └────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,22 +49,30 @@ is laid out, how data moves through it, and where new code belongs.
 | Collection | `federation/ingest.rs` | Fetches every observed federation's signed sessions from its guardians and stores each one, with core's rows of its items, in one transaction. Also fetches block times and runs admin backfills |
 | | `federation/guardians.rs` | Polls guardian health, backs off for offline federations, deletes old samples |
 | | `federation/metadata.rs` | Refreshes each federation's consensus metadata and override document every 5 minutes |
+| | `federation/custody.rs` | Samples the bitcoin held by active federations every hour |
+| | `manifold/` | Syncs Manifold guardian advertisements and credentials from relays and verifies them |
 | | `source/` | Observations from data sources other than the guardians (see below) |
 | Processing | `federation/projector.rs` | One projector per module and federation. It runs the module's `process_*` over stored sessions in batches, moving the module's cursor in the same transaction. It also rebuilds read models after reprocessing |
+| | `federation/custody.rs` | Estimates past days of custody history from the wallet ledger |
 | Storage | `store/schema.rs` | Core migrations, module schemas and migrations, materialized-view refresh |
 | | `store/rows.rs` | Writers of core's rows of session items, shared by ingest and projectors |
 | | `store/db.rs`, `store/observations.rs` | Row types of `federations` and `sessions`; last-known-good per-federation snapshots |
 | Recommendations | `recommend/` | Nostr federation announcements and ratings: relay sync, storage, publishing, routes |
 | Presentation | `api.rs` | Assembles every layer's routes and the shared middleware (`http.rs`) |
-| | `federation/mod.rs`, `summary.rs`, `session.rs`, `transaction.rs`, `meta.rs` | `/federations/*` handlers, each next to the read queries it serves |
+| | `federation/mod.rs`, `summary.rs`, `list.rs`, `activity.rs`, `session.rs`, `transaction.rs`, `meta.rs`, `guardians/history.rs` | `/federations/*` handlers, each next to the read queries it serves |
+| | `manifold/api.rs`, `manifold/directory.rs` | `/manifold/*`: the Manifold guardian directory |
+| | `link_preview.rs` | Open Graph figures for shared links, refreshed in the background |
 | | `config/` | The stable `/config/*` inspector for any federation, by invite code |
 | | `source/api.rs` | `PUT /sources/...` for pushes and `GET /federations/:id/sources` for public observations |
-| Wiring | `federation/observer.rs`, `lib.rs` | Pools, guardian and mempool clients, the task group, the registry of observed federations; startup |
+| Wiring | `federation/observer.rs`, `lib.rs` | Pools, guardian and mempool clients, guardian endpoint announcements, the task group, the registry of observed federations; startup |
 
 Shared infrastructure sits beside the layers. `module.rs` defines the module
 interface. `runtime.rs` holds deployment limits and the worker lock.
 `task.rs` supervises background tasks, `work.rs` delivers database work
-notifications, and `error.rs` defines the error types.
+notifications, and `error.rs` defines the error types. `guardian_api.rs` and
+`federation/api_clients.rs` share guardian API clients, `public_http.rs` and
+`public_address.rs` keep outbound requests on public addresses, and
+`pagination.rs` pages lists.
 
 ### Rules between layers
 
@@ -77,7 +88,7 @@ notifications, and `error.rs` defines the error types.
   written only by `store/rows.rs`, so ingest and projectors can't drift apart.
 - **Requests never aggregate full history.** Totals, activity and session
   times come from read models (`federation_totals`, `federation_daily_activity`,
-  `session_times`, `guardian_health_hourly`). These are kept current by
+  `session_times`, `guardian_health_hourly`, `observer_daily_custody`). These are kept current by
   triggers, or in the transaction that stores a session. If a new endpoint
   needs an aggregate, add a read model instead of a scan.
 - **Modules and data sources reach core only through `Services`**
@@ -130,7 +141,7 @@ authoritative: a missed notification only delays work.
 Concurrency is bounded everywhere: database pools, `FO_WORKER_CONCURRENCY`
 for heavy writes, `FO_EXTERNAL_CONCURRENCY` for calls to outside services,
 `FO_HTTP_CONCURRENCY` with fast rejection for requests, and shared guardian
-API clients, one per set of guardians (see `CLAUDE.md`).
+API clients, one per set of guardians (see `AGENTS.md`).
 
 ## Storage conventions
 
