@@ -258,7 +258,7 @@ fn metrics_are_empty_without_sources() {
     assert!(empty.is_empty());
 }
 
-/// A schema of a test's own in `FMO_SOURCES_TEST_DATABASE`, holding the
+/// A schema of a test's own in `FMO_TEST_DATABASE`, holding the
 /// tables sources use
 struct TestSchema {
     database: String,
@@ -270,7 +270,7 @@ struct TestSchema {
 impl TestSchema {
     /// Tests run in parallel, so each names its own schema
     async fn new(test: &str) -> anyhow::Result<Self> {
-        let database = std::env::var("FMO_SOURCES_TEST_DATABASE")?;
+        let database = std::env::var("FMO_TEST_DATABASE")?;
         let (client, driver) = tokio_postgres::connect(&database, tokio_postgres::NoTls).await?;
         let driver = tokio::spawn(driver);
         let name = format!("fmo_sources_test_{}_{test}", std::process::id());
@@ -281,7 +281,7 @@ impl TestSchema {
                  CREATE TABLE schema_version(version INTEGER);
                  CREATE TABLE federations(federation_id BYTEA PRIMARY KEY, config BYTEA NOT NULL);
                  {}",
-                include_str!("../../schema/v13.sql")
+                include_str!("../../schema/v16.sql")
             ))
             .await?;
         Ok(Self {
@@ -330,7 +330,7 @@ async fn observe(
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_SOURCES_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_newest_observation_wins_and_retention_prunes() -> anyhow::Result<()> {
     let db = TestSchema::new("upsert").await?;
     let result = async {
@@ -406,7 +406,7 @@ async fn postgres_newest_observation_wins_and_retention_prunes() -> anyhow::Resu
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_SOURCES_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_retention_runs_without_sources() -> anyhow::Result<()> {
     let db = TestSchema::new("retention").await?;
     let result = async {
@@ -447,7 +447,7 @@ async fn postgres_retention_runs_without_sources() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_SOURCES_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_sink_counts_writes_and_rejects_invalid_ones() -> anyhow::Result<()> {
     let db = TestSchema::new("sink").await?;
     let result = async {
@@ -513,7 +513,7 @@ async fn postgres_sink_counts_writes_and_rejects_invalid_ones() -> anyhow::Resul
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_SOURCES_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_public_endpoint_serves_only_public_kinds() -> anyhow::Result<()> {
     let db = TestSchema::new("public").await?;
     let result = async {
@@ -550,6 +550,9 @@ async fn postgres_public_endpoint_serves_only_public_kinds() -> anyhow::Result<(
             consensus_meta_cache: Default::default(),
             federation_observer: observer,
             http_metrics: Arc::new(crate::http::HttpMetrics::new(1)),
+            activity_cache: Default::default(),
+            link_preview_cache: Default::default(),
+            public_origin: None,
             admin: Arc::new(crate::admin::AdminAuth::new("test token", None, None)?),
         };
         let Json(served) = federation_observations(Path(federation_id), State(state))

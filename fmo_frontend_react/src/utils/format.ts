@@ -1,4 +1,10 @@
 export const MSATS_PER_BTC = 100_000_000_000;
+const bitcoinAmount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
+
+export function formatBitcoinAmount(msat: number): string {
+  const amount = bitcoinAmount.format(msat / MSATS_PER_BTC);
+  return msat > 0 && amount === '0' ? '<0.0001 BTC' : `${amount} BTC`;
+}
 
 // Convert millisatoshis to Bitcoin number only (no BTC suffix)
 export function toBitcoin(msats: number, decimals: number = 6): string {
@@ -8,6 +14,11 @@ export function toBitcoin(msats: number, decimals: number = 6): string {
 // Convert millisatoshis to Bitcoin with specified decimal places
 export function asBitcoin(msats: number, decimals: number = 6): string {
   return `${toBitcoin(msats, decimals)} BTC`;
+}
+
+// Sentence case for an enum value or a relative time shown on its own
+export function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 // Format numbers with thousand separators

@@ -1,94 +1,139 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { CollapsibleCard } from '../components/ui/CollapsibleCard';
 import { ListCard } from '../components/ui/ListCard';
-import { RetryButton } from '../components/ui/RetryButton';
+import { CursorPager } from '../components/ui/CursorPager';
 import { ObserveButton } from '../features/admin/components/ObserveButton';
 import { InspectFederationCard } from '../features/nostr/components/InspectFederationCard';
 import { NostrFederationList, NostrListColumns } from '../features/nostr/components/NostrFederationList';
 import { useNostrFederations } from '../features/nostr/hooks/useNostrFederations';
+import { usePageSize } from '../hooks/usePageSize';
+import { errorMessage } from '../utils/errors';
+import type { NostrFederation } from '../features/nostr/lib/federationNames';
+import type { PageSize } from '../utils/pageSize';
+
+type GroupPages = ReturnType<typeof useNostrFederations>;
+
+interface GroupProps {
+  group: GroupPages;
+  label: string;
+  emptyText: string;
+  nameLabel: string;
+  renderName: (federation: NostrFederation) => ReactNode;
+  pageSize: PageSize;
+  onPageSizeChange: (size: PageSize) => void;
+}
+
+/** One group's rows, its loading, error or empty state, and its pager */
+function GroupList({ group, label, emptyText, nameLabel, renderName, pageSize, onPageSizeChange }: GroupProps) {
+  return (
+    <>
+      <NostrListColumns nameLabel={nameLabel} />
+      <NostrFederationList
+        federations={group.federations}
+        loading={group.loading}
+        error={group.failed ? errorMessage(group.error?.cause) : null}
+        onRetry={group.restart}
+        emptyText={emptyText}
+        nameLabel={nameLabel}
+        renderName={renderName}
+        pageSize={pageSize}
+      />
+      {group.page && (
+        <div className="border-t border-line bg-surface px-3 py-3 sm:px-6">
+          <CursorPager
+            label={label}
+            page={group.pageNumber}
+            hasNext={group.hasNext}
+            loading={group.loadingPage}
+            onPrevious={group.previous}
+            onNext={group.next}
+            pageSize={pageSize}
+            onPageSizeChange={onPageSizeChange}
+            total={group.total ?? undefined}
+          />
+          {group.error && (
+            <p role="alert" className="mt-2 text-xs text-warn-ink">Could not load that page: {errorMessage(group.error.cause)}</p>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A secondary group, collapsed until opened, as on the home page */
+function CollapsibleGroup({ id, title, description, onOpenChange, ...props }: GroupProps & { id: string; title: string; description: string; onOpenChange: (open: boolean) => void }) {
+  return (
+    <CollapsibleCard id={id} title={title} description={description} count={props.group.total} onOpenChange={onOpenChange}>
+      <GroupList {...props} />
+    </CollapsibleCard>
+  );
+}
+
+const nameOrId = (fed: NostrFederation) => fed.name || fed.id;
 
 export function Nostr() {
-  const nostr = useNostrFederations();
-  const [showOffline, setShowOffline] = useState(false);
-  const { observedById } = nostr;
-  const listProps = { loading: nostr.loading, error: nostr.error, onRetry: nostr.retry };
+  const [pageSize, setPageSize] = usePageSize('nostr-federations', 25);
+  const [offlineOpen, setOfflineOpen] = useState(false);
+  const [unobservedOpen, setUnobservedOpen] = useState(false);
+  const online = useNostrFederations('online', pageSize);
+  const offline = useNostrFederations('offline', pageSize, offlineOpen);
+  const unobserved = useNostrFederations('unobserved', pageSize, unobservedOpen);
+  const pagerProps = { pageSize, onPageSizeChange: setPageSize };
 
   return (
     <div className="pb-4">
       <InspectFederationCard />
 
       <ListCard className="mt-8">
-        <div className="p-4 sm:p-5 text-base sm:text-lg font-semibold text-left rtl:text-right text-gray-900 bg-white dark:text-white dark:bg-gray-800">
-          Online Nostr Federations
-          <p className="mt-1 text-xs sm:text-sm font-normal text-gray-500 dark:text-gray-400">
-            Federations announced via Nostr that are currently online
+        <div className="p-4 sm:p-5 text-base font-medium text-left rtl:text-right text-ink bg-surface">
+          <h1>
+            Online Nostr federations
+            {online.total !== null && <span className="ml-2 text-sm font-normal text-ink-3">({online.total})</span>}
+          </h1>
+          <p className="mt-0.5 text-xs sm:text-sm font-normal text-ink-3">
+            Listed on this Observer and announced on Nostr
           </p>
         </div>
-        <NostrListColumns nameLabel="Name" />
-        {nostr.observedError && !nostr.error && (
-          <div role="alert" className="px-3 sm:px-6 py-3 text-xs sm:text-sm text-yellow-800 bg-yellow-50 dark:bg-gray-800 dark:text-yellow-300 border-t border-gray-200 dark:border-gray-700">
-            <span className="font-bold">Warning: </span>
-            Could not load the observer's federations, so health and observed status are unknown and federations without a name are listed as offline.{' '}
-            <RetryButton onClick={nostr.retryObserved} />
-          </div>
-        )}
-        <NostrFederationList
-          {...listProps}
-          federations={nostr.online}
+        <GroupList
+          group={online}
+          label="Online Nostr federation pages"
           emptyText="No online Nostr federations found"
           nameLabel="Name"
-          renderName={(fed) => (
-            <div className="flex items-center gap-2 flex-wrap">
-              {fed.name}
-              {observedById && !observedById.has(fed.id) && (
-                <>
-                  <span className="bg-blue-100 text-blue-800 text-xs font-medium px-2.5 py-0.5 rounded-sm dark:bg-blue-900 dark:text-blue-300">
-                    Unobserved
-                  </span>
-                  <ObserveButton invite={fed.invite} />
-                </>
-              )}
-            </div>
-          )}
+          renderName={nameOrId}
+          {...pagerProps}
         />
       </ListCard>
 
-      <ListCard className="mt-8">
-        <button
-          onClick={() => setShowOffline(!showOffline)}
-          className="w-full p-4 sm:p-5 text-base sm:text-lg font-semibold text-left rtl:text-right text-gray-900 bg-white dark:text-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 flex items-center justify-between"
-        >
-          <div>
-            <div className="flex items-center gap-2">
-              <svg
-                className={`w-4 h-4 transition-transform ${showOffline ? 'rotate-180' : ''}`}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                viewBox="0 0 24 24"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-              </svg>
-              Offline Nostr Federations
-            </div>
-            <p className="mt-1 text-xs sm:text-sm font-normal text-gray-500 dark:text-gray-400">
-              Federations announced via Nostr that are currently offline or unreachable
-            </p>
-          </div>
-        </button>
+      <CollapsibleGroup
+        id="offline-nostr-federations"
+        title="Offline Nostr federations"
+        description="Fewer guardians answered in the last 5 minutes than consensus needs"
+        group={offline}
+        onOpenChange={setOfflineOpen}
+        label="Offline Nostr federation pages"
+        emptyText="No offline Nostr federations"
+        nameLabel="Name"
+        renderName={nameOrId}
+        {...pagerProps}
+      />
 
-        {showOffline && (
-          <>
-            <NostrListColumns nameLabel="Name / ID" />
-            <NostrFederationList
-              {...listProps}
-              federations={nostr.offline}
-              emptyText="No offline Nostr federations"
-              nameLabel="Name / ID"
-              renderName={(fed) => fed.name || fed.id}
-            />
-          </>
+      <CollapsibleGroup
+        id="unobserved-nostr-federations"
+        title="Unlisted Nostr federations"
+        description="Announced on Nostr but not monitored here. Names come from guardians when available."
+        group={unobserved}
+        onOpenChange={setUnobservedOpen}
+        label="Unlisted Nostr federation pages"
+        emptyText="All announced Nostr federations are listed by this Observer"
+        nameLabel="Name / ID"
+        renderName={(fed) => (
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {nameOrId(fed)}
+            <ObserveButton invite={fed.invite} />
+          </span>
         )}
-      </ListCard>
+        {...pagerProps}
+      />
     </div>
   );
 }

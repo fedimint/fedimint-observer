@@ -1,6 +1,4 @@
 use deadpool_postgres::GenericClient;
-use fedimint_api_client::api::DynGlobalApi;
-use fedimint_connectors::ConnectorRegistry;
 use fedimint_core::config::{ClientConfig, ClientModuleConfig, JsonClientConfig, JsonWithKind};
 use fedimint_core::core::ModuleInstanceId;
 use fedimint_core::encoding::DynRawFallback;
@@ -11,8 +9,7 @@ use serde_json::json;
 use crate::config::meta::MetaFields;
 use crate::module::ModuleRegistry;
 
-/// Caches keyed by what callers send (invite codes, meta URLs) must stay
-/// bounded: makes room for one more entry by evicting an arbitrary one
+/// Caches keyed by what callers send (invite codes.
 pub fn make_room<K, V>(map: &mut std::collections::HashMap<K, V>, max_entries: usize)
 where
     K: Clone + Eq + std::hash::Hash,
@@ -22,18 +19,6 @@ where
             map.remove(&key);
         }
     }
-}
-
-/// A new client for the API of a federation's guardians. Use the observer's
-/// shared clients instead
-/// ([`crate::federation::observer::FederationObserver::federation_api`]): every
-/// client keeps its guardian connections open for the life of the process.
-pub(crate) fn federation_api(
-    connectors: &ConnectorRegistry,
-    peers: &std::collections::BTreeMap<fedimint_core::PeerId, fedimint_core::util::SafeUrl>,
-    api_secret: Option<String>,
-) -> anyhow::Result<DynGlobalApi> {
-    DynGlobalApi::new(connectors.clone(), peers.clone(), api_secret.as_deref())
 }
 
 /// The instance id of the federation's first module of `kind`
@@ -135,9 +120,6 @@ where
         .collect::<Result<_, _>>()?)
 }
 
-/// Merges meta fields from different sources
-///
-/// * `metas` - Meta fields from different sources highest to lowest priority
 pub fn merge_metas(metas: &[MetaFields]) -> MetaFields {
     let key_set = metas
         .iter()
@@ -156,7 +138,6 @@ pub fn merge_metas(metas: &[MetaFields]) -> MetaFields {
         .collect::<MetaFields>()
 }
 
-/// Logs how far a sync got and how fast, at most every 5 s
 pub(crate) struct SyncProgress {
     unit: &'static str,
     logged_at: std::time::Instant,

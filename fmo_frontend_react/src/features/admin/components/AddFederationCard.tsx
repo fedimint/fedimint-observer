@@ -24,7 +24,7 @@ export function AddFederationCard({ admin }: { admin: SignedInAdmin }) {
 
   return (
     <Panel title="Add a federation" className="mt-6">
-      <p className="mb-4 text-sm text-gray-600 dark:text-gray-300">
+      <p className="mb-4 text-sm text-ink-3">
         The observer connects to the federation's guardians and starts collecting its history.
         {admin.session.role === 'delegate' && ' You can add up to 20 federations a day.'}
       </p>

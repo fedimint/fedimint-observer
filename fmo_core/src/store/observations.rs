@@ -1,6 +1,4 @@
-//! Per-federation observations: persisted, last-known-good snapshots that
-//! collectors write (metadata, module asset totals) and readers serve. A
-//! failed poll never replaces good data.
+//! Last-known-good snapshots per federation (`federation_observations`).
 
 use chrono::{DateTime, Utc};
 use fedimint_core::config::FederationId;
@@ -16,6 +14,10 @@ impl Services {
         kind: &str,
         data: &Value,
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            kind != crate::federation::endpoints::GUARDIAN_ENDPOINTS_OBSERVATION_KIND,
+            "Guardian endpoints are written only through the fenced route commit"
+        );
         self.connection().await?.execute(
             "INSERT INTO federation_observations(federation_id, kind, data) VALUES ($1, $2, $3)
              ON CONFLICT (federation_id, kind) DO UPDATE SET data = EXCLUDED.data, observed_at = now()",

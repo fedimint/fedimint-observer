@@ -39,15 +39,15 @@ export function AccessPanel({ admin, keys, loading, error, onReload, onChange }:
       />
 
       <ListCard className="mt-6">
-        <h2 className="px-4 py-4 text-base font-semibold text-gray-900 sm:px-6 sm:text-lg dark:text-white">People with access</h2>
-        <div className="divide-y divide-gray-200 border-t border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+        <h2 className="px-4 py-4 text-base font-semibold text-ink sm:px-6 sm:text-lg">People with access</h2>
+        <div className="divide-y divide-line border-t border-line">
           {error ? (
-            <div role="alert" className="px-4 py-4 text-sm text-red-800 sm:px-6 dark:text-red-400">
+            <div role="alert" className="px-4 py-4 text-sm text-crit-ink sm:px-6">
               <span className="font-bold">Could not load who has access: </span>
               {error} <RetryButton onClick={onReload} />
             </div>
           ) : !keys || loading ? (
-            <p role="status" className="px-4 py-4 text-sm text-gray-500 sm:px-6 dark:text-gray-400">
+            <p role="status" className="px-4 py-4 text-sm text-ink-3 sm:px-6">
               {loading ? 'Waiting for your signature, then loading…' : 'Not loaded yet.'}
             </p>
           ) : (
@@ -55,11 +55,11 @@ export function AccessPanel({ admin, keys, loading, error, onReload, onChange }:
               {keys.owners.map((owner) => (
                 <div key={owner.pubkey} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="text-sm font-medium text-gray-900 dark:text-white">Owner</span>
+                    <span className="text-sm font-medium text-ink">Owner</span>
                     <ShortKey id={owner} />
-                    {owner.pubkey === admin.identity.pubkey && <span className="text-xs text-gray-500 dark:text-gray-400">you</span>}
+                    {owner.pubkey === admin.identity.pubkey && <span className="text-xs text-ink-3">you</span>}
                   </div>
-                  <span className="text-xs text-gray-500 dark:text-gray-400">set in the server's configuration</span>
+                  <span className="text-xs text-ink-3">set in the server's configuration</span>
                 </div>
               ))}
               {keys.delegates.map((delegate) => (
@@ -76,7 +76,7 @@ export function AccessPanel({ admin, keys, loading, error, onReload, onChange }:
                 />
               ))}
               {keys.delegates.length === 0 && (
-                <p className="px-4 py-4 text-sm text-gray-500 sm:px-6 dark:text-gray-400">
+                <p className="px-4 py-4 text-sm text-ink-3 sm:px-6">
                   Nobody else has access yet. Grant it to a public key above.
                 </p>
               )}
@@ -117,7 +117,7 @@ function GrantForm({ admin, full, onGranted }: { admin: SignedInAdmin; full: boo
 
   return (
     <Panel title="Grant access" className="mt-6">
-      <p className="mb-4 text-sm text-gray-600 dark:text-gray-300">
+      <p className="mb-4 text-sm text-ink-3">
         The person signs in here with their own Nostr key and can add federations. They can't manage access or run
         maintenance, and you can take the access back at any time.
       </p>
@@ -182,7 +182,7 @@ function GrantForm({ admin, full, onGranted }: { admin: SignedInAdmin; full: boo
           {grant.running ? 'Granting…' : 'Grant access'}
         </button>
       </form>
-      {full && <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">The limit of keys with access is reached. Revoke one to grant another.</p>}
+      {full && <p className="mt-3 text-xs text-ink-3">The limit of keys with access is reached. Revoke one to grant another.</p>}
       {(problem ?? grant.error) && (
         <div role="alert" className={`mt-4 ${errorBox}`}>
           <span className="font-bold">Could not grant access: </span>
@@ -211,23 +211,23 @@ function DelegateRow({ admin, delegate, onRevoked }: { admin: SignedInAdmin; del
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {/* A label is whatever an owner typed: shown as text only */}
-            <span className="text-sm font-medium text-gray-900 break-all dark:text-white">{delegate.label}</span>
+            <span className="text-sm font-medium text-ink break-all">{delegate.label}</span>
             <ShortKey id={delegate.key} />
             {delegate.also_owner && (
             <span
               title="This key is also an owner in the server's configuration. Removing it from there leaves this grant; revoke it here too to take all access away."
-              className="rounded-sm bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800 dark:bg-indigo-900 dark:text-indigo-300"
+              className="rounded-sm bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-ink"
             >
               also an owner
             </span>
           )}
           {delegate.expired && (
-              <span className="rounded-sm bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300">
+              <span className="rounded-sm bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn-ink">
                 expired
               </span>
             )}
           </div>
-          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p className="mt-1 text-xs text-ink-3">
             granted {formatUtcDate(delegate.granted_at)}
             {' · '}
             {delegate.expires_at ? `${delegate.expired ? 'ended' : 'until'} ${formatUtcDateTime(delegate.expires_at)}` : 'until revoked'}

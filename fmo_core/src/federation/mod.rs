@@ -1,16 +1,11 @@
-//! Observed federations. Files by layer:
-//!
-//! - collection: `ingest.rs` (sessions, block times, backfill), `guardians.rs`
-//!   (health polling and retention), `metadata.rs`
-//! - processing: `projector.rs` (module tables, read-model rebuilds)
-//! - presentation: this file's routes, and the read queries of `summary.rs`,
-//!   `session.rs`, `transaction.rs`, `meta.rs` and `guardians.rs`
-//! - wiring: `observer.rs`, which owns the clients, pools and tasks
-//!
-//! See `ARCHITECTURE.md` at the repository root.
-
+pub(crate) mod activity;
+mod activity_metadata;
+pub(crate) mod api_clients;
+mod custody;
+pub mod endpoints;
 mod guardians;
 mod ingest;
+pub(crate) mod list;
 mod meta;
 mod metadata;
 pub mod observer;
@@ -32,7 +27,9 @@ use serde_json::json;
 
 use crate::admin::{self, audited, Action, AdminJson};
 use crate::error::ClientError;
-use crate::federation::guardians::get_federation_health;
+use crate::federation::guardians::{
+    get_federation_health, get_guardian_health_history, get_guardian_live_health,
+};
 use crate::federation::meta::get_federation_meta;
 use crate::federation::observer::FederationObserver;
 use crate::federation::session::{count_sessions, list_sessions};
@@ -52,13 +49,30 @@ pub fn get_federations_routes() -> Router<AppState> {
             put(add_observed_federation).layer(map_response(admin::no_store)),
         )
         .route("/totals", get(get_federation_totals))
+        .route("/activity", get(activity::series))
+        .route("/activity/sources", get(activity::sources))
+        .route("/page", get(list::list_federation_page))
         .route("/:federation_id", get(get_federation_overview))
+        .route("/:federation_id/summary", get(list::get_federation_summary))
         .route(
             "/:federation_id/config",
             get(federation::get_federation_config),
         )
         .route("/:federation_id/meta", get(get_federation_meta))
         .route("/:federation_id/health", get(get_federation_health))
+        .route(
+            "/:federation_id/health/history",
+            get(get_guardian_health_history),
+        )
+        .route("/:federation_id/health/live", get(get_guardian_live_health))
+        .route(
+            "/:federation_id/manifold/seat-bindings",
+            get(crate::manifold::get_seat_bindings),
+        )
+        .route(
+            "/:federation_id/manifold/seat-movements",
+            get(crate::manifold::get_seat_movements),
+        )
         .route("/:federation_id/transactions", get(list_transactions))
         .route(
             "/:federation_id/transactions/:transaction_id",
@@ -131,7 +145,7 @@ pub(crate) async fn get_federation_config(
     )
 }
 
-/// The config of an observed federation, decoded with this build's modules
+/// The canonical config of an observed federation.
 pub(crate) async fn observed_config_json(
     observer: &FederationObserver,
     federation_id: FederationId,
@@ -166,8 +180,7 @@ struct BackfillParams {
     session_end: Option<i32>,
 }
 
-/// Owners: reprocesses stored sessions in the background, answering 202
-/// Accepted with the sessions it covers once it has started
+/// Owners: reprocesses stored sessions in the background.
 async fn backfill_federation(
     Path(federation_id): Path<FederationId>,
     State(state): State<AppState>,
@@ -193,17 +206,12 @@ async fn backfill_federation(
 
 #[derive(Deserialize, Debug)]
 struct ResetModuleParams {
-    /// The session the module processes next; 0 replays everything
     #[serde(default)]
     session_start: u64,
-    /// Delete what the module derived from the federation first, so the replay
-    /// rebuilds it; only from session 0
     #[serde(default)]
     clean: bool,
 }
 
-/// Owners: makes a module process a federation's stored sessions again from
-/// `session_start`, by moving its cursor
 async fn reset_module_cursor(
     Path((federation_id, kind)): Path<(FederationId, String)>,
     State(state): State<AppState>,

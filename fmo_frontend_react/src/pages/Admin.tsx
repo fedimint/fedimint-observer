@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Tabs, type TabItem } from '../components/ui/Tabs';
+import { Segmented, type SegmentOption } from '../components/ui/Segmented';
 import { AccessPanel } from '../features/admin/components/AccessPanel';
 import { AddFederationCard } from '../features/admin/components/AddFederationCard';
 import { AuditPanel } from '../features/admin/components/AuditPanel';
@@ -12,10 +12,10 @@ import type { AdminAuditEntry } from '../types/api';
 
 type AdminTab = 'add' | 'access' | 'activity';
 
-const OWNER_TABS: readonly TabItem<AdminTab>[] = [
-  { id: 'add', label: 'Add federation' },
-  { id: 'access', label: 'Access' },
-  { id: 'activity', label: 'Activity' },
+const OWNER_TABS: readonly SegmentOption<AdminTab>[] = [
+  { value: 'add', label: 'Add federation' },
+  { value: 'access', label: 'Access' },
+  { value: 'activity', label: 'Activity' },
 ];
 
 export function Admin() {
@@ -23,8 +23,8 @@ export function Admin() {
 
   return (
     <div className="pb-4">
-      <h1 className="mt-6 text-xl font-semibold text-gray-900 sm:text-2xl dark:text-white">Admin</h1>
-      <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Add federations to this observer and manage who else can.</p>
+      <h1 className="mt-6 text-xl font-semibold text-ink sm:text-2xl">Admin</h1>
+      <p className="mt-1 text-sm text-ink-3">Add federations to this observer and manage who else can.</p>
       {/* Keyed by key, so one admin's loaded lists never show under another's session */}
       {admin ? <SignedIn key={admin.identity.pubkey} admin={admin} /> : <SignInCard />}
     </div>
@@ -58,7 +58,7 @@ function SignedIn({ admin }: { admin: SignedInAdmin }) {
       <SessionBar admin={admin} />
       {isOwner && (
         <div className="mt-6">
-          <Tabs items={OWNER_TABS} active={tab} onSelect={select} />
+          <Segmented label="Admin sections" options={OWNER_TABS} value={tab} onChange={select} size="md" />
         </div>
       )}
       {(tab === 'add' || !isOwner) && <AddFederationCard admin={admin} />}

@@ -19,7 +19,7 @@ export function ObserveButton({ invite }: { invite: string }) {
 
   if (add.data) {
     return (
-      <Link to={`/federations/${encodeURIComponent(add.data)}`} className="text-xs font-medium text-green-700 underline hover:no-underline dark:text-green-400">
+      <Link to={`/federations/${encodeURIComponent(add.data)}`} className="text-xs font-medium text-ok-ink underline hover:no-underline">
         Added, open it
       </Link>
     );
@@ -30,7 +30,7 @@ export function ObserveButton({ invite }: { invite: string }) {
         {add.running ? 'Adding…' : 'Observe'}
       </button>
       {add.error && (
-        <span role="alert" className="text-xs font-normal text-red-700 dark:text-red-400">
+        <span role="alert" className="text-xs font-normal text-crit-ink">
           {add.error}
         </span>
       )}

@@ -1,6 +1,3 @@
-//! Gateway monitoring: which gateways a federation's guardians announce,
-//! how long each has been seen, and what it did in a window
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -20,48 +17,32 @@ use fedimint_ln_common::federation_endpoint_constants::LIST_GATEWAYS_ENDPOINT;
 use fedimint_ln_common::LightningGatewayAnnouncement;
 use fmo_api_types::{
     GatewayActivityMetrics, GatewayInfo, GatewayOverview, GatewayOverviewSummary, GatewayStatus,
-    GatewayUptimeBucket, GatewayUptimeMetrics, GatewayUptimeTrendPoint,
+    GatewayUptimeBucket, GatewayUptimeMetrics, GatewayUptimeTrendPoint, ListPage,
 };
 use fmo_core::module::{
-    module_instance_id, query, ApiResult, ClientError, Services, INVITE_FETCH_TIMEOUT,
+    keyset_page, module_instance_id, query, ApiResult, ClientError, Page, Services,
+    INVITE_FETCH_TIMEOUT,
 };
 use futures::future::join_all;
 use serde::Deserialize;
 use tracing::{info, warn};
 
 const GATEWAY_POLL_INTERVAL_MINUTES: u64 = 5;
-/// How long one guardian may take to list its gateways. Matches the Lightning
-/// v2 poller.
 const PEER_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Backstop for a whole poll round, so it never delays the next one
 const POLL_ROUND_TIMEOUT: Duration = Duration::from_secs(40);
 const GATEWAY_SNAPSHOT_RETENTION_DAYS: i64 = 90;
 const GATEWAY_PRUNE_INTERVAL_HOURS: i64 = 6;
-// A gateway missing from the registry this long has left the federation: it
-// gets no more "not seen" samples, and later ones don't count against uptime or
-// the trend
 const GATEWAY_RETIRED_AFTER_DAYS: i32 = 7;
-/// Time slots per gateway availability strip
 const GATEWAY_UPTIME_BUCKETS: usize = 30;
-// Matches the poll interval, so short windows are never more than one poll
-// behind; longer windows refresh every few ticks (see refresh_every_ticks)
+// Matches the poll interval.
 const GATEWAY_OVERVIEW_TICK_MINUTES: u64 = 5;
 
-/// Per gateway key, the contracts funded, settled and cancelled in the window
-/// (`$1` federation, `$2` window start), and the volume funded.
-///
-/// A settle is the input that pays a contract out on success. For an outgoing
-/// contract that is the gateway's claim, the only input carrying a preimage
-/// witness: the user's refund after the timeout or after `CancelOutgoing` has
-/// none. For an incoming contract it is the user's claim of the decrypted
-/// preimage. Inputs there carry no witness, so the gateway's reclaim after an
-/// invalid preimage (rare: it needs a bad offer) still counts as a settle.
-///
-/// NOT MATERIALIZED lets the planner see real row counts through the CTEs;
-/// materialized, it estimated one row each and nested-looped ~10k x 10k rows
-/// (90D: 55 s instead of 4 s)
-const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS NOT MATERIALIZED (
-         SELECT t.federation_id, t.txid
+/// Attributes gateway activity; preimages identify settled contracts.
+/// Groups by contract instead of joining, whose plans went quadratic on wide
+/// windows.
+const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS MATERIALIZED (
+         SELECT t.txid
          FROM transactions t
          JOIN session_times st
              ON st.federation_id = t.federation_id
@@ -69,39 +50,21 @@ const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS NOT MATERIALIZED (
          WHERE t.federation_id = $1
            AND st.estimated_session_timestamp >= $2
      ),
-     window_ln_outputs AS NOT MATERIALIZED (
+     window_ln_outputs AS MATERIALIZED (
          SELECT
-             o.federation_id,
              o.txid,
              o.out_index,
              o.ln_contract_id,
              o.ln_contract_interaction_kind,
              COALESCE(o.amount_msat, 0)::bigint AS amount_msat
          FROM transaction_outputs o
-         JOIN tx_window tw
-             ON tw.federation_id = o.federation_id
-            AND tw.txid = o.txid
+         JOIN tx_window tw ON tw.txid = o.txid
          WHERE o.federation_id = $1
            AND o.kind = 'ln'
            AND o.ln_contract_id IS NOT NULL
      ),
-     window_ln_inputs AS NOT MATERIALIZED (
-         SELECT
-             i.federation_id,
-             i.txid,
-             i.in_index,
-             i.ln_contract_id
-         FROM transaction_inputs i
-         JOIN tx_window tw
-             ON tw.federation_id = i.federation_id
-            AND tw.txid = i.txid
-         WHERE i.federation_id = $1
-           AND i.kind = 'ln'
-           AND i.ln_contract_id IS NOT NULL
-     ),
-     contract_map AS NOT MATERIALIZED (
-         SELECT DISTINCT ON (wlo.federation_id, wlo.ln_contract_id)
-             wlo.federation_id,
+     contracts AS (
+         SELECT DISTINCT ON (wlo.ln_contract_id)
              wlo.ln_contract_id,
              COALESCE(
                  d.details #>> '{V0,Contract,contract,Outgoing,gateway_key}',
@@ -110,76 +73,62 @@ const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS NOT MATERIALIZED (
              d.details #> '{V0,Contract,contract,Outgoing}' IS NOT NULL AS outgoing
          FROM window_ln_outputs wlo
          JOIN transaction_output_details d
-             ON d.federation_id = wlo.federation_id
+             ON d.federation_id = $1
             AND d.txid = wlo.txid
             AND d.out_index = wlo.out_index
          WHERE wlo.ln_contract_interaction_kind = 'fund'
-         ORDER BY wlo.federation_id, wlo.ln_contract_id, wlo.txid, wlo.out_index
+         ORDER BY wlo.ln_contract_id, wlo.txid, wlo.out_index
      ),
      events AS (
-         SELECT
-             cm.gateway_key,
-             1::bigint AS fund_count,
-             0::bigint AS settle_count,
-             0::bigint AS cancel_count,
-             wlo.amount_msat AS volume_msat
-         FROM window_ln_outputs wlo
-         JOIN contract_map cm
-             ON cm.federation_id = wlo.federation_id
-            AND cm.ln_contract_id = wlo.ln_contract_id
-         WHERE wlo.ln_contract_interaction_kind = 'fund'
+         SELECT ln_contract_id, gateway_key, outgoing,
+             0::bigint AS funds, 0::bigint AS inputs, 0::bigint AS claims, 0::bigint AS cancels, 0::bigint AS volume_msat
+         FROM contracts
          UNION ALL
-         SELECT
-             cm.gateway_key,
-             0::bigint,
-             1::bigint,
-             0::bigint,
-             0::bigint
-         FROM window_ln_inputs wli
-         JOIN contract_map cm
-             ON cm.federation_id = wli.federation_id
-            AND cm.ln_contract_id = wli.ln_contract_id
+         SELECT ln_contract_id, NULL, NULL,
+             (ln_contract_interaction_kind = 'fund')::int, 0, 0,
+             (ln_contract_interaction_kind = 'cancel')::int,
+             CASE WHEN ln_contract_interaction_kind = 'fund' THEN amount_msat ELSE 0 END
+         FROM window_ln_outputs
+         UNION ALL
+         SELECT i.ln_contract_id, NULL, NULL,
+             0, 1, (di.details #>> '{V0,witness}' IS NOT NULL)::int, 0, 0
+         FROM transaction_inputs i
+         JOIN tx_window tw ON tw.txid = i.txid
          LEFT JOIN transaction_input_details di
-             ON di.federation_id = wli.federation_id
-            AND di.txid = wli.txid
-            AND di.in_index = wli.in_index
-         WHERE NOT cm.outgoing
-            OR di.details #>> '{V0,witness}' IS NOT NULL
-         UNION ALL
+             ON di.federation_id = i.federation_id
+            AND di.txid = i.txid
+            AND di.in_index = i.in_index
+         WHERE i.federation_id = $1
+           AND i.kind = 'ln'
+           AND i.ln_contract_id IS NOT NULL
+     ),
+     per_contract AS (
          SELECT
-             cm.gateway_key,
-             0::bigint,
-             0::bigint,
-             1::bigint,
-             0::bigint
-         FROM window_ln_outputs wlo
-         JOIN contract_map cm
-             ON cm.federation_id = wlo.federation_id
-            AND cm.ln_contract_id = wlo.ln_contract_id
-         WHERE wlo.ln_contract_interaction_kind = 'cancel'
+             MAX(gateway_key) AS gateway_key,
+             SUM(funds) AS funds,
+             CASE WHEN bool_or(outgoing) THEN SUM(claims) ELSE SUM(inputs) END AS settles,
+             SUM(cancels) AS cancels,
+             SUM(volume_msat) AS volume_msat
+         FROM events
+         GROUP BY ln_contract_id
      )
      SELECT
          gateway_key,
-         SUM(fund_count)::bigint AS fund_count,
-         SUM(settle_count)::bigint AS settle_count,
-         SUM(cancel_count)::bigint AS cancel_count,
+         SUM(funds)::bigint AS fund_count,
+         SUM(settles)::bigint AS settle_count,
+         SUM(cancels)::bigint AS cancel_count,
          SUM(volume_msat)::bigint AS total_volume_msat
-     FROM events
+     FROM per_contract
      WHERE gateway_key IS NOT NULL
      GROUP BY gateway_key";
 
 type OverviewKey = (FederationId, GatewayMetricsWindow);
-/// Overviews for every federation and window, rebuilt in the background so
-/// requests never wait for the queries (90D takes seconds)
+/// Overviews for every federation and window.
 pub(crate) type GatewayOverviewCache = Arc<OverviewCache>;
 
 #[derive(Default)]
 pub(crate) struct OverviewCache {
     overviews: RwLock<HashMap<OverviewKey, Arc<GatewayOverview>>>,
-    /// Held while an overview is computed. Until the cache is filled (after a
-    /// restart, or for a federation added since the last refresh), concurrent
-    /// requests for the same overview wait for the one computation instead of
-    /// each running the heavy queries.
     computing: KeyLocks<OverviewKey>,
 }
 
@@ -200,10 +149,6 @@ impl OverviewCache {
     }
 }
 
-/// One async lock per key, so concurrent misses of a cache compute a value
-/// once: the first computes while holding the key's lock, the others wait for
-/// it and then find the value in the cache. Keys are observed federations and
-/// windows, so the map stays small.
 struct KeyLocks<K>(Mutex<HashMap<K, Arc<tokio::sync::Mutex<()>>>>);
 
 impl<K> Default for KeyLocks<K> {
@@ -232,7 +177,6 @@ pub(crate) enum GatewayMetricsWindow {
 }
 
 impl GatewayMetricsWindow {
-    // The page's default window first, so it is ready soonest after a restart
     const ALL: [Self; 4] = [Self::D7, Self::H24, Self::D30, Self::D90];
 
     fn parse(value: Option<&str>) -> anyhow::Result<Self> {
@@ -265,9 +209,6 @@ impl GatewayMetricsWindow {
         }
     }
 
-    /// How many overview ticks pass between refreshes. Five more minutes
-    /// barely move a 30- or 90-day figure, and those windows run the heaviest
-    /// queries.
     fn refresh_every_ticks(self) -> u64 {
         match self {
             Self::H24 | Self::D7 => 1,
@@ -277,7 +218,6 @@ impl GatewayMetricsWindow {
     }
 }
 
-/// The module's view of core, and its cache of overviews
 pub(crate) struct Gateways<'a> {
     pub(crate) services: &'a Services,
     pub(crate) overviews: &'a GatewayOverviewCache,
@@ -298,8 +238,7 @@ pub(crate) fn config_routes() -> Router<Services> {
     Router::new().route("/gateways", get(fetch_federation_gateways))
 }
 
-/// The gateways the guardians behind an invite code announce right now, for
-/// federations that aren't observed
+/// The gateways the guardians behind an invite code announce right now.
 async fn fetch_federation_gateways(
     Path(invite): Path<InviteCode>,
     State(services): State<Services>,
@@ -317,16 +256,18 @@ async fn fetch_federation_gateways(
 #[derive(Debug, Deserialize)]
 pub(crate) struct GetFederationGatewaysParams {
     window: Option<String>,
-    /// Comma-separated parts to return: `gateways`, `trend`. Both by default.
     include: Option<String>,
+    search: Option<String>,
+    #[serde(default)]
+    status: crate::directory::GatewayFilter,
+    #[serde(default)]
+    sort: crate::directory::GatewaySort,
+    #[serde(default)]
+    dir: crate::directory::SortDirection,
+    after: Option<String>,
+    limit: Option<u16>,
 }
 
-/// Registered gateways a federation's guardians currently announce. Each
-/// guardian keeps its own registry, so this is the union across all of them.
-///
-/// A federation without a Lightning (v1) module is a 404 rather than an empty
-/// list: it has no such registry, while an empty list means guardians answered
-/// that no gateway is registered.
 pub(crate) async fn fetch_gateways_for_config(
     services: &Services,
     config: &JsonClientConfig,
@@ -342,7 +283,6 @@ pub(crate) async fn fetch_gateways_for_config(
                  gateway registry",
             )
         })?;
-    // The federation may not be observed: a lookup client, with the invite's secret
     let api = services.lookup_api(&config.global, api_secret)?;
     let peer_ids = config
         .global
@@ -392,15 +332,12 @@ pub(crate) async fn fetch_gateways_for_config(
         .collect()
 }
 
-/// Why a guardian's gateway list is missing from a poll
 #[derive(Debug)]
 enum PeerFailure {
     TimedOut,
     Failed(String),
 }
 
-/// Gateway announcements of every guardian that answered, merged by gateway
-/// id, and which guardians didn't answer
 struct Announcements {
     merged: HashMap<String, LightningGatewayAnnouncement>,
     answered: u32,
@@ -435,8 +372,7 @@ impl Announcements {
     }
 }
 
-/// Asks every guardian for the gateways it has registered, each within
-/// `PEER_REQUEST_TIMEOUT`
+/// Asks every guardian for the gateways it has registered.
 async fn fetch_gateway_announcements(
     api: &DynGlobalApi,
     ln_instance_id: ModuleInstanceId,
@@ -482,8 +418,7 @@ async fn fetch_gateway_announcements(
 }
 
 impl Gateways<'_> {
-    /// Background task: poll the LN module on this federation for currently
-    /// registered gateways and persist them. Runs in a loop until cancelled.
+    /// Runs in a loop until cancelled.
     pub(crate) async fn monitor_gateways(
         &self,
         federation_id: FederationId,
@@ -493,19 +428,20 @@ impl Gateways<'_> {
 
         let ln_instance_id =
             module_instance_id(&config, "ln").context("No LN module found in federation config")?;
-        let api = self.services.federation_api(&config.global)?;
-
         let peer_ids: Vec<fedimint_core::PeerId> =
             config.global.api_endpoints.keys().copied().collect();
 
         let mut interval = tokio::time::interval(POLL_INTERVAL);
-        // A round that overran waits a full interval, rather than the next
-        // starting right away
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            // Nothing is recorded for a failed round, so it shows as "no polls"
-            // (not observed) rather than as every gateway being offline
+            let api = match self.services.federation_api(&config.global) {
+                Ok(api) => api,
+                Err(err) => {
+                    warn!(%federation_id, %err, "No guardian API client for gateway poll round, no snapshot recorded");
+                    continue;
+                }
+            };
             if let Err(e) = self
                 .fetch_and_store_gateways(federation_id, &api, ln_instance_id, &peer_ids)
                 .await
@@ -543,8 +479,6 @@ impl Gateways<'_> {
             );
         }
         if !announcements.failed.is_empty() {
-            // Each guardian keeps its own registry, so a gateway registered
-            // only with these is recorded as not seen this round
             warn!(
                 %federation_id,
                 answered = announcements.answered,
@@ -620,8 +554,6 @@ impl Gateways<'_> {
             .await?;
         }
 
-        // Every gateway in the registry gets a sample for this round: seen if
-        // a guardian announced it, not seen otherwise (unless retired)
         dbtx.execute(
             "WITH current_gateway_ids AS (
                  SELECT UNNEST($3::text[]) AS gateway_id
@@ -682,13 +614,11 @@ impl Gateways<'_> {
         Ok(())
     }
 
-    /// Background task: rebuild every federation's gateway overviews. Runs in
-    /// a loop until cancelled.
+    /// Background task: rebuild every federation's gateway overviews.
     pub(crate) async fn refresh_gateway_overviews(self) {
         let mut interval =
             tokio::time::interval(Duration::from_secs(GATEWAY_OVERVIEW_TICK_MINUTES * 60));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // Tick 0 builds every window, so all are ready right after a restart
         let mut tick: u64 = 0;
         loop {
             interval.tick().await;
@@ -705,12 +635,10 @@ impl Gateways<'_> {
                     continue;
                 }
             };
-            // One query at a time keeps the load on the database steady
             for &window in &windows {
                 for federation in &federations {
                     let federation_id = federation.federation_id;
                     let key = (federation_id, window);
-                    // Requests that miss the cache meanwhile wait for this
                     let computing = self.overviews.computing.get(&key);
                     let _computing = computing.lock().await;
                     match self.compute_gateway_overview(federation_id, window).await {
@@ -744,10 +672,6 @@ impl Gateways<'_> {
         if let Some(overview) = self.overviews.get(&key) {
             return Ok(overview);
         }
-        // Only right after a restart, or for a federation added since the last
-        // refresh. One computation per key at a time: the others wait for it
-        // and take its result from the cache. The caller has checked the
-        // federation is observed, so unknown IDs can't grow the cache.
         let computing = self.overviews.computing.get(&key);
         let _computing = computing.lock().await;
         if let Some(overview) = self.overviews.get(&key) {
@@ -773,6 +697,7 @@ impl Gateways<'_> {
             computed_at,
             summary: summarize(&gateways),
             gateways: Some(gateways),
+            page: None,
             uptime_trend: Some(
                 self.federation_gateway_uptime_trend(federation_id, window_start)
                     .await?,
@@ -883,7 +808,6 @@ impl Gateways<'_> {
             let buckets = buckets_by_gateway_id
                 .entry(row.gateway_id)
                 .or_insert_with(|| vec![GatewayUptimeBucket::default(); GATEWAY_UPTIME_BUCKETS]);
-            // The query clamps the index into range
             let bucket = &mut buckets[usize::try_from(row.bucket).unwrap_or(0)];
             bucket.seen_samples += row.seen_samples.max(0) as u64;
             bucket.total_samples += row.total_samples.max(0) as u64;
@@ -1021,8 +945,6 @@ fn gateway_status(minutes_since_last_seen: Option<f64>) -> GatewayStatus {
     let Some(minutes) = minutes_since_last_seen else {
         return GatewayStatus::Unknown;
     };
-    // Gateways are polled and overviews rebuilt every 5 minutes, so a healthy
-    // gateway stays online for up to three polls
     if minutes <= 15.0 {
         GatewayStatus::Online
     } else if minutes <= 30.0 {
@@ -1034,8 +956,6 @@ fn gateway_status(minutes_since_last_seen: Option<f64>) -> GatewayStatus {
     }
 }
 
-/// How a gateway's window divides into online, offline and unobserved
-/// minutes
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct WindowEstimate {
     coverage_pct: f64,
@@ -1058,8 +978,6 @@ impl WindowEstimate {
             }
             _ => (0.0, 0.0),
         };
-        // Samples times the poll interval can add up to a little more than
-        // the window
         let raw_total = raw_online + raw_offline;
         let clamp_scale = if raw_total > window_minutes {
             window_minutes / raw_total
@@ -1070,7 +988,6 @@ impl WindowEstimate {
         let observed_offline = raw_offline * clamp_scale;
         let sampled = online_minutes + observed_offline;
         let base_unknown = (window_minutes - sampled).max(0.0);
-        // An offline gateway was offline since it was last seen, polled or not
         let inferred_offline_from_recency = match (status, minutes_since_last_seen) {
             (GatewayStatus::Offline, Some(minutes)) => minutes.min(base_unknown).max(0.0),
             _ => 0.0,
@@ -1094,7 +1011,6 @@ impl WindowEstimate {
 }
 
 /// The overview's summary of its gateways, by their status and estimates.
-/// Retired gateways count only as retired.
 fn summarize(gateways: &[GatewayInfo]) -> GatewayOverviewSummary {
     let mut summary = GatewayOverviewSummary::default();
     let (mut coverage_sum, mut uptime_sum, mut observed) = (0.0, 0.0, 0u64);
@@ -1157,6 +1073,11 @@ pub(crate) async fn get_federation_gateway_overview(
 ) -> ApiResult<Json<GatewayOverview>> {
     let window = GatewayMetricsWindow::parse(params.window.as_deref())?;
     let (include_gateways, include_trend) = parse_overview_include(params.include.as_deref())?;
+    let limit = Page::<String> {
+        after: None,
+        limit: params.limit,
+    }
+    .limit()?;
     services.ensure_observed(federation_id).await?;
     let overview = Gateways {
         services: &services,
@@ -1164,13 +1085,32 @@ pub(crate) async fn get_federation_gateway_overview(
     }
     .gateway_overview(federation_id, window)
     .await?;
-    // Only the requested parts are copied out of the shared cached overview
+    let (gateways, page) = match overview.gateways.as_ref().filter(|_| include_gateways) {
+        Some(all) => {
+            let matching: Vec<GatewayInfo> = all
+                .iter()
+                .filter(|g| crate::directory::matches(g, params.status, params.search.as_deref()))
+                .cloned()
+                .collect();
+            let page = keyset_page(
+                matching,
+                |g| crate::directory::sort_key(g, params.sort, params.dir),
+                params.after.as_deref(),
+                limit,
+            )?;
+            let list_page = ListPage {
+                next_after: page.next_after,
+                total: page.total as u64,
+            };
+            (Some(page.items), Some(list_page))
+        }
+        None => (None, None),
+    };
     Ok(Json(GatewayOverview {
         window: overview.window.clone(),
         computed_at: overview.computed_at,
-        gateways: include_gateways
-            .then(|| overview.gateways.clone())
-            .flatten(),
+        gateways,
+        page,
         uptime_trend: include_trend
             .then(|| overview.uptime_trend.clone())
             .flatten(),
@@ -1179,231 +1119,4 @@ pub(crate) async fn get_federation_gateway_overview(
 }
 
 #[cfg(test)]
-mod tests {
-    use axum::http::StatusCode;
-    use fedimint_core::{Amount, BitcoinHash};
-    use fedimint_ln_common::contracts::{ContractId, Preimage};
-    use fedimint_ln_common::{LightningInput, LightningInputV0};
-
-    use super::*;
-
-    fn status_of(error: anyhow::Error) -> StatusCode {
-        error
-            .downcast_ref::<ClientError>()
-            .expect("a client error")
-            .status()
-    }
-
-    #[test]
-    fn invalid_overview_params_are_bad_requests() {
-        assert_eq!(
-            GatewayMetricsWindow::parse(None).unwrap(),
-            GatewayMetricsWindow::D7
-        );
-        assert_eq!(
-            GatewayMetricsWindow::parse(Some("90d")).unwrap(),
-            GatewayMetricsWindow::D90
-        );
-        assert_eq!(
-            status_of(GatewayMetricsWindow::parse(Some("bogus")).unwrap_err()),
-            StatusCode::BAD_REQUEST
-        );
-
-        assert_eq!(parse_overview_include(None).unwrap(), (true, true));
-        assert_eq!(
-            parse_overview_include(Some("trend")).unwrap(),
-            (false, true)
-        );
-        assert_eq!(
-            parse_overview_include(Some("gateways, trend")).unwrap(),
-            (true, true)
-        );
-        assert_eq!(
-            status_of(parse_overview_include(Some("gateways,foo")).unwrap_err()),
-            StatusCode::BAD_REQUEST
-        );
-    }
-
-    /// The activity query tells settles from refunds by the witness in the
-    /// stored input details, at `{V0,witness}`
-    #[test]
-    fn settles_are_inputs_with_a_preimage_witness() {
-        let input = |witness| {
-            LightningInput::V0(LightningInputV0 {
-                contract_id: ContractId::from_byte_array([1; 32]),
-                amount: Amount::from_msats(1000),
-                witness,
-            })
-        };
-        let claim = serde_json::to_value(input(Some(Preimage([7; 32])))).unwrap();
-        let refund = serde_json::to_value(input(None)).unwrap();
-        assert!(!claim.pointer("/V0/witness").unwrap().is_null());
-        assert!(refund.pointer("/V0/witness").unwrap().is_null());
-        assert!(GATEWAY_ACTIVITY_SQL.contains("di.details #>> '{V0,witness}' IS NOT NULL"));
-    }
-
-    #[test]
-    fn gateway_status_by_recency() {
-        assert_eq!(gateway_status(None), GatewayStatus::Unknown);
-        assert_eq!(gateway_status(Some(15.0)), GatewayStatus::Online);
-        assert_eq!(gateway_status(Some(15.1)), GatewayStatus::Degraded);
-        assert_eq!(gateway_status(Some(30.0)), GatewayStatus::Degraded);
-        assert_eq!(gateway_status(Some(31.0)), GatewayStatus::Offline);
-        assert_eq!(
-            gateway_status(Some(7.0 * 24.0 * 60.0)),
-            GatewayStatus::Offline
-        );
-        assert_eq!(
-            gateway_status(Some(7.0 * 24.0 * 60.0 + 1.0)),
-            GatewayStatus::Retired
-        );
-    }
-
-    fn uptime(online_minutes: u64, offline_minutes: u64) -> GatewayUptimeMetrics {
-        GatewayUptimeMetrics {
-            sample_count: (online_minutes + offline_minutes) / 5,
-            seen_samples: online_minutes / 5,
-            online_minutes,
-            offline_minutes,
-            uptime_pct: 0.0,
-            buckets: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn window_estimates_match_the_gateways_page() {
-        // Half the 24h window polled, 3/4 of that online
-        let estimate = WindowEstimate::new(
-            Some(&uptime(540, 180)),
-            GatewayStatus::Online,
-            Some(1.0),
-            1440.0,
-        );
-        assert_eq!(
-            estimate,
-            WindowEstimate {
-                coverage_pct: 50.0,
-                uptime_pct: 75.0,
-                online_minutes: 540.0,
-                offline_minutes: 180.0,
-                unknown_minutes: 720.0,
-            }
-        );
-
-        // More polled minutes than the window are scaled down to it
-        let estimate = WindowEstimate::new(
-            Some(&uptime(1500, 300)),
-            GatewayStatus::Online,
-            Some(1.0),
-            1440.0,
-        );
-        assert_eq!(estimate.online_minutes, 1200.0);
-        assert_eq!(estimate.offline_minutes, 240.0);
-        assert_eq!(estimate.unknown_minutes, 0.0);
-        assert_eq!(estimate.coverage_pct, 100.0);
-
-        // An offline gateway's unpolled minutes since it was last seen count
-        // as offline, up to the unobserved part of the window
-        let estimate = WindowEstimate::new(
-            Some(&uptime(600, 0)),
-            GatewayStatus::Offline,
-            Some(100.0),
-            1440.0,
-        );
-        assert_eq!(estimate.offline_minutes, 100.0);
-        assert_eq!(estimate.unknown_minutes, 740.0);
-        assert_eq!(estimate.uptime_pct, 100.0);
-        let estimate = WindowEstimate::new(
-            Some(&uptime(600, 0)),
-            GatewayStatus::Offline,
-            Some(5000.0),
-            1440.0,
-        );
-        assert_eq!(estimate.offline_minutes, 840.0);
-        assert_eq!(estimate.unknown_minutes, 0.0);
-
-        // Without polls nothing is known
-        let estimate = WindowEstimate::new(None, GatewayStatus::Unknown, None, 1440.0);
-        assert_eq!(
-            estimate,
-            WindowEstimate {
-                coverage_pct: 0.0,
-                uptime_pct: 0.0,
-                online_minutes: 0.0,
-                offline_minutes: 0.0,
-                unknown_minutes: 1440.0,
-            }
-        );
-    }
-
-    #[test]
-    fn summary_leaves_out_retired_gateways() {
-        let gateway = |status, vetted, coverage_pct: f64, uptime_pct: f64| GatewayInfo {
-            gateway_id: String::new(),
-            node_pub_key: String::new(),
-            lightning_alias: String::new(),
-            api_endpoint: String::new(),
-            vetted,
-            raw: None,
-            first_seen: None,
-            last_seen: None,
-            activity_7d: None,
-            activity_window: None,
-            uptime_window: None,
-            metrics_window: None,
-            status: Some(status),
-            coverage_pct: Some(coverage_pct),
-            estimated_uptime_pct: Some(uptime_pct),
-            estimated_online_minutes: None,
-            estimated_offline_minutes: None,
-            estimated_unknown_minutes: None,
-        };
-        let summary = summarize(&[
-            gateway(GatewayStatus::Online, true, 60.0, 80.0),
-            gateway(GatewayStatus::Degraded, false, 30.0, 40.0),
-            gateway(GatewayStatus::Offline, false, 0.0, 0.0),
-            gateway(GatewayStatus::Unknown, false, 0.0, 0.0),
-            gateway(GatewayStatus::Retired, true, 100.0, 100.0),
-        ]);
-        assert_eq!(
-            (
-                summary.total,
-                summary.online,
-                summary.degraded,
-                summary.offline,
-                summary.unknown,
-                summary.retired,
-                summary.vetted
-            ),
-            (4, 1, 1, 1, 1, 1, 1)
-        );
-        // Coverage over every active gateway, uptime over the polled ones
-        assert_eq!(summary.avg_coverage_pct, Some(22.5));
-        assert_eq!(summary.avg_uptime_pct, Some(60.0));
-
-        let empty = summarize(&[gateway(GatewayStatus::Retired, false, 50.0, 50.0)]);
-        assert_eq!((empty.total, empty.retired), (0, 1));
-        assert_eq!(empty.avg_coverage_pct, None);
-        assert_eq!(empty.avg_uptime_pct, None);
-    }
-
-    #[test]
-    fn failed_peers_are_described() {
-        let announcements = Announcements {
-            merged: HashMap::new(),
-            answered: 0,
-            failed: vec![
-                (fedimint_core::PeerId::from(0), PeerFailure::TimedOut),
-                (
-                    fedimint_core::PeerId::from(2),
-                    PeerFailure::Failed("connection refused".to_owned()),
-                ),
-            ],
-        };
-        assert!(!announcements.all_timed_out());
-        assert_eq!(
-            announcements.describe_failures(),
-            "peer 0: no answer within 10s; peer 2: connection refused"
-        );
-    }
-}
+mod tests;

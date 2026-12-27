@@ -327,7 +327,7 @@ fn labels_are_bounded_text() {
     }
 }
 
-/// A schema of a test's own in `FMO_ADMIN_TEST_DATABASE`, holding the admin
+/// A schema of a test's own in `FMO_TEST_DATABASE`, holding the admin
 /// tables
 struct TestSchema {
     database: String,
@@ -339,7 +339,7 @@ struct TestSchema {
 impl TestSchema {
     /// Tests run in parallel, so each names its own schema
     async fn new(test: &str) -> anyhow::Result<Self> {
-        let database = std::env::var("FMO_ADMIN_TEST_DATABASE")?;
+        let database = std::env::var("FMO_TEST_DATABASE")?;
         let (client, driver) = tokio_postgres::connect(&database, tokio_postgres::NoTls).await?;
         let driver = tokio::spawn(driver);
         let name = format!("fmo_admin_test_{}_{test}", std::process::id());
@@ -349,7 +349,7 @@ impl TestSchema {
                  CREATE TABLE schema_version(version INTEGER);
                  CREATE TABLE federations(federation_id BYTEA PRIMARY KEY, config BYTEA NOT NULL);
                  {}",
-                include_str!("../../schema/v14.sql")
+                include_str!("../../schema/v17.sql")
             ))
             .await?;
         Ok(Self {
@@ -407,7 +407,7 @@ fn status_of<T>(result: anyhow::Result<T>) -> Option<StatusCode> {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_ADMIN_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_grants_expire_are_replaced_and_revoked() -> anyhow::Result<()> {
     let db = TestSchema::new("grants").await?;
     let result = async {
@@ -494,7 +494,7 @@ fn failed(_: crate::error::AppError) -> anyhow::Error {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_ADMIN_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_signed_requests_are_used_once() -> anyhow::Result<()> {
     let db = TestSchema::new("replay").await?;
     let result = async {
@@ -531,7 +531,7 @@ async fn postgres_signed_requests_are_used_once() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_ADMIN_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_delegates_add_a_limited_number_of_federations() -> anyhow::Result<()> {
     let db = TestSchema::new("limit").await?;
     let result = async {
@@ -642,6 +642,9 @@ impl Api {
             federation_observer: observer,
             http_metrics: Arc::new(crate::http::HttpMetrics::new(1)),
             admin: Arc::new(AdminAuth::new(TOKEN, Some(&owners), Some(PUBLIC_URL))?),
+            activity_cache: Default::default(),
+            link_preview_cache: Default::default(),
+            public_origin: None,
         };
         Ok(Self {
             router: super::routes()
@@ -689,7 +692,7 @@ impl Api {
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_ADMIN_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_admin_api_enforces_roles_and_revocation() -> anyhow::Result<()> {
     let db = TestSchema::new("api").await?;
     let result = async {
@@ -879,7 +882,7 @@ async fn role_of(api: &Api, keys: &Keys) -> anyhow::Result<(StatusCode, Option<S
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_ADMIN_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_a_grant_outlives_owner_status_until_revoked() -> anyhow::Result<()> {
     let db = TestSchema::new("owner_grant").await?;
     let result = async {
@@ -944,7 +947,7 @@ async fn postgres_a_grant_outlives_owner_status_until_revoked() -> anyhow::Resul
 }
 
 #[tokio::test]
-#[ignore = "requires an isolated FMO_ADMIN_TEST_DATABASE"]
+#[ignore = "requires an isolated FMO_TEST_DATABASE"]
 async fn postgres_federation_admin_routes_check_roles_and_are_not_cached() -> anyhow::Result<()> {
     let db = TestSchema::new("fed_routes").await?;
     let result = async {

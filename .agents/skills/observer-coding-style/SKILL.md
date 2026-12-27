@@ -82,3 +82,23 @@ The observer has to keep working as federations, sessions and gateways grow.
   are untrusted. Validate URLs from that data (`https:` only) before using
   them in links or images.
 - Support light and dark mode and phone widths.
+- Give every new figure, column heading and panel title a help topic in
+  `features/help/lib/` and an "i" beside it: `TopicHelp`, or a `TopicBody` in `help` on
+  a `Kpi`, which brings its own "i". Inside a link or a
+  button, where an "i" cannot go, put it on the panel title or section heading
+  instead; see "Help and tours" in the frontend README. Help text is static
+  and never built from API data, and explanations never rely on hover alone.
+- Dashboard headings (stat labels and section and panel titles on the
+  overview and Activity pages) use title case: capitalize every word except
+  articles, conjunctions and prepositions ("BTC Reported by Active
+  Federations", "Shut-Down Public Federations", "BTC Custody over Time").
+- Write other copy in sentence case, and start every piece of text with a capital
+  letter: titles, labels, values, details, badges, stamps, and each part
+  between ` · ` separators ("Seat 7 · Bound Oct 19", "Live · Updated 2 min
+  ago"). Pass relative times and enum values shown on their own through
+  `capitalize()` in `utils/format.ts`. Identifiers, keys and names keep their
+  own case.
+- Write names out in visible text ("Manifold Guardian", not "MG"); BTC, API,
+  UTC and ID stay abbreviated.
+- Use Tailwind's type scale (`text-xs` to `text-4xl`), never arbitrary sizes
+  such as `text-[10px]`.

@@ -1,10 +1,5 @@
-/**
- * The one way the app talks to the observer API. Every failure becomes an
- * `ApiError` of a known kind with a message fit to show, so no browser text
- * ("Failed to fetch", "Load failed"), status-only message or raw response body
- * (a proxy's HTML error page) ever reaches the page. A request cancelled by its
- * caller rejects with the caller's abort reason, unchanged, as `fetch` does.
- */
+
+/** Normalizes API failures while preserving caller cancellations. */
 
 type ApiErrorKind =
   | 'network' // the request never reached the server, or the connection broke
@@ -14,9 +9,9 @@ type ApiErrorKind =
 
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
-  /** The HTTP status, for `http` errors */
+
   readonly status: number | null;
-  /** The server's `x-request-id`, which finds the request in the server's logs */
+
   readonly requestId: string | null;
 
   constructor(kind: ApiErrorKind, message: string, status: number | null = null, requestId: string | null = null) {
@@ -27,19 +22,16 @@ export class ApiError extends Error {
     this.requestId = requestId;
   }
 
-  /**
-   * Whether the same request may succeed later. A request the server rejected
-   * (4xx: bad input, unknown federation, missing module) fails the same way again.
-   */
+
+  /** Whether retrying the same request may succeed. */
   get retryable(): boolean {
     if (this.kind === 'http') return this.status === null || this.status >= 500 || this.status === 408 || this.status === 429;
     return this.kind !== 'invalid_response';
   }
 }
 
-/** Above the server's own 30s limit, which answers 504, so the server's answer arrives first */
+
 const DEFAULT_TIMEOUT_MS = 35_000;
-// The server's messages are short sentences; anything longer is not one of them
 const MAX_SERVER_MESSAGE_LENGTH = 300;
 
 export type HttpMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
@@ -47,7 +39,6 @@ export type HttpMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
 interface RequestOptions {
   signal?: AbortSignal;
   method?: HttpMethod;
-  /** Sent as a JSON body */
   json?: unknown;
   /** A JSON body already serialized, for callers that signed these exact bytes; replaces `json` */
   body?: string;
@@ -56,11 +47,58 @@ interface RequestOptions {
   /** Never answer from, or store in, the browser's cache: for answers that depend on who asks */
   noStore?: boolean;
   timeoutMs?: number;
+  /** Ask the server even when a shared GET of the same URL is still fresh */
+  fresh?: boolean;
 }
 
-/** Sends a request and returns its parsed JSON body */
+const shared = new Map<string, { startedAt: number; ttlMs: number; body: Promise<unknown> }>();
+
+/** Sends a request and returns its parsed JSON body, reusing a shared GET of the same URL that is still fresh */
 export function request<T>(url: string, options: RequestOptions = {}): Promise<T> {
-  return send(url, options, true) as Promise<T>;
+  const reusable = !options.fresh && (options.method ?? 'GET') === 'GET' && options.json === undefined;
+  const reused = reusable ? sharedAnswer(url) : undefined;
+  return (reused ? untilAborted(reused, options.signal) : send(url, options, true)) as Promise<T>;
+}
+
+/** Starts a GET whose answer requests for the same URL reuse for `ttlMs`; a failed one is forgotten at once */
+export function share(url: string, ttlMs: number): Promise<unknown> {
+  const body = send(url, {}, true);
+  shared.set(url, { startedAt: Date.now(), ttlMs, body });
+  body.catch(() => {
+    if (shared.get(url)?.body === body) shared.delete(url);
+  });
+  return body;
+}
+
+/** A GET answered from the shared one when it is fresh, otherwise shared for `ttlMs` */
+export function requestShared<T>(url: string, ttlMs: number, signal?: AbortSignal): Promise<T> {
+  return untilAborted(sharedAnswer(url) ?? share(url, ttlMs), signal) as Promise<T>;
+}
+
+function sharedAnswer(url: string): Promise<unknown> | undefined {
+  const entry = shared.get(url);
+  if (entry && Date.now() - entry.startedAt < entry.ttlMs) return entry.body;
+  shared.delete(url);
+  return undefined;
+}
+
+function untilAborted<T>(body: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return body;
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const aborted = () => reject(signal.reason);
+    signal.addEventListener('abort', aborted, { once: true });
+    body.then(
+      (value) => {
+        signal.removeEventListener('abort', aborted);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', aborted);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** Sends a request whose answer has no body the caller needs */
@@ -71,8 +109,6 @@ export async function requestNoContent(url: string, options: RequestOptions = {}
 async function send(url: string, { signal, method = 'GET', json, body: rawBody, headers, noStore, timeoutMs = DEFAULT_TIMEOUT_MS }: RequestOptions, parseBody: boolean): Promise<unknown> {
   signal?.throwIfAborted();
 
-  // One signal for both the caller's cancel and the time limit, so the limit also
-  // covers reading the body
   const controller = new AbortController();
   const forwardAbort = () => controller.abort(signal?.reason);
   signal?.addEventListener('abort', forwardAbort, { once: true });
@@ -82,7 +118,6 @@ async function send(url: string, { signal, method = 'GET', json, body: rawBody, 
     controller.abort();
   }, timeoutMs);
 
-  // A failed fetch or body read: the caller's cancel stays as it was, the rest get a kind
   const transportError = (err: unknown): unknown => {
     if (signal?.aborted) return err;
     if (timedOut) return new ApiError('timeout', 'The observer did not answer in time');
@@ -106,8 +141,6 @@ async function send(url: string, { signal, method = 'GET', json, body: rawBody, 
 
     const requestId = response.headers.get('x-request-id');
     if (!response.ok) {
-      // A body that breaks off only loses the server's message, not the error; a
-      // cancel or timeout while reading it stays a cancel or timeout
       const body = await response.text().catch((err: unknown) => {
         if (signal?.aborted || timedOut) throw transportError(err);
         return '';
@@ -133,9 +166,6 @@ async function send(url: string, { signal, method = 'GET', json, body: rawBody, 
   }
 }
 
-// The backend answers errors with `{ "error": "<message fit to show>" }`. Anything
-// else (plain text from the server's busy or timeout limits, a proxy's HTML page)
-// is not shown.
 function serverMessage(response: Response, body: string): string | null {
   if (!response.headers.get('content-type')?.includes('application/json')) return null;
   try {
@@ -150,7 +180,6 @@ function serverMessage(response: Response, body: string): string | null {
 
 function httpError(status: number, message: string | null, requestId: string | null): ApiError {
   const text = message ?? statusMessage(status);
-  // A server fault is worth reporting, so it names the request; a rejected request explains itself
   return new ApiError('http', status >= 500 ? withReference(text, requestId) : text, status, requestId);
 }
 

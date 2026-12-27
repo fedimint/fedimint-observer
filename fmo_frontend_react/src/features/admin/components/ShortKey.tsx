@@ -23,7 +23,7 @@ export function ShortKey({ id }: { id: AdminKeyId }) {
       type="button"
       onClick={copy}
       title={copied ? 'Copied' : `${text} (click to copy)`}
-      className="font-mono text-xs text-gray-700 hover:text-blue-700 focus:outline-hidden focus-visible:underline dark:text-gray-300 dark:hover:text-blue-400"
+      className="font-mono text-xs text-ink-2 hover:text-accent-ink focus:outline-hidden focus-visible:underline"
     >
       {copied ? 'Copied' : shortKey(text)}
     </button>

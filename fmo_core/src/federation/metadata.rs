@@ -1,15 +1,36 @@
-//! Collection of federations' metadata: every 5 minutes, each federation's
-//! consensus meta and its override document are fetched and stored as
-//! observations, with the merged result the API serves (`meta`).
+//! Collection: consensus meta and override documents, stored as observations.
 
 use std::time::Duration;
 
+use fedimint_core::config::FederationId;
 use futures::{stream, StreamExt};
 use serde_json::Value;
 
 use crate::config::meta::{parse_meta_lenient, ConsensusMetaCache, MetaFields, MetaOverrideCache};
 use crate::federation::observer::FederationObserver;
 use crate::module::Services;
+
+impl Services {
+    /// Keep the persisted override and its original timestamp when a refresh
+    /// fails.
+    pub(crate) async fn refresh_meta_override(
+        &self,
+        cache: &MetaOverrideCache,
+        federation_id: FederationId,
+        url: &str,
+    ) -> anyhow::Result<()> {
+        match cache.fetch_meta_cached(url, federation_id).await {
+            Ok(meta) => {
+                self.save_observation(federation_id, "meta-override", &serde_json::to_value(meta)?)
+                    .await?
+            }
+            Err(_) => {
+                tracing::warn!(%federation_id, "Metadata override refresh failed; retaining last successful observation if available")
+            }
+        }
+        Ok(())
+    }
+}
 
 impl FederationObserver {
     pub(crate) async fn refresh_metadata(self) -> anyhow::Result<()> {
@@ -32,17 +53,27 @@ impl FederationObserver {
                         );
                         let result = async {
                             let _permit = services.external_io_permit().await?;
-                            if let Ok(Ok(meta)) = tokio::time::timeout(
-                                Duration::from_secs(20),
-                                ConsensusMetaCache::try_fetch_meta_inner(&config, &observer),
-                            )
-                            .await
+                            if let Ok(Ok(raw)) =
+                                tokio::time::timeout(Duration::from_secs(20), async {
+                                    let api = observer.federation_api(&config.global)?;
+                                    ConsensusMetaCache::try_fetch_consensus_meta_raw(&config, &api)
+                                        .await
+                                })
+                                .await
                             {
+                                crate::manifold::save_seat_bindings_observation(
+                                    &services,
+                                    &federation,
+                                    raw.as_ref(),
+                                )
+                                .await;
                                 services
                                     .save_observation(
                                         federation.federation_id,
                                         "meta-consensus",
-                                        &serde_json::to_value(meta.unwrap_or_default())?,
+                                        &serde_json::to_value(
+                                            raw.map(parse_meta_lenient).unwrap_or_default(),
+                                        )?,
                                     )
                                     .await?;
                             }
@@ -51,18 +82,13 @@ impl FederationObserver {
                                 .or_else(|| configured.get("meta_external_url"))
                                 .and_then(Value::as_str)
                             {
-                                if let Ok(meta) = overrides
-                                    .fetch_meta_cached(url, federation.federation_id)
-                                    .await
-                                {
-                                    services
-                                        .save_observation(
-                                            federation.federation_id,
-                                            "meta-override",
-                                            &serde_json::to_value(meta)?,
-                                        )
-                                        .await?;
-                                }
+                                services
+                                    .refresh_meta_override(
+                                        &overrides,
+                                        federation.federation_id,
+                                        url,
+                                    )
+                                    .await?;
                             }
                             let mut sources = Vec::new();
                             for kind in ["meta-consensus", "meta-override"] {

@@ -1,19 +1,20 @@
-// Pure helpers for the Lightning v1 gateway page: status rules, per-row figures,
-// the uptime strip, and filtering and sorting. No React, so they can be tested alone.
 import type { GatewayInfo, GatewayStatus, GatewayUptimeBucket, GatewayWindow } from '../../../types/api';
+
+export {
+  DEFAULT_WINDOW,
+  GATEWAY_FILTERS,
+  GATEWAY_SORTS,
+  GATEWAY_WINDOWS,
+  SORT_DIRECTIONS,
+  defaultDirection,
+  parseOption,
+  type GatewayFilter,
+  type GatewaySort,
+  type SortDirection,
+} from './gatewayView.ts';
 
 export type UptimeStripStatus = 'online' | 'degraded' | 'offline' | 'unknown';
 
-export const GATEWAY_WINDOWS: readonly GatewayWindow[] = ['24h', '7d', '30d', '90d'];
-// 'all' means every active gateway; retired ones have their own filter
-export const GATEWAY_FILTERS = ['all', 'online', 'degraded', 'offline', 'unknown', 'retired'] as const;
-export type GatewayFilter = (typeof GATEWAY_FILTERS)[number];
-export const GATEWAY_SORTS = ['freshness', 'status', 'uptime', 'activity'] as const;
-export type GatewaySort = (typeof GATEWAY_SORTS)[number];
-export const SORT_DIRECTIONS = ['asc', 'desc'] as const;
-export type SortDirection = (typeof SORT_DIRECTIONS)[number];
-
-export const DEFAULT_WINDOW: GatewayWindow = '7d';
 export const WINDOW_MINUTES: Record<GatewayWindow, number> = {
   '24h': 24 * 60,
   '7d': 7 * 24 * 60,
@@ -21,16 +22,8 @@ export const WINDOW_MINUTES: Record<GatewayWindow, number> = {
   '90d': 90 * 24 * 60,
 };
 export const UPTIME_SEGMENTS = 30;
-/** Rows rendered at first, and added by each "Show more" */
-export const GATEWAYS_PER_BATCH = 50;
+
 const RETIRED_AFTER_MINUTES = 7 * 24 * 60;
-const STATUS_RANK: Record<GatewayStatus, number> = {
-  offline: 0,
-  degraded: 1,
-  unknown: 2,
-  online: 3,
-  retired: 4,
-};
 
 export interface GatewayWithStatus extends GatewayInfo {
   firstSeenDate: Date | null;
@@ -59,11 +52,8 @@ function parseTimestamp(value?: string): Date | null {
 export function getGatewayStatus(lastSeen: Date | null, now: number): GatewayStatus {
   if (!lastSeen) return 'unknown';
   const minutes = (now - lastSeen.getTime()) / (1000 * 60);
-  // Gateways are polled every 5 minutes and the overview is rebuilt every 5, so allow
-  // up to three polls before a healthy gateway stops counting as online
   if (minutes <= 15) return 'online';
   if (minutes <= 30) return 'degraded';
-  // Gone from the registry for a week: it has left the federation (same rule as the backend)
   if (minutes > RETIRED_AFTER_MINUTES) return 'retired';
   return 'offline';
 }
@@ -92,26 +82,26 @@ export function formatCompactDuration(minutes: number): string {
 export function statusClasses(status: GatewayStatus): string {
   switch (status) {
     case 'online':
-      return 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300';
+      return 'bg-ok-soft text-ok-ink';
     case 'degraded':
-      return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300';
+      return 'bg-warn-soft text-warn-ink';
     case 'offline':
-      return 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300';
+      return 'bg-crit-soft text-crit-ink';
     default:
-      return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300';
+      return 'bg-surface-3 text-ink-2';
   }
 }
 
 export function getUptimeStripClass(status: UptimeStripStatus): string {
   switch (status) {
     case 'online':
-      return 'bg-green-500 dark:bg-green-400';
+      return 'bg-ok';
     case 'degraded':
-      return 'bg-yellow-500 dark:bg-yellow-400';
+      return 'bg-warn';
     case 'offline':
-      return 'bg-red-500 dark:bg-red-400';
+      return 'bg-crit';
     default:
-      return 'bg-gray-300 dark:bg-gray-600';
+      return 'bg-line-strong';
   }
 }
 
@@ -128,8 +118,6 @@ function bucketStatus(bucket: GatewayUptimeBucket): UptimeStripStatus {
 }
 
 export function buildUptimeStrip(gateway: GatewayInfo): UptimeStripStatus[] {
-  // Each segment shows the polls recorded in its own slot of the window; without
-  // them (a live registry lookup) nothing was observed
   const buckets = uptimeBuckets(gateway);
   return buckets ? buckets.map(bucketStatus) : Array.from({ length: UPTIME_SEGMENTS }, () => 'unknown');
 }
@@ -174,28 +162,14 @@ export function uptimeTooltipPosition(index: number): string {
           : 'left-1/2 -translate-x-1/2';
 }
 
-/** One of `options` matching `value` regardless of case, or null */
-export function parseOption<T extends string>(options: readonly T[], value: string | null): T | null {
-  const lower = value?.toLowerCase();
-  return options.find((option) => option === lower) ?? null;
-}
-
-export function defaultDirection(sort: GatewaySort): SortDirection {
-  return sort === 'status' ? 'asc' : 'desc';
-}
-
 /** A gateway with the figures the page shows, as of `now` */
 export function toGatewayRow(gateway: GatewayInfo, now: number, windowMinutes: number): GatewayWithStatus {
   const firstSeenDate = parseTimestamp(gateway.first_seen);
   const lastSeenDate = parseTimestamp(gateway.last_seen);
-  // Re-derived from last_seen against the current clock, so it stays fresh between
-  // refreshes; the server's status is the fallback without a last_seen
   const status = lastSeenDate ? getGatewayStatus(lastSeenDate, now) : gateway.status ?? 'unknown';
   const minutesSinceLastSeen = lastSeenDate
     ? (now - lastSeenDate.getTime()) / (1000 * 60)
     : null;
-  // Availability over the window is computed on the server; gateways from a live
-  // registry lookup have none, so their whole window is unobserved
   const estimatedOnlineMinutes = gateway.estimated_online_minutes ?? 0;
   const estimatedOfflineMinutes = gateway.estimated_offline_minutes ?? 0;
   const estimatedUnknownMinutes = gateway.estimated_unknown_minutes ?? windowMinutes;
@@ -243,39 +217,4 @@ export function toGatewayRow(gateway: GatewayInfo, now: number, windowMinutes: n
     totalVolumeMsatWindow,
     searchText,
   };
-}
-
-/** The rows matching the status filter and search, in the chosen order */
-export function filterAndSortGateways(
-  rows: GatewayWithStatus[],
-  filter: GatewayFilter,
-  search: string,
-  sort: GatewaySort,
-  direction: SortDirection,
-): GatewayWithStatus[] {
-  const query = search.trim().toLowerCase();
-  const filtered = rows.filter((row) => (
-    (filter === 'all' ? row.status !== 'retired' : row.status === filter)
-    && (!query || row.searchText.includes(query))
-  ));
-
-  return filtered.sort((left, right) => {
-    let comparison: number;
-    switch (sort) {
-      case 'status':
-        comparison = STATUS_RANK[left.status] - STATUS_RANK[right.status]
-          || (left.minutesSinceLastSeen ?? 0) - (right.minutesSinceLastSeen ?? 0);
-        break;
-      case 'uptime':
-        comparison = left.estimatedUptimePct - right.estimatedUptimePct;
-        break;
-      case 'activity':
-        comparison = (left.realActivityScore ?? -1) - (right.realActivityScore ?? -1);
-        break;
-      case 'freshness':
-      default:
-        comparison = (left.lastSeenDate?.getTime() ?? 0) - (right.lastSeenDate?.getTime() ?? 0);
-    }
-    return direction === 'asc' ? comparison : -comparison;
-  });
 }

@@ -7,12 +7,12 @@ export interface NostrFederation {
   name: string | null;
   invite: string;
   health?: FederationHealth;
+
+  observed?: boolean;
 }
 
-// Each name lookup makes the server fetch the federation's config, so only a few run at once
 const NAME_LOOKUP_CONCURRENCY = 4;
 const NAME_LOOKUP_TIMEOUT_MS = 5000;
-// Names that arrive this close together update the list once
 const NAME_BATCH_MS = 200;
 
 // Meta values are parsed as JSON where possible, so a name like "21" arrives as a number
@@ -21,13 +21,11 @@ export function federationName(meta: Record<string, unknown>): string | null {
   return name ? String(name) : null;
 }
 
-// Each lookup makes the server ask the federation's guardians, and names
-// rarely change, so they are remembered for the session instead of fetched on
-// every visit.
-const federationNames = new LookupCache<string | null>();
+const NAME_LOOKUP_FAILURE_TTL_MS = 15 * 60_000;
 
-// Gives up after the timeout. It is not tied to one visit of the page: a lookup
-// still running when the page closes completes into the cache for the next.
+const federationNames = new LookupCache<string | null>({ failureTtlMs: NAME_LOOKUP_FAILURE_TTL_MS });
+
+// Gives up after the timeout. It is not tied to one visit of the page: a lookup still running when the page closes completes into the cache for the next.
 function fetchFederationName(invite: string): Promise<string | null> {
   return federationNames.get(invite, async () => {
     const controller = new AbortController();
