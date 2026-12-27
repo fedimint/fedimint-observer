@@ -39,9 +39,10 @@ const GATEWAY_UPTIME_BUCKETS: usize = 30;
 const GATEWAY_OVERVIEW_TICK_MINUTES: u64 = 5;
 
 /// Attributes gateway activity; preimages identify settled contracts.
-/// Non-materialized CTEs prevent costly nested-loop plans.
-const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS NOT MATERIALIZED (
-         SELECT t.federation_id, t.txid
+/// Groups by contract instead of joining, whose plans went quadratic on wide
+/// windows.
+const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS MATERIALIZED (
+         SELECT t.txid
          FROM transactions t
          JOIN session_times st
              ON st.federation_id = t.federation_id
@@ -49,39 +50,21 @@ const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS NOT MATERIALIZED (
          WHERE t.federation_id = $1
            AND st.estimated_session_timestamp >= $2
      ),
-     window_ln_outputs AS NOT MATERIALIZED (
+     window_ln_outputs AS MATERIALIZED (
          SELECT
-             o.federation_id,
              o.txid,
              o.out_index,
              o.ln_contract_id,
              o.ln_contract_interaction_kind,
              COALESCE(o.amount_msat, 0)::bigint AS amount_msat
          FROM transaction_outputs o
-         JOIN tx_window tw
-             ON tw.federation_id = o.federation_id
-            AND tw.txid = o.txid
+         JOIN tx_window tw ON tw.txid = o.txid
          WHERE o.federation_id = $1
            AND o.kind = 'ln'
            AND o.ln_contract_id IS NOT NULL
      ),
-     window_ln_inputs AS NOT MATERIALIZED (
-         SELECT
-             i.federation_id,
-             i.txid,
-             i.in_index,
-             i.ln_contract_id
-         FROM transaction_inputs i
-         JOIN tx_window tw
-             ON tw.federation_id = i.federation_id
-            AND tw.txid = i.txid
-         WHERE i.federation_id = $1
-           AND i.kind = 'ln'
-           AND i.ln_contract_id IS NOT NULL
-     ),
-     contract_map AS NOT MATERIALIZED (
-         SELECT DISTINCT ON (wlo.federation_id, wlo.ln_contract_id)
-             wlo.federation_id,
+     contracts AS (
+         SELECT DISTINCT ON (wlo.ln_contract_id)
              wlo.ln_contract_id,
              COALESCE(
                  d.details #>> '{V0,Contract,contract,Outgoing,gateway_key}',
@@ -90,61 +73,52 @@ const GATEWAY_ACTIVITY_SQL: &str = "WITH tx_window AS NOT MATERIALIZED (
              d.details #> '{V0,Contract,contract,Outgoing}' IS NOT NULL AS outgoing
          FROM window_ln_outputs wlo
          JOIN transaction_output_details d
-             ON d.federation_id = wlo.federation_id
+             ON d.federation_id = $1
             AND d.txid = wlo.txid
             AND d.out_index = wlo.out_index
          WHERE wlo.ln_contract_interaction_kind = 'fund'
-         ORDER BY wlo.federation_id, wlo.ln_contract_id, wlo.txid, wlo.out_index
+         ORDER BY wlo.ln_contract_id, wlo.txid, wlo.out_index
      ),
      events AS (
-         SELECT
-             cm.gateway_key,
-             1::bigint AS fund_count,
-             0::bigint AS settle_count,
-             0::bigint AS cancel_count,
-             wlo.amount_msat AS volume_msat
-         FROM window_ln_outputs wlo
-         JOIN contract_map cm
-             ON cm.federation_id = wlo.federation_id
-            AND cm.ln_contract_id = wlo.ln_contract_id
-         WHERE wlo.ln_contract_interaction_kind = 'fund'
+         SELECT ln_contract_id, gateway_key, outgoing,
+             0::bigint AS funds, 0::bigint AS inputs, 0::bigint AS claims, 0::bigint AS cancels, 0::bigint AS volume_msat
+         FROM contracts
          UNION ALL
-         SELECT
-             cm.gateway_key,
-             0::bigint,
-             1::bigint,
-             0::bigint,
-             0::bigint
-         FROM window_ln_inputs wli
-         JOIN contract_map cm
-             ON cm.federation_id = wli.federation_id
-            AND cm.ln_contract_id = wli.ln_contract_id
+         SELECT ln_contract_id, NULL, NULL,
+             (ln_contract_interaction_kind = 'fund')::int, 0, 0,
+             (ln_contract_interaction_kind = 'cancel')::int,
+             CASE WHEN ln_contract_interaction_kind = 'fund' THEN amount_msat ELSE 0 END
+         FROM window_ln_outputs
+         UNION ALL
+         SELECT i.ln_contract_id, NULL, NULL,
+             0, 1, (di.details #>> '{V0,witness}' IS NOT NULL)::int, 0, 0
+         FROM transaction_inputs i
+         JOIN tx_window tw ON tw.txid = i.txid
          LEFT JOIN transaction_input_details di
-             ON di.federation_id = wli.federation_id
-            AND di.txid = wli.txid
-            AND di.in_index = wli.in_index
-         WHERE NOT cm.outgoing
-            OR di.details #>> '{V0,witness}' IS NOT NULL
-         UNION ALL
+             ON di.federation_id = i.federation_id
+            AND di.txid = i.txid
+            AND di.in_index = i.in_index
+         WHERE i.federation_id = $1
+           AND i.kind = 'ln'
+           AND i.ln_contract_id IS NOT NULL
+     ),
+     per_contract AS (
          SELECT
-             cm.gateway_key,
-             0::bigint,
-             0::bigint,
-             1::bigint,
-             0::bigint
-         FROM window_ln_outputs wlo
-         JOIN contract_map cm
-             ON cm.federation_id = wlo.federation_id
-            AND cm.ln_contract_id = wlo.ln_contract_id
-         WHERE wlo.ln_contract_interaction_kind = 'cancel'
+             MAX(gateway_key) AS gateway_key,
+             SUM(funds) AS funds,
+             CASE WHEN bool_or(outgoing) THEN SUM(claims) ELSE SUM(inputs) END AS settles,
+             SUM(cancels) AS cancels,
+             SUM(volume_msat) AS volume_msat
+         FROM events
+         GROUP BY ln_contract_id
      )
      SELECT
          gateway_key,
-         SUM(fund_count)::bigint AS fund_count,
-         SUM(settle_count)::bigint AS settle_count,
-         SUM(cancel_count)::bigint AS cancel_count,
+         SUM(funds)::bigint AS fund_count,
+         SUM(settles)::bigint AS settle_count,
+         SUM(cancels)::bigint AS cancel_count,
          SUM(volume_msat)::bigint AS total_volume_msat
-     FROM events
+     FROM per_contract
      WHERE gateway_key IS NOT NULL
      GROUP BY gateway_key";
 
