@@ -82,7 +82,12 @@ const CORE_MIGRATIONS: &[&str] = &[
     include_str!("../../schema/v13.sql"),
     include_str!("../../schema/v14.sql"),
     include_str!("../../schema/v15.sql"),
+    include_str!("../../schema/v16.sql"),
 ];
+/// Bitcoin block times seeded into new databases
+const SEEDED_BLOCK_TIMES: &str = include_str!("../../schema/block_times.sql");
+/// The migration that rewrites seeded block times in UTC
+const UTC_BLOCK_TIMES_VERSION: usize = 16;
 const NO_ACTIVITY: FederationActivity = FederationActivity {
     num_transactions: 0,
     amount_transferred: Amount::ZERO,
@@ -1021,6 +1026,9 @@ impl FederationObserver {
                     .await?;
                 info!("Applying core schema v{index}");
                 transaction.batch_execute(sql).await?;
+                if index == UTC_BLOCK_TIMES_VERSION && maybe_schema_version.is_some() {
+                    repair_seeded_block_times(&transaction).await?;
+                }
                 transaction.commit().await?;
             }
         }
@@ -1035,10 +1043,7 @@ impl FederationObserver {
         {
             self.connection()
                 .await?
-                .batch_execute(include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/schema/block_times.sql"
-                )))
+                .batch_execute(SEEDED_BLOCK_TIMES)
                 .await?;
         }
 
@@ -3402,6 +3407,49 @@ fn last_n_day_iter(now: NaiveDate, days: u32) -> impl Iterator<Item = NaiveDate>
         .map(move |day| now - chrono::Duration::days(day as i64))
 }
 
+/// Rewrites the seeded block times in UTC and asks for the session times
+/// dated from them to be rebuilt.
+///
+/// Before v16 the seed ran on connections that followed the database server's
+/// TimeZone, so on a server outside UTC its `to_timestamp(..)` values were
+/// stored in local time. Block times fetched later were always UTC.
+pub(crate) async fn repair_seeded_block_times(
+    transaction: &tokio_postgres::Transaction<'_>,
+) -> anyhow::Result<()> {
+    transaction
+        .batch_execute(
+            "SET LOCAL TimeZone = 'UTC';
+             CREATE TEMP TABLE seeded_block_times (LIKE block_times) ON COMMIT DROP;",
+        )
+        .await?;
+    transaction
+        .batch_execute(&SEEDED_BLOCK_TIMES.replace(
+            "INSERT INTO block_times ",
+            "INSERT INTO seeded_block_times ",
+        ))
+        .await?;
+    let repaired = transaction
+        .execute(
+            "WITH repaired AS (
+                 UPDATE block_times b SET timestamp = s.timestamp
+                 FROM seeded_block_times s
+                 WHERE b.block_height = s.block_height AND b.timestamp <> s.timestamp
+                 RETURNING b.block_height
+             )
+             SELECT schedule_read_model_rebuild(st.federation_id, MIN(st.session_index))
+             FROM session_times st
+             JOIN repaired r USING (block_height)
+             GROUP BY st.federation_id",
+            &[],
+        )
+        .await?;
+    info!("Rebuilding session times of {repaired} federations after correcting seeded block times");
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "observer/block_time_seed_tests.rs"]
+mod block_time_seed_tests;
 #[cfg(test)]
 #[path = "observer/session_range_tests.rs"]
 mod session_range_tests;

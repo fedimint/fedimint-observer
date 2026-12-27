@@ -33,7 +33,7 @@ just run
 
 1. Take a database backup and verify a restore in an isolated database.
 2. Stop the existing collector and start the updated one. It applies the core
-   schema (currently v15) and the module migrations. Populated databases upgrade
+   schema (currently v16) and the module migrations. Populated databases upgrade
    from core v11 or newer; older ones need the previous release's migrations
    first. Each collector that takes the worker lease claims a new guardian-route
    write epoch, and PostgreSQL rejects route writes from the previous collector
@@ -346,6 +346,13 @@ while no guardian has answered for 30 days and the collector polled it in at
 least 90% of those hours. A collector outage of more than three days therefore
 moves presumed federations back to the offline list, although none of them
 answered; they return after 27 days of polling.
+
+The v16 upgrade rewrites the seeded block times in UTC. Databases seeded on a
+server whose time zone was not UTC stored them in its local time, so sessions
+dated by block time could be off by the server's offset. The upgrade reloads
+the seed once, which takes a few seconds, and queues session timestamp and
+daily activity repairs for the federations with affected sessions. The
+collector and API connections now always use UTC.
 
 The v14 upgrade queues session timestamp and daily activity repairs for
 federations with stored Unix time votes. Repairs run in the background; watch

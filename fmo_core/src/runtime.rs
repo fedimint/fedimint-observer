@@ -63,7 +63,10 @@ pub(crate) fn pool(
     let config = deadpool_postgres::Config {
         url: Some(database.to_owned()),
         application_name: Some(if worker { "fmo-worker" } else { "fmo-api" }.to_owned()),
-        options: Some(format!("-c statement_timeout={} -c idle_in_transaction_session_timeout=60000 -c lock_timeout=5000",
+        // Timestamps without time zone are stored as UTC. Pin the session's
+        // TimeZone so casts such as `to_timestamp(..)::timestamp` don't follow
+        // the database server's zone.
+        options: Some(format!("-c TimeZone=UTC -c statement_timeout={} -c idle_in_transaction_session_timeout=60000 -c lock_timeout=5000",
             if worker { 120000 } else { 5000 })),
         pool: Some(deadpool_postgres::PoolConfig {
             max_size: size,
